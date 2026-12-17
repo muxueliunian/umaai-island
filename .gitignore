@@ -1,0 +1,8 @@
+/target/
+/logs/
+/dist/
+/.portable/
+/ai_config.toml
+/island_config.toml
+/thisTurn.json
+/*_finalScore.json

@@ -1,0 +1,195 @@
+//! 两服主表的衣装适性与赛历。自选等级表和逐场查询共用同一套日期判定。
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result, anyhow, ensure};
+use serde::Deserialize;
+use umaai_core::race_grades::{RACE_TABLE_LEN, merge_by_aptitude};
+
+/// 单人育成主表中的一场比赛。场地与距离下标对应衣装适性数组。
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RaceProgram {
+    /// 单人育成赛事编号，即 single_mode_program.id。
+    pub id: u32,
+    /// 主表 race.grade 原值。
+    pub grade: u16,
+    /// 主表要求的最低粉丝数。
+    pub need_fans: u32,
+    /// 主表 race.entry_num 记载的出赛人数上限。
+    pub field_size: u16,
+    /// 场地，0 为草地，1 为泥地。
+    pub ground: u8,
+    /// 距离分类，0 至 3 依次为短、英里、中、长。
+    pub distance: u8,
+    permission: u8,
+    // 年内半月序号，1 月上半为 1，12 月下半为 24。
+    slot: u8,
+}
+
+impl RaceProgram {
+    /// 按主表等级换算 G1、G2、G3、公开赛四档，Pre-OP 并入公开赛。
+    /// 未胜利、出道和无对应档位的特殊比赛返回空。
+    pub fn tier(&self) -> Option<u8> {
+        match self.grade {
+            100 => Some(1),
+            200 => Some(2),
+            300 => Some(3),
+            400 | 700 => Some(4),
+            _ => None,
+        }
+    }
+
+    /// 判断该赛是否属于游戏回合 T1–72 的自选日历候选。
+    /// 只检查年龄、月份、半月和等级。实际参赛还受剧本、角色与粉丝等条件限制。
+    pub fn eligible_day(&self, day: u8) -> bool {
+        self.matches_day(day) && self.tier().is_some()
+    }
+
+    pub(super) fn maiden_day(&self, day: u8) -> bool {
+        self.matches_day(day) && self.grade == 800
+    }
+
+    fn matches_day(&self, day: u8) -> bool {
+        matches!(
+            (day, self.permission),
+            (12..=24, 1) | (25..=48, 2 | 3) | (49..=72, 3 | 4)
+        ) && (day - 1) % 24 + 1 == self.slot
+    }
+
+    fn table_key(&self) -> Result<String> {
+        let ground = ["turf", "dirt"].get(usize::from(self.ground)).context("赛事场地越界")?;
+        let distance = ["short", "mile", "mid", "long"]
+            .get(usize::from(self.distance))
+            .context("赛事距离分类越界")?;
+        Ok(format!("{ground}_{distance}"))
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Aptitude {
+    uma: u32,
+    ground: [u8; 2],
+    distance: [u8; 4],
+}
+
+// 紧凑数组的字段顺序见 scripts/export_race_calendar.py。shared 只含两服均有且逐项一致的记录。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rows {
+    aptitudes: Vec<Aptitude>,
+    programs: Vec<RaceProgram>,
+}
+
+struct Calendar {
+    aptitudes: BTreeMap<u32, Aptitude>,
+    programs: Vec<RaceProgram>,
+    grades: BTreeMap<String, Vec<i32>>,
+}
+
+impl Calendar {
+    fn build(shared: &Rows, region: Rows) -> Result<Self> {
+        let mut aptitudes = BTreeMap::new();
+        for row in shared.aptitudes.iter().copied().chain(region.aptitudes) {
+            ensure!(
+                row.uma > 0 && valid_scores(row.ground, row.distance),
+                "衣装 {} 适性无效",
+                row.uma
+            );
+            ensure!(aptitudes.insert(row.uma, row).is_none(), "衣装 {} 的适性重复", row.uma);
+        }
+        let mut programs = region.programs;
+        programs.extend_from_slice(&shared.programs);
+        programs.sort_unstable_by_key(|race| race.id);
+        let mut grades = BTreeMap::<String, Vec<i32>>::new();
+        let mut previous = 0;
+        for race in &programs {
+            ensure!(race.id > previous, "赛事编号 {} 无效或重复", race.id);
+            previous = race.id;
+            ensure!(
+                race.field_size > 0 && (1..=9).contains(&race.permission) && (1..=24).contains(&race.slot),
+                "赛事 {} 的参赛人数或日期无效",
+                race.id
+            );
+            let key = race.table_key()?;
+            let Some(tier) = race.tier() else {
+                ensure!(matches!(race.grade, 800 | 900 | 1000), "赛事 {} 等级无效", race.id);
+                continue;
+            };
+            let table = grades.entry(key).or_insert_with(|| vec![0; RACE_TABLE_LEN]);
+            for (turn, best) in table.iter_mut().enumerate() {
+                if race.eligible_day(u8::try_from(turn + 1)?) && (*best == 0 || i32::from(tier) < *best) {
+                    *best = i32::from(tier);
+                }
+            }
+        }
+        Ok(Self { aptitudes, programs, grades })
+    }
+}
+
+fn valid_scores(ground: [u8; 2], distance: [u8; 4]) -> bool {
+    ground.into_iter().chain(distance).all(|score| (1..=8).contains(&score))
+}
+
+fn calendar(taiwan: bool) -> Result<&'static Calendar> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Asset {
+        shared: Rows,
+        jp: Rows,
+        tw: Rows,
+    }
+
+    static TABLES: LazyLock<Result<(Calendar, Calendar)>> = LazyLock::new(|| {
+        let asset: Asset = serde_json::from_str(include_str!("../../../../../data/race_calendar.json"))?;
+        Ok((
+            Calendar::build(&asset.shared, asset.jp)?,
+            Calendar::build(&asset.shared, asset.tw)?,
+        ))
+    });
+    let (jp, tw) = TABLES.as_ref().map_err(|err| anyhow!("赛历资产无效：{err:#}"))?;
+    Ok(if taiwan { tw } else { jp })
+}
+
+/// 按所属服务器和单人育成赛事编号查询，缺失时报错。
+pub(super) fn program(taiwan: bool, id: u32) -> Result<RaceProgram> {
+    let rows = programs(taiwan)?;
+    rows.binary_search_by_key(&id, |race| race.id)
+        .ok()
+        .and_then(|index| rows.get(index))
+        .copied()
+        .with_context(|| format!("当前服务器没有赛事 {id}"))
+}
+
+/// 按编号升序返回当前服主表的全部单人育成比赛，含无法自选的比赛。
+pub(super) fn programs(taiwan: bool) -> Result<&'static [RaceProgram]> {
+    Ok(&calendar(taiwan)?.programs)
+}
+
+/// 返回指定衣装的草地、泥地及短、英里、中、长适性，1 至 8 对应 G 至 S。
+pub(super) fn aptitudes(taiwan: bool, uma: u32) -> Result<([u8; 2], [u8; 4])> {
+    let row = calendar(taiwan)?
+        .aptitudes
+        .get(&uma)
+        .with_context(|| format!("当前服务器缺少衣装 {uma} 的适性"))?;
+    Ok((row.ground, row.distance))
+}
+
+/// 按给定适性与最低档合并本服 72 个回合的自选赛等级。第 0 格对应 T1，0 表示无候选。
+pub(super) fn merged_grades(taiwan: bool, ground: [u8; 2], distance: [u8; 4], min: u8) -> Result<Vec<i32>> {
+    ensure!(
+        valid_scores(ground, distance) && (1..=8).contains(&min),
+        "适性及最低档须为 1 至 8"
+    );
+    Ok(merge_by_aptitude(
+        &calendar(taiwan)?.grades,
+        ground.map(i32::from),
+        distance.map(i32::from),
+        i32::from(min),
+    ))
+}
+
+#[cfg(test)]
+mod tests;

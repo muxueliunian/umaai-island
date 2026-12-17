@@ -1,0 +1,48 @@
+{
+  "seed": 42,
+  "opening_fans": 1,
+  "races": {
+    "finish": "win_without_retry",
+    "fan_scale": "1.00",
+    "ura": [2016, 2116, 2216]
+  },
+  "inheritance": [
+    {
+      "effects": {
+        "stats": [20, 6, 0, 0, 0, 0], "limits": [10, 4, 0, 0, 0],
+        "vital": 0, "max_vital": 0, "motivation": 0, "bonds": [], "hints": [[20002, 1, 1]]
+      },
+      "aptitudes": {"ground": [7, 7], "distance": [4, 8, 7, 4], "style": [5, 7, 2, 1]}
+    },
+    {
+      "effects": {
+        "stats": [10, 0, 15, 0, 0, 10], "limits": [5, 0, 10, 0, 0],
+        "vital": 0, "max_vital": 0, "motivation": 0, "bonds": [], "hints": [[20002, 1, 2]]
+      }
+    }
+  ],
+  "choices": {
+    "501029101": {"option": 1},
+    "501029102": {"option": 3},
+    "501029104": {"option": 2},
+    "501029302": {"option": 1, "result": 1},
+    "501029506": {"option": 1},
+    "501029510": {"option": 1},
+    "501029511": {"option": 1},
+    "501029516": {"option": 1},
+    "501029520": {"option": 1},
+    "501029524": {"option": 2},
+    "501029715": {"option": 2},
+    "501029800": {"option": 1},
+    "501029801": {"option": 1},
+    "501029802": {"option": 1, "result": 1},
+    "801002001": {"option": 1},
+    "801002002": {"option": 1},
+    "801052001": {"option": 1},
+    "801052002": {"option": 1},
+    "801072002": {"option": 1},
+    "809049031": {"option": 2},
+    "830230001": {"option": 1},
+    "830263002": {"option": 2}
+  }
+}

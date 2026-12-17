@@ -1,0 +1,11 @@
+[package]
+name = "island-launcher"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "island-ai"
+path = "src/main.rs"
+# 启动器没有公共 API，避免与 island-ai 库写入同一个文档目录。
+doc = false

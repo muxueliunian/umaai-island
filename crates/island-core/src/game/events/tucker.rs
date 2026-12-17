@@ -1,0 +1,351 @@
+//! 塔克事件按游戏回合推进。同训固有和事件分别登记，落位时才合并擅长率。
+
+use anyhow::{Context, Result, bail, ensure};
+use rand::Rng;
+use umasim::game::{FriendOutState, Game, PersonType, SupportCard};
+
+use super::IslandGame;
+use crate::config::TuckerChoices;
+
+#[cfg(test)]
+mod checks;
+mod observation;
+#[cfg(test)]
+mod samples;
+#[cfg(test)]
+mod tests;
+
+pub use observation::{TuckerCheck, TuckerRepeat, TuckerReport};
+
+fn draw_repeat(repeat: u8, great: u8, mut draw: impl FnMut() -> u8) -> TuckerRepeat {
+    if draw() >= repeat {
+        TuckerRepeat::Miss
+    } else if draw() < great {
+        TuckerRepeat::Raised
+    } else {
+        TuckerRepeat::Steady
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Specialty {
+    // 仅在实际与塔克同训时按卡组槽位记录，不能用岛训练的全队牵绊名单代替。
+    shared: Vec<u8>,
+    event: u8,
+}
+
+/// 待处理的训练后事件与相邻两回合的临时擅长率。外出进度和牵绊由引擎自持。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::game) struct Tucker {
+    queued: Option<usize>,
+    active: Specialty,
+    next: Specialty,
+    started: u8,
+    finished: bool,
+    checks: observation::Observations,
+}
+
+struct Outing {
+    step: usize,
+    reward: Reward,
+    development: Option<u16>,
+}
+
+impl Tucker {
+    fn shared_bonus(card: &SupportCard, taiwan: bool) -> Result<u8> {
+        match (card.card_id, card.data.unique_effect_param.as_slice()) {
+            (10128, _) => Ok(0),
+            (30257, _) if taiwan && level(card) < 30 => Ok(0),
+            (30257, &[122, 19, value, ..]) => Ok(u8::try_from(value)?),
+            _ => bail!("塔克同训固有缺少擅长率参数"),
+        }
+    }
+
+    fn outing(day: u8, card: &SupportCard, used: &[bool], choices: &TuckerChoices) -> Result<Outing> {
+        let step = used.iter().take_while(|&&done| done).count();
+        ensure!(used.len() == 5 && !used[step..].contains(&true), "塔克外出段数不连续");
+        let reward = Reward::outing(step, choices.recover_on_third)?;
+        let development = outing_extra(day, level(card), choices.gain_development[step]);
+        Ok(Outing { step, reward, development })
+    }
+
+    pub(in crate::game) fn next_day(&mut self) {
+        self.checks = Default::default();
+    }
+}
+
+// 五维、技能 Pt 和回复量是卡面倍率生效前的数值。体力上限、干劲和牵绊不乘倍率。
+struct Reward {
+    stats: [i32; 6],
+    vital: i32,
+    max_vital: i32,
+    motivation: i32,
+    friendship: i32,
+    specialty: u8,
+}
+
+impl Reward {
+    const BASE: Self = Self {
+        stats: [0; 6],
+        vital: 0,
+        max_vital: 0,
+        motivation: 1,
+        friendship: 5,
+        specialty: 0,
+    };
+
+    fn outing(step: usize, recover_on_third: bool) -> Result<Self> {
+        Ok(match step {
+            0 => Self {
+                stats: [0, 35, 0, 0, 0, 0],
+                max_vital: 4,
+                vital: 20,
+                specialty: 20,
+                ..Self::BASE
+            },
+            1 => Self {
+                stats: [30, 0, 0, 0, 0, 0],
+                vital: 20,
+                specialty: 20,
+                ..Self::BASE
+            },
+            2 if recover_on_third => Self {
+                vital: 50,
+                specialty: 30,
+                ..Self::BASE
+            },
+            2 => Self {
+                stats: [8, 8, 8, 8, 8, 10],
+                specialty: 30,
+                ..Self::BASE
+            },
+            3 => Self {
+                stats: [0, 15, 0, 15, 0, 0],
+                vital: 25,
+                specialty: 20,
+                ..Self::BASE
+            },
+            4 => Self {
+                stats: [0, 0, 30, 0, 0, 0],
+                vital: 30,
+                specialty: 120,
+                ..Self::BASE
+            },
+            _ => bail!("塔克外出段数越界"),
+        })
+    }
+}
+
+// 离线卡表是每个突破档的满级面板。追加事件按实际等级门槛判断，独立于建设预算。
+fn level(card: &SupportCard) -> u32 {
+    15 + 5 * (card.data.rarity + card.rank)
+}
+
+fn outing_extra(day: u8, level: u32, gain_development: bool) -> Option<u16> {
+    if !(8..=60).contains(&day) {
+        return None;
+    }
+    let gain = if level >= 41 { 80 } else { 30 };
+    Some(if gain_development { gain } else { 0 })
+}
+
+impl IslandGame {
+    fn tucker_slot(&self) -> Result<usize> {
+        let id = self.base.friend.card_id.context("没有登记塔克")?;
+        let slot = self.person_index_of_card(id).context("找不到塔克人头")?;
+        let card = self.base.deck.get(slot).context("塔克人头不在卡组中")?;
+        ensure!(
+            matches!(id, 10128 | 30257) && card.card_id == id && card.data.chara_id == 9049,
+            "塔克卡片和人头不符"
+        );
+        Ok(slot)
+    }
+
+    fn reward_tucker(&mut self, slot: usize, reward: Reward) -> Result<()> {
+        let effect = 100 + self.base.friend.event_bonus;
+        let recovery = 100 + self.base.friend.vital_bonus;
+        self.award_stats(reward.stats.map(|value| value * effect / 100))?;
+        let uma = &mut self.base.uma;
+        uma.max_vital = uma
+            .max_vital
+            .checked_add(reward.max_vital)
+            .context("塔克体力上限溢出")?;
+        uma.vital = uma
+            .vital
+            .saturating_add(reward.vital * recovery / 100)
+            .min(uma.max_vital);
+        uma.add_motivation(reward.motivation);
+        self.base.add_friendship(&mut self.persons, slot, reward.friendship);
+        self.tucker.next.event = reward.specialty;
+        Ok(())
+    }
+
+    /// 成功训练时记录实际同训者。训练后事件延至建设与灵感结算之后。
+    pub(in crate::game) fn queue_tucker_training(&mut self, partners: impl Iterator<Item = usize>) -> Result<()> {
+        let slot = self.tucker_slot()?;
+        if self.base.friend.out_state == FriendOutState::Away {
+            return Ok(());
+        }
+        let mut present = false;
+        let mut shared = vec![0; self.base.deck.len()];
+        let bonus = Tucker::shared_bonus(&self.base.deck[slot], self.taiwan_training)?;
+        for i in partners {
+            present |= i == slot;
+            if self.persons.get(i).context("同训人头越界")?.person_type == PersonType::Card {
+                *shared.get_mut(i).context("同训卡槽越界")? = bonus;
+            }
+        }
+        if present {
+            ensure!(self.tucker.queued.is_none(), "塔克训练后事件重复登记");
+            self.tucker.next.shared = shared;
+            self.tucker.queued = Some(slot);
+        }
+        Ok(())
+    }
+
+    /// 首遇必发，之后按事件流判定重复事件，触发后再判定是否提升干劲。
+    pub(super) fn finish_tucker_training(&mut self, rng: &mut impl Rng) -> Result<()> {
+        let Some(slot) = self.tucker.queued.take() else {
+            return Ok(());
+        };
+        if self.base.friend.out_state == FriendOutState::UnClicked {
+            let reward = Reward {
+                stats: [5, 5, 5, 0, 0, 0],
+                max_vital: 4,
+                friendship: 10,
+                ..Reward::BASE
+            };
+            self.reward_tucker(slot, reward)?;
+            self.base.friend.out_state = FriendOutState::BeforeUnlock;
+        } else {
+            let bond = self.persons.get(slot).context("塔克槽位越界")?.friendship;
+            let outcome = self
+                .tucker
+                .check_repeat(self.day()?, bond, self.base.uma.motivation, &self.rules, rng)?;
+            if outcome == TuckerRepeat::Miss {
+                return Ok(());
+            }
+            let reward = Reward {
+                stats: [0, 5, 0, 0, 0, 0],
+                motivation: i32::from(outcome == TuckerRepeat::Raised),
+                specialty: 20,
+                ..Reward::BASE
+            };
+            self.reward_tucker(slot, reward)?;
+        }
+        Ok(())
+    }
+
+    fn unlock_tucker(&mut self, slot: usize) -> Result<()> {
+        let reward = if self.tucker_choices.recover_on_unlock {
+            Reward {
+                vital: 20,
+                stats: [0, 0, 0, 0, 0, 10],
+                ..Reward::BASE
+            }
+        } else {
+            self.add_skill_hint(20038, 1, 5)?;
+            Reward {
+                stats: [5, 5, 0, 5, 0, 0],
+                ..Reward::BASE
+            }
+        };
+        self.reward_tucker(slot, reward)?;
+        let lucky = &mut self.base.uma.flags.lucky_count;
+        *lucky = lucky.checked_add(1).context("幸运体质次数溢出")?;
+        self.base.friend.out_state = FriendOutState::AfterUnlock;
+        Ok(())
+    }
+
+    /// 每个游戏回合开始时切换一次临时效果，并在生成面板前处理解锁和经典年新年。
+    pub(in crate::game) fn begin_tucker(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
+        if self.tucker.started == day {
+            return Ok(());
+        }
+        self.tucker.active = std::mem::take(&mut self.tucker.next);
+        self.tucker.started = day;
+        if self.base.friend.out_state == FriendOutState::BeforeUnlock {
+            let slot = self.tucker_slot()?;
+            let bond = self.persons[slot].friendship;
+            if self
+                .tucker
+                .check_unlock(day, bond, self.base.uma.motivation, &self.rules, rng)?
+            {
+                self.unlock_tucker(slot)?;
+            }
+        }
+        if day == 25 && self.base.friend.out_state == FriendOutState::AfterUnlock {
+            let slot = self.tucker_slot()?;
+            let reward = Reward {
+                stats: [10, 0, 0, 0, 0, 0],
+                vital: 15,
+                ..Reward::BASE
+            };
+            self.reward_tucker(slot, reward)?;
+            self.add_skill_hint(20324, 1, 3)?;
+        }
+        Ok(())
+    }
+
+    /// 本回合擅长位权重的万分比。先合并整数分子，落位前只换算一次。
+    pub(in crate::game) fn tucker_specialty_bp(&self, slot: usize) -> u32 {
+        if self.persons.get(slot).map(|p| p.person_type) != Some(PersonType::Card) {
+            return 10_000;
+        }
+        let bonus = &self.tucker.active;
+        let shared = u32::from(bonus.shared.get(slot).copied().unwrap_or_default());
+        let event = u32::from(bonus.event);
+        if self.rules.multiply_specialty {
+            (100 + shared) * (100 + event)
+        } else {
+            (100 + shared + event) * 100
+        }
+    }
+
+    /// 消耗一个外出段和一个行动。追加事件有单独的时窗，技能 Pt 固定为 3。
+    pub(in crate::game) fn tucker_outing(&mut self) -> Result<()> {
+        let day = self.day()?;
+        let slot = self.tucker_slot()?;
+        ensure!(self.base.can_friend_outing(), "塔克外出未解锁或已经用完");
+        let outing = Tucker::outing(
+            day,
+            &self.base.deck[slot],
+            &self.base.friend.out_used,
+            &self.tucker_choices,
+        )?;
+        // 本体、追加奖励和已使用段数须同时生效，后续一笔领取失败时保留行动机会。
+        let mut next = self.clone();
+        next.record_action(day, outing.development.unwrap_or_default(), false)?;
+        next.reward_tucker(slot, outing.reward)?;
+        match outing.step {
+            1 => next.add_skill_hint(20365, 1, 2)?,
+            4 => next.add_skill_hint(20365, 2, 3)?,
+            _ => {}
+        }
+        if outing.development.is_some() {
+            next.award_stats([0, 0, 0, 0, 0, 3])?;
+        }
+        next.base.friend.out_used[outing.step] = true;
+        *self = next;
+        Ok(())
+    }
+
+    /// 剧本结局之后，仅对已首遇的塔克结算一次。两档均用折半前终值，不再应用卡面倍率。
+    pub(super) fn finish_tucker(&mut self) -> Result<()> {
+        let state = self.base.friend.out_state;
+        if self.tucker.finished || !matches!(state, FriendOutState::BeforeUnlock | FriendOutState::AfterUnlock) {
+            return Ok(());
+        }
+        let used = &self.base.friend.out_used;
+        ensure!(used.len() == 5, "塔克外出进度应有五段");
+        // 完成五段的实录是三项折半后各 +9。其余已首遇者暂按笔记的低档模拟。
+        let gain = if used.iter().all(|&done| done) {
+            [18, 18, 0, 18, 0, 65]
+        } else {
+            [10, 10, 0, 10, 0, 40]
+        };
+        self.award_stats(gain)?;
+        self.tucker.finished = true;
+        Ok(())
+    }
+}

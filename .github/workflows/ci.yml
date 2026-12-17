@@ -1,0 +1,41 @@
+name: Island checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+      - name: Prepare locked dependencies
+        run: cargo fetch --locked
+      - name: Verify workspace
+        env:
+          CARGO_NET_OFFLINE: "true"
+          RUSTDOCFLAGS: "-D rustdoc::broken_intra_doc_links"
+        run: |
+          cargo fmt --all --check
+          cargo check --workspace --all-targets --offline --locked
+          cargo clippy --workspace --all-targets --offline --locked -- -D warnings
+          cargo test --workspace --release --offline --locked
+          cargo doc --workspace --no-deps --offline --locked
+          cargo build --workspace --release --offline --locked
+          ./target/release/island --version
+          ./target/release/island search --seed 7
+      - name: Check Rust architecture
+        run: |
+          cargo install --locked --debug --version '=0.3.0' deslop-please
+          CARGO_NET_OFFLINE=true deslop-please --lang rust

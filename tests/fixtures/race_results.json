@@ -1,0 +1,144 @@
+{
+  "taiwan": [
+    {
+      "day": 12, "program_id": 1090, "rank": 1,
+      "fans_before": 1, "gained_fans": 1150, "race_fans": 1151, "story_fans": 0, "fans_after": 1151,
+      "before": [215, 254, 221, 185, 120, 230],
+      "gain": [0, 0, 3, 3, 3, 39],
+      "after": [215, 254, 224, 188, 123, 269],
+      "limits": [1875, 1713, 1716, 1600, 1309],
+      "max_vital": 104, "vital": [50, 50], "chair": [7, 11], "reporter": [0, 0],
+      "development": 60, "points": [564, 624]
+    },
+    {
+      "day": 23, "program_id": 623, "rank": 1,
+      "fans_before": 1151, "gained_fans": 10478, "race_fans": 11629, "story_fans": 0, "fans_after": 11629,
+      "before": [361, 364, 338, 269, 273, 515],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [364, 367, 341, 272, 276, 573],
+      "limits": [1875, 1713, 1716, 1600, 1309],
+      "max_vital": 104, "vital": [79, 79], "chair": [16, 20], "reporter": [18, 18],
+      "development": 61, "points": [879, 940]
+    },
+    {
+      "day": 31, "program_id": 162, "rank": 1,
+      "fans_before": 11629, "gained_fans": 16926, "race_fans": 28555, "story_fans": 0, "fans_after": 28555,
+      "before": [518, 450, 412, 452, 348, 825],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [521, 453, 415, 455, 351, 883],
+      "limits": [1880, 1719, 1718, 1600, 1312],
+      "max_vital": 108, "vital": [54, 54], "chair": [32, 36], "reporter": [18, 18],
+      "development": 62, "points": [631, 693]
+    },
+    {
+      "day": 34, "program_id": 165, "rank": 1,
+      "fans_before": 28555, "gained_fans": 18073, "race_fans": 46628, "story_fans": 0, "fans_after": 46628,
+      "before": [522, 529, 416, 476, 351, 907],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [525, 532, 419, 479, 354, 965],
+      "limits": [1880, 1719, 1718, 1600, 1312],
+      "max_vital": 112, "vital": [65, 65], "chair": [43, 47], "reporter": [18, 18],
+      "development": 62, "points": [882, 944]
+    },
+    {
+      "day": 38, "program_id": 103, "rank": 1,
+      "fans_before": 46628, "gained_fans": 6193, "race_fans": 52821, "story_fans": 0, "fans_after": 52821,
+      "before": [608, 620, 478, 568, 396, 1207],
+      "gain": [3, 0, 3, 3, 3, 45],
+      "after": [611, 620, 481, 571, 399, 1252],
+      "limits": [1880, 1719, 1718, 1600, 1312],
+      "max_vital": 112, "vital": [53, 53], "chair": [59, 63], "reporter": [18, 18],
+      "development": 62, "points": [93, 155]
+    },
+    {
+      "day": 44, "program_id": 167, "rank": 1,
+      "fans_before": 52821, "gained_fans": 17205, "race_fans": 70026, "story_fans": 0, "fans_after": 70026,
+      "before": [773, 688, 573, 619, 453, 1403],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [776, 691, 576, 622, 456, 1461],
+      "limits": [1880, 1719, 1718, 1600, 1312],
+      "max_vital": 112, "vital": [98, 98], "chair": [63, 67], "reporter": [18, 18],
+      "development": 62, "points": [578, 640]
+    },
+    {
+      "day": 54, "program_id": 3, "rank": 1,
+      "fans_before": 70026, "gained_fans": 23227, "race_fans": 93253, "story_fans": 0, "fans_after": 93253,
+      "before": [1021, 903, 712, 792, 549, 1932],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [1024, 906, 715, 795, 552, 1990],
+      "limits": [1880, 1719, 1718, 1600, 1312],
+      "max_vital": 112, "vital": [62, 62], "chair": [72, 76], "reporter": [18, 18],
+      "development": 63, "points": [604, 667]
+    },
+    {
+      "day": 57, "program_id": 5, "rank": 1,
+      "fans_before": 93253, "gained_fans": 17252, "race_fans": 110505, "story_fans": 0, "fans_after": 110505,
+      "before": [1114, 989, 772, 847, 592, 2068],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [1117, 992, 775, 850, 595, 2126],
+      "limits": [1883, 1722, 1720, 1600, 1314],
+      "max_vital": 112, "vital": [102, 102], "chair": [76, 80], "reporter": [18, 18],
+      "development": 63, "points": [820, 883]
+    },
+    {
+      "day": 69, "program_id": 77, "rank": 1,
+      "fans_before": 110505, "gained_fans": 17740, "race_fans": 128245, "story_fans": 0, "fans_after": 128245,
+      "before": [1372, 1246, 1102, 1107, 783, 2932],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [1373, 1247, 1105, 1110, 786, 2990],
+      "limits": [1883, 1722, 1720, 1600, 1314],
+      "max_vital": 112, "vital": [83, 83], "chair": [92, 96], "reporter": [18, 18],
+      "development": 0, "points": [0, 0]
+    },
+    {
+      "day": 70, "program_id": 79, "rank": 1,
+      "fans_before": 128245, "gained_fans": 51615, "race_fans": 179860, "story_fans": 0, "fans_after": 179860,
+      "before": [1373, 1247, 1105, 1110, 786, 2990],
+      "gain": [3, 3, 3, 3, 3, 58],
+      "after": [1374, 1248, 1108, 1113, 789, 3048],
+      "limits": [1883, 1722, 1720, 1600, 1314],
+      "max_vital": 112, "vital": [83, 83], "chair": [96, 100], "reporter": [18, 18],
+      "development": 0, "points": [0, 0]
+    },
+    {
+      "day": 74, "program_id": 2008, "rank": 1,
+      "fans_before": 179860, "gained_fans": 11827, "race_fans": 191687, "story_fans": 0, "fans_after": 191687,
+      "before": [1424, 1315, 1229, 1189, 859, 3227],
+      "gain": [13, 13, 13, 13, 13, 52],
+      "after": [1430, 1321, 1235, 1201, 872, 3279],
+      "limits": [1883, 1722, 1720, 1600, 1314],
+      "max_vital": 112, "vital": [64, 64], "chair": [100, 100], "reporter": [18, 18],
+      "development": 0, "points": [0, 0]
+    },
+    {
+      "day": 76, "program_id": 2114, "rank": 1,
+      "fans_before": 191687, "gained_fans": 16895, "race_fans": 208582, "story_fans": 0, "fans_after": 208582,
+      "before": [1445, 1326, 1239, 1205, 874, 3300],
+      "gain": [13, 13, 13, 13, 13, 78],
+      "after": [1451, 1332, 1245, 1211, 887, 3378],
+      "limits": [1883, 1722, 1720, 1600, 1314],
+      "max_vital": 112, "vital": [49, 49], "chair": [100, 100], "reporter": [18, 18],
+      "development": 0, "points": [0, 0]
+    },
+    {
+      "day": 78, "program_id": 2211, "rank": 1,
+      "fans_before": 208582, "gained_fans": 49290, "race_fans": 257872, "story_fans": 0, "fans_after": 257872,
+      "before": [1476, 1339, 1251, 1216, 892, 3410],
+      "gain": [13, 13, 13, 13, 13, 104],
+      "after": [1482, 1345, 1257, 1222, 905, 3514],
+      "limits": [1883, 1722, 1720, 1600, 1314],
+      "max_vital": 112, "vital": [34, 34], "chair": [100, 100], "reporter": [18, 18],
+      "development": 0, "points": [0, 0]
+    }
+  ],
+  "japan": {
+    "day": 20, "program_id": 633, "rank": 1,
+    "fans_before": 1447, "gained_fans": 5994, "race_fans": 7441, "story_fans": 500, "fans_after": 7941,
+    "before": [510, 407, 291, 366, 286, 1124],
+    "gain": [0, 0, 12, 0, 0, 52],
+    "after": [510, 407, 303, 366, 286, 1176],
+    "limits": [1930, 1716, 1700, 1600, 1300],
+    "max_vital": 104, "vital": [68, 53], "chair": [23, 23], "reporter": [9, 24],
+    "development": 21, "points": [589, 610]
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "island-sim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+island-core.workspace = true
+rand.workspace = true
+umaai.workspace = true
+umaai-core.workspace = true
+umasim.workspace = true

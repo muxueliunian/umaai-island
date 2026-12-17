@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+exclude = ["umaai_next"]
+members = [
+    "crates/island-core",
+    "crates/island-sim",
+    "crates/island-ai",
+    "crates/island-cli",
+    "crates/island-tools",
+    "crates/island-launcher",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# 引擎稳定面（island-core 只依赖前三个；终端样例面另引 umaai-cli）
+umaai-core = { path = "umaai_next/crates/umaai-core" }
+umasim = { path = "umaai_next/crates/umasim" }
+umaai = { path = "umaai_next/crates/umaai" }
+umaai-cli = { path = "umaai_next/crates/umaai-cli" }
+
+# 本仓内部 crate（有消费者时再登记下一个）
+island-core = { path = "crates/island-core" }
+island-ai = { path = "crates/island-ai" }
+
+anyhow = "1.0.104"
+rand = { version = "0.9.5", features = ["std_rng"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"

@@ -1,0 +1,20 @@
+# 剧本在线决策核心（输出信封 / 终局帧 / 运气追踪的最小接线）
+#
+# 帧循环归宿主：本 crate 只提供纯函数，不持有帧通道、不打印。
+[package]
+name = "island-ai"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+umaai.workspace = true
+umasim.workspace = true
+island-core.workspace = true
+anyhow.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# 测试要初始化引擎静态数据并读构建配置
+umaai-core.workspace = true

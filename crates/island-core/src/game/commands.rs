@@ -1,0 +1,231 @@
+//! 回合动作的唯一准入规则。实际主页指令只约束当前回合，换回合后清除。
+
+use anyhow::{Result, bail, ensure};
+
+use super::schedule::{Schedule, camp, island_day};
+use super::{Action, IslandGame, Stage};
+
+/// 当前主页允许的指令。显式禁用项优先于启用项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeCommands {
+    enabled: Vec<u16>,
+    island_blocked: bool,
+}
+
+impl HomeCommands {
+    /// `enabled` 只收录启用的主页指令，`disabled` 是两类禁用信息的并集。
+    pub fn new(enabled: &[u16], disabled: &[u16], special_home_id: Option<u8>) -> Self {
+        let enabled = enabled.iter().copied().filter(|id| !disabled.contains(id)).collect();
+        Self {
+            enabled,
+            island_blocked: matches!(special_home_id, Some(1 | 2 | 7 | 8)),
+        }
+    }
+
+    pub(super) fn allows(&self, id: u16) -> bool {
+        self.enabled.contains(&id) && !(id == 3101 && self.island_blocked)
+    }
+}
+
+impl IslandGame {
+    /// 预览合法比赛行动的发展 Pt。预览不会计入建设，结算使用实际输入。
+    pub fn race_development_preview(&self, action: &Action) -> Result<u16> {
+        ensure!(
+            matches!(action, Action::TargetRace | Action::FinalRace | Action::Race),
+            "不是比赛行动"
+        );
+        self.ensure_action(action)?;
+        let day = self.day()?;
+        let entry = self.prepare_entry(day, action)?;
+        self.race_development(day, entry.schedule)
+    }
+
+    pub(super) fn race_development(&self, day: u8, schedule: Schedule) -> Result<u16> {
+        if !(3..=60).contains(&day) {
+            return Ok(0);
+        }
+        let bonus = self.bonuses()?.and_then(|b| b.development()).unwrap_or(0);
+        let extra = if schedule == Schedule::Target {
+            200
+        } else {
+            self.data.effects(&self.built()?, 101, 0)?.race_percent
+        };
+        Ok(((100 + i32::from(bonus) + extra) / 5).try_into()?)
+    }
+
+    /// 为当前行动决策点安装可见主页约束。换回合后自动失效。
+    pub fn set_home_commands(&mut self, turn: u8, home: HomeCommands) -> Result<()> {
+        self.require_observed()?;
+        ensure!(turn == self.day()?, "主页回合不符");
+        self.require_decision(turn)?;
+        self.home = Some(home);
+        Ok(())
+    }
+
+    fn require_decision(&self, turn: u8) -> Result<()> {
+        ensure!(self.career_failure().is_none(), "育成已结束");
+        ensure!(self.stage == Stage::Train, "当前不是行动决策点");
+        if let Some(state) = &self.construction {
+            ensure!(state.awaiting_action(turn), "T{turn} 已行动或缺少前置步骤");
+        }
+        Ok(())
+    }
+
+    pub(super) fn ensure_action(&self, action: &Action) -> Result<()> {
+        if matches!(action, Action::Train(i) if *i >= 5) {
+            bail!("训练下标越界");
+        }
+        let turn = self.day()?;
+        self.require_decision(turn)?;
+        let timing = self.decision_schedule(turn)?;
+        ensure!(self.admits(action, turn, timing)?, "T{turn} 不允许执行 {action}");
+        Ok(())
+    }
+
+    fn admits(&self, action: &Action, day: u8, timing: Schedule) -> Result<bool> {
+        let Some(id) = action.command_id(day)? else {
+            return Ok(false);
+        };
+        if self.home.as_ref().is_some_and(|commands| !commands.allows(id)) {
+            return Ok(false);
+        }
+        match timing {
+            Schedule::Target => return Ok(*action == Action::TargetRace),
+            Schedule::Required => return Ok(*action == Action::Race),
+            Schedule::Final => return Ok(*action == Action::FinalRace),
+            Schedule::Optional | Schedule::None => {}
+        }
+        Ok(match action {
+            Action::Train(_) => true,
+            Action::Race => timing == Schedule::Optional && self.experiment.is_none(),
+            Action::CampOuting => camp(day),
+            Action::Clinic => !self.base.is_xiahesu() && !self.base.uma.flags.ill.is_empty(),
+            Action::Rest | Action::Outing => !camp(day),
+            Action::TuckerOuting => {
+                !camp(day) && matches!(self.base.friend.card_id, Some(10128 | 30257)) && self.base.can_friend_outing()
+            }
+            Action::IslandTrain => {
+                island_day(day) && self.construction.as_ref().is_some_and(|state| state.has_ticket())
+            }
+            _ => false,
+        })
+    }
+
+    fn decision_schedule(&self, day: u8) -> Result<Schedule> {
+        let timing = self.race_schedule(day)?;
+        if self.construction.is_some() && matches!(timing, Schedule::Target | Schedule::Final) {
+            ensure!(self.has_enough_fans()?, "粉丝数不足，需确认目标赛未报名结果");
+        }
+        Ok(timing)
+    }
+
+    pub(super) fn turn_actions(&self) -> Result<Vec<Action>> {
+        use Action::*;
+        let day = self.day()?;
+        self.require_decision(day)?;
+        let timing = self.decision_schedule(day)?;
+        let mut actions = Vec::with_capacity(11);
+        let others = [
+            Rest,
+            Outing,
+            TuckerOuting,
+            Clinic,
+            CampOuting,
+            IslandTrain,
+            Race,
+            TargetRace,
+            FinalRace,
+        ];
+        for action in (0..5).map(Train).chain(others) {
+            if self.admits(&action, day, timing)? {
+                actions.push(action);
+            }
+        }
+        ensure!(!actions.is_empty(), "T{day} 的主页指令与赛程或资源冲突");
+        Ok(actions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+    use umaai_core::Ill;
+    use umasim::game::{FriendOutState, Game};
+    use umasim::search::FlatSearchGame;
+    use umasim::trainer::RandomTrainer;
+
+    use super::*;
+    use crate::game::replay::game_for_replay;
+
+    #[test]
+    fn restrictions_are_local_to_the_visible_turn() -> Result<()> {
+        let mut game = game_for_replay()?;
+        let mut rng = StdRng::seed_from_u64(42);
+        while game.day()? != 7 || game.stage != Stage::Train {
+            if game.stage == Stage::Train {
+                game.record_turn(game.day()?, if game.day()? < 3 { 0 } else { 60 }, false)?;
+            } else {
+                game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+            }
+            assert!(game.next());
+        }
+        assert!(game.list_actions()?.contains(&Action::IslandTrain));
+        let enabled = [101, 105, 3101, 801, 390];
+        for special in [1, 2, 7, 8] {
+            game.set_home_commands(7, HomeCommands::new(&enabled, &[105], Some(special)))?;
+            assert_eq!(game.list_actions()?, [Action::Train(0)]);
+            let before = game.clone();
+            assert!(game.apply_root_action(&Action::IslandTrain, &mut rng).is_err());
+            assert!(game.record_turn(7, 0, true).is_err());
+            assert_eq!(game, before);
+        }
+        game.set_home_commands(7, HomeCommands::new(&enabled, &[3101], None))?;
+        assert_eq!(game.list_actions()?, [Action::Train(0), Action::Train(1)]);
+        game.uma_mut().flags.ill = Ill::UNKNOWN;
+        game.friend.out_state = FriendOutState::AfterUnlock;
+        assert!(game.list_actions()?.contains(&Action::TuckerOuting));
+        let mut friend = game.clone();
+        friend.apply_root_action(&Action::TuckerOuting, &mut rng)?;
+        assert_eq!(friend.friend.out_used, [true, false, false, false, false]);
+        game.apply_root_action(&Action::Clinic, &mut rng)?;
+        assert!(game.uma().flags.ill.is_empty());
+        assert!(game.list_actions().is_err());
+        assert!(game.next());
+        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        assert!(game.next());
+        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        assert!(game.next());
+        assert_eq!(game.day()?, 8);
+        assert!(game.set_home_commands(7, HomeCommands::new(&[], &[], None)).is_err());
+        assert!(game.list_actions()?.contains(&Action::IslandTrain));
+        game.apply_root_action(&Action::IslandTrain, &mut rng)?;
+        assert!(!game.progress()?.has_ticket());
+        assert!(game.apply_root_action(&Action::IslandTrain, &mut rng).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn another_friend_after_tucker_does_not_hide_her_outing() -> Result<()> {
+        let dir = crate::testing::data_dir();
+        umaai_core::Data::init(&dir)?;
+        let mut cfg = umaai::Config::load_from_data_root(&dir, None)?;
+        cfg.sim.cards = vec![302424, 302464, 302484, 302564, 302574, 300214];
+        let mut game = crate::build_game(&cfg, crate::IslandData::load(&dir)?.into())?;
+        assert_eq!(game.friend.card_id, Some(30257));
+        game.set_rule_master(17);
+        let mut rng = StdRng::seed_from_u64(42);
+        while game.day()? < 20 || game.stage != Stage::Train {
+            if game.stage == Stage::Train {
+                game.record_turn(game.day()?, 0, false)?;
+            } else {
+                game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+            }
+            assert!(game.next());
+        }
+        game.friend.out_state = FriendOutState::AfterUnlock;
+        assert!(game.list_actions()?.contains(&Action::TuckerOuting));
+        Ok(())
+    }
+}

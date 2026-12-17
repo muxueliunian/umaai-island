@@ -1,0 +1,21 @@
+# 训练顺序按零基编号表示速、耐、力、根、智。
+sample_order = [0, 1, 2, 3, 4]
+
+# 离线模拟假设，以下四项为 0–100 的整数百分比。
+[events]
+unlock_low = 5     # 塔克已首遇，牵绊不足 60
+unlock_high = 50   # 牵绊达到 60
+repeat = 40        # 成功同训后再次触发
+great = 10         # 触发后额外提升干劲
+multiply_specialty = true  # +60 与 +20 乘算 1.92，false 改为加算 1.80
+
+[tucker_choices]
+recover_on_unlock = false
+recover_on_third = false
+gain_development = [true, true, true, true, true]
+
+# 仅计已学技能，不根据技能 Pt 和灵感等级推算。
+[learned_skills]
+speed = 0
+acceleration = 0
+recovery = 0

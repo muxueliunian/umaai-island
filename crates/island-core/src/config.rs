@@ -1,0 +1,251 @@
+//! 剧本配置段（`island_config.toml`）：schema、载入与覆盖层合并
+//!
+//! 复用引擎「默认层 + 覆盖层」的泛型解析（`OverlayConfig` / `parse_with_overlay`）：
+//! 默认层字段齐全、未知键严格报错；覆盖层同构、字段全 `Option`，段缺失整段沿用。
+//! 根目录由宿主注入，本模块不写死路径。
+
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use umaai::config::{OverlayConfig, parse_with_overlay};
+
+mod inputs;
+
+pub use inputs::{LearnedSkills, TuckerChoices};
+
+/// 塔克的离线事件概率（整数百分比）与临时擅长率叠算方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct EventRules {
+    pub(crate) unlock_low: u8,
+    pub(crate) unlock_high: u8,
+    pub(crate) repeat: u8,
+    pub(crate) great: u8,
+    pub(crate) multiply_specialty: bool,
+}
+
+impl Default for EventRules {
+    fn default() -> Self {
+        Self {
+            unlock_low: 5,
+            unlock_high: 50,
+            repeat: 40,
+            great: 10,
+            multiply_specialty: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventOverlay {
+    unlock_low: Option<u8>,
+    unlock_high: Option<u8>,
+    repeat: Option<u8>,
+    great: Option<u8>,
+    multiply_specialty: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChoicesOverlay {
+    recover_on_unlock: Option<bool>,
+    recover_on_third: Option<bool>,
+    gain_development: Option<[bool; 5]>,
+}
+
+impl ChoicesOverlay {
+    fn apply(self, choices: &mut TuckerChoices) {
+        choices.recover_on_unlock = self.recover_on_unlock.unwrap_or(choices.recover_on_unlock);
+        choices.recover_on_third = self.recover_on_third.unwrap_or(choices.recover_on_third);
+        choices.gain_development = self.gain_development.unwrap_or(choices.gain_development);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillsOverlay {
+    speed: Option<u16>,
+    acceleration: Option<u16>,
+    recovery: Option<u16>,
+}
+
+impl SkillsOverlay {
+    fn apply(self, skills: &mut LearnedSkills) {
+        skills.speed = self.speed.unwrap_or(skills.speed);
+        skills.acceleration = self.acceleration.unwrap_or(skills.acceleration);
+        skills.recovery = self.recovery.unwrap_or(skills.recovery);
+    }
+}
+
+impl EventRules {
+    fn merge(&mut self, overlay: EventOverlay) {
+        self.unlock_low = overlay.unlock_low.unwrap_or(self.unlock_low);
+        self.unlock_high = overlay.unlock_high.unwrap_or(self.unlock_high);
+        self.repeat = overlay.repeat.unwrap_or(self.repeat);
+        self.great = overlay.great.unwrap_or(self.great);
+        self.multiply_specialty = overlay.multiply_specialty.unwrap_or(self.multiply_specialty);
+    }
+
+    fn validate(self) -> Result<()> {
+        for (name, value) in [
+            ("unlock_low", self.unlock_low),
+            ("unlock_high", self.unlock_high),
+            ("repeat", self.repeat),
+            ("great", self.great),
+        ] {
+            ensure!(value <= 100, "events.{name} 需要 0 至 100 之间的百分比");
+        }
+        Ok(())
+    }
+}
+
+/// 剧本配置文件名（放在宿主注入的剧本配置根下）
+pub const SCENARIO_CONFIG_FILE: &str = "island_config.toml";
+
+/// 训练下标上限（0-4：速 / 耐 / 力 / 根 / 智）
+const TRAIN_INDEX_MAX: usize = 4;
+
+/// 剧本专属配置段
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IslandConfig {
+    /// 训练优先顺序（样例训练员按回合轮转取用）
+    pub(crate) sample_order: Vec<usize>,
+    #[serde(default)]
+    pub(crate) events: EventRules,
+    #[serde(default)]
+    pub(crate) tucker_choices: TuckerChoices,
+    #[serde(default)]
+    pub(crate) learned_skills: LearnedSkills,
+}
+
+/// 覆盖层：与默认层同构、字段全 `Option`（`None` = 沿用默认层）
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IslandConfigOverlay {
+    sample_order: Option<Vec<usize>>,
+    #[serde(default)]
+    events: EventOverlay,
+    #[serde(default)]
+    tucker_choices: ChoicesOverlay,
+    #[serde(default)]
+    learned_skills: SkillsOverlay,
+}
+
+impl OverlayConfig for IslandConfig {
+    type Overlay = IslandConfigOverlay;
+
+    fn apply_overlay(&mut self, overlay: Self::Overlay) {
+        if let Some(order) = overlay.sample_order {
+            self.sample_order = order;
+        }
+        self.events.merge(overlay.events);
+        overlay.tucker_choices.apply(&mut self.tucker_choices);
+        overlay.learned_skills.apply(&mut self.learned_skills);
+    }
+
+    fn validate(&self) -> Result<()> {
+        IslandConfig::validate(self)
+    }
+}
+
+impl IslandConfig {
+    /// 解析 TOML 文本（默认层 + 可选覆盖层；测试 / 内嵌场景复用）
+    pub fn parse(base_toml: &str, overlay_toml: Option<&str>) -> Result<Self> {
+        parse_with_overlay(base_toml, overlay_toml)
+    }
+
+    /// 载入：默认层文件 + 显式指定的覆盖层文件（给了就必须存在）
+    pub fn load(base: impl AsRef<Path>, overlay: Option<&Path>) -> Result<Self> {
+        let base = base.as_ref();
+        let base_text =
+            std::fs::read_to_string(base).with_context(|| format!("读取剧本配置失败: {}", base.display()))?;
+        let overlay_text = match overlay {
+            Some(path) => Some(
+                std::fs::read_to_string(path).with_context(|| format!("读取剧本覆盖配置失败: {}", path.display()))?,
+            ),
+            None => None,
+        };
+        Self::parse(&base_text, overlay_text.as_deref()).with_context(|| format!("剧本配置来源: {}", base.display()))
+    }
+
+    /// 载入：默认层 + **约定覆盖层**（`<dir>/island_config.toml`，存在才合并）
+    ///
+    /// 与引擎 `Config::load_with_overlay_file` 同语义：覆盖层缺席不报错。
+    pub fn load_with_overlay_file(base_dir: impl AsRef<Path>, dir: impl AsRef<Path>) -> Result<Self> {
+        let overlay = dir.as_ref().join(SCENARIO_CONFIG_FILE);
+        let overlay = overlay.exists().then_some(overlay);
+        Self::load(base_dir.as_ref().join(SCENARIO_CONFIG_FILE), overlay.as_deref())
+    }
+
+    /// 载入期校验：顺序表非空、训练下标在 0-4
+    fn validate(&self) -> Result<()> {
+        self.events.validate()?;
+        ensure!(!self.sample_order.is_empty(), "sample_order 不能为空");
+        for &index in &self.sample_order {
+            ensure!(
+                index <= TRAIN_INDEX_MAX,
+                "sample_order 训练下标越界: {index}（应为 0-{TRAIN_INDEX_MAX}）"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_base_ok() {
+        let cfg = IslandConfig::parse("sample_order = [0, 1, 2, 3, 4]", None).expect("默认层应可解析");
+        assert_eq!(cfg.sample_order, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn overlay_replaces_list() {
+        let cfg = IslandConfig::parse("sample_order = [0, 1, 2, 3, 4]", Some("sample_order = [4, 3]"))
+            .expect("覆盖层应可合并");
+        assert_eq!(cfg.sample_order, vec![4, 3]);
+    }
+
+    #[test]
+    fn event_overlay_changes_only_selected_probabilities() -> Result<()> {
+        let base = "sample_order = [0]\n[events]\nunlock_low = 12\nmultiply_specialty = false";
+        let cfg = IslandConfig::parse(base, Some("[events]\nrepeat = 100\nunlock_high = 0"))?;
+        assert_eq!(cfg.events.unlock_low, 12);
+        assert_eq!(cfg.events.unlock_high, 0);
+        assert_eq!(cfg.events.repeat, 100);
+        assert_eq!(cfg.events.great, 10);
+        assert!(!cfg.events.multiply_specialty);
+        assert!(IslandConfig::parse(base, Some("[events]\ngreat = 101")).is_err());
+        assert!(IslandConfig::parse(base, Some("[events]\nunknown = 1")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn event_choices_and_learned_skills_overlay_one_key_at_a_time() -> Result<()> {
+        let base = "sample_order=[0]\n[tucker_choices]\nrecover_on_unlock=true\n[learned_skills]\nspeed=3";
+        let overlay = "[tucker_choices]\nrecover_on_third=true\n[learned_skills]\nrecovery=2";
+        let cfg = IslandConfig::parse(base, Some(overlay))?;
+        assert!(cfg.tucker_choices.recover_on_unlock && cfg.tucker_choices.recover_on_third);
+        assert_eq!(cfg.tucker_choices.gain_development, [true; 5]);
+        assert_eq!(cfg.learned_skills, LearnedSkills::new(3, 0, 2));
+        assert!(IslandConfig::parse(base, Some("[learned_skills]\nspeed=-1")).is_err());
+        assert!(IslandConfig::parse(base, Some("[tucker_choices]\ngain_development=[true]")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_key_rejected() {
+        let err = IslandConfig::parse("sample_orders = [0]", None).unwrap_err();
+        assert!(err.to_string().contains("解析默认配置失败"));
+    }
+
+    #[test]
+    fn out_of_range_index_rejected() {
+        assert!(IslandConfig::parse("sample_order = [5]", None).is_err());
+    }
+}

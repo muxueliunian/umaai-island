@@ -1,0 +1,56 @@
+{
+  "baseGame": {
+    "scenarioId": 15,
+    "umaId": 101901,
+    "umaStar": 3,
+    "turn": 31,
+    "vital": 100,
+    "maxVital": 100,
+    "motivation": 3,
+    "fiveStatus": [
+      300,
+      200,
+      150,
+      100,
+      100
+    ],
+    "fiveStatusLimit": [
+      1200,
+      1200,
+      1200,
+      1200,
+      1200
+    ],
+    "skillPt": 10,
+    "skillScore": 0,
+    "totalHints": 21,
+    "trainLevelCount": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "failureRateBias": 0,
+    "isIll": false,
+    "isQieZhe": false,
+    "isAiJiao": false,
+    "zhongMaBlueCount": [
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    "isRacing": false,
+    "cardId": [
+      302424
+    ],
+    "lockedTrainingId": -1,
+    "friendship_noncard_yayoi": 0,
+    "friendship_noncard_reporter": 0,
+    "friend_stage": 0,
+    "friend_outgoingUsed": 0,
+    "playing_state": 1
+  }
+}

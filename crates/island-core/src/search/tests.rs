@@ -106,7 +106,7 @@ fn narrow_plan_race_maps_winner_back_to_the_original_actions() -> Result<()> {
     config.search.search_n = 2;
     config.search.plan_coarse_n = 1;
     config.search.plan_coarse_keep = 2;
-    config.search.darc_enabled = false;
+    assert!(!config.search.darc_enabled);
     let trainer = IslandSearchTrainer::new(config.clone())?;
     assert!(trainer.policy.recheck.is_none());
     let mut rng = StdRng::seed_from_u64(51);
@@ -140,6 +140,7 @@ fn independent_uniform_recheck_uses_the_full_capped_budget() -> Result<()> {
     let rng = StdRng::seed_from_u64(33);
     let snapshot = rng.clone();
     let mut config = IslandConfig::default();
+    config.search.darc_enabled = true;
     config.search.pt_favor_rate = Some(2.0);
     for (budget, expected) in [(3, 3), (300, 256)] {
         config.search.search_n = budget;
@@ -185,13 +186,18 @@ fn synthetic_race(trainer: &IslandSearchTrainer, game: &IslandGame, failure: boo
         })
     })?;
     // 两个合成候选的分布均值都是 300（第二回合起稳定候选升至 400）。
-    let estimate = |pick| Ok(if game.turn() > 0 && pick == 0 { 400.0 } else { 300.0 });
+    let rechecked = std::cell::Cell::new(None);
+    let estimate = |pick| {
+        rechecked.set(Some(pick));
+        Ok(if game.turn() > 0 && pick == 0 { 400.0 } else { 300.0 })
+    };
     let result = trainer
         .history
         .finish(game, primed, 0, &trainer.policy.scope.risk, estimate)?;
     assert_eq!(result.mean_best_action_idx, 0);
     let pick = result.risk_pick.context("缺少风险裁决")?;
     assert_eq!(pick.index, result.output.best_action_idx);
+    assert_eq!(rechecked.get(), Some(pick.index));
     Ok(pick)
 }
 
@@ -200,6 +206,7 @@ fn darc_uses_live_luck_and_applies_a_nonzero_penalty_only_when_safe() -> Result<
     fn parallel<T: Clone + Send + Sync>() {}
     parallel::<IslandSearchTrainer>();
     let mut config = IslandConfig::default();
+    config.search.darc_enabled = true;
     config.search.search_n = 4;
     let first = root(1, Stage::Train)?;
     let mut next = root(13, Stage::Train)?;
@@ -209,6 +216,9 @@ fn darc_uses_live_luck_and_applies_a_nonzero_penalty_only_when_safe() -> Result<
     // 默认 μ=0，右尾仍参与排序，但中位数护栏不扣分。
     let default_risk = IslandSearchTrainer::new(config.clone())?;
     synthetic_race(&default_risk, &first, false)?;
+    let plan = root(24, Stage::Plan)?;
+    let blocked_plan = synthetic_race(&default_risk.clone(), &plan, false)?;
+    assert_eq!((blocked_plan.lambda, blocked_plan.index), (0.0, 0));
     let tail = synthetic_race(&default_risk, &next, false)?;
     assert!(tail.lambda > 0.0 && tail.ucvar > tail.mean);
     assert_eq!((tail.penalty, tail.index), (0.0, 1));

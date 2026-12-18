@@ -31,7 +31,7 @@ fn panel(uma: u32, day: u8) -> Result<IslandGame> {
         uma,
         &[300194, 302574],
         template.base.inherit.clone(),
-        &template.base.race_grades,
+        &template.races.original_grades,
         template.data.clone(),
     )?;
     game.set_rule_master(23);
@@ -432,6 +432,63 @@ fn fan_shortfall_checks_deadlines_and_the_next_fixed_target_without_drawing() ->
     game.fans = None;
     assert_eq!(game.fan_shortfall()?, 0);
     assert!(panel(109001, 20)?.fan_shortfall()? >= 3_000);
+    Ok(())
+}
+
+#[test]
+fn caller_limits_survive_filter_changes_and_respect_the_actual_calendar() -> Result<()> {
+    let template = test_game()?;
+    let mut limits = [1; 78];
+    limits[11] = 0;
+    limits[19] = 0;
+    limits[20] = 4;
+    limits[22] = 2;
+    let build = |grades: &[i32]| {
+        IslandGame::newgame(
+            109001,
+            &[300194, 302574],
+            template.base.inherit.clone(),
+            grades,
+            template.data.clone(),
+        )
+    };
+    assert!(build(&limits[..71]).is_err());
+    assert!(build(&[5; 72]).is_err());
+    let mut invalid_tail = limits;
+    invalid_tail[77] = 5;
+    assert!(build(&invalid_tail).is_err());
+    let mut game = build(&limits)?;
+    assert_eq!(game.base.race_grades.len(), 72);
+    assert_eq!(game.base.race_grades, build(&limits[..72])?.base.race_grades);
+    game.set_rule_master(23);
+    advance(&mut game, 12, Stage::Train)?;
+    assert_eq!(game.list_actions()?, [Action::TargetRace]);
+    advance(&mut game, 20, Stage::Train)?;
+    game.set_fan_count(20, 100_000)?;
+    assert_eq!(game.base.race_grades[19], 0);
+    assert!(!game.list_actions()?.contains(&Action::Race));
+    game.set_race_filter(20, 8)?;
+    assert_eq!(game.base.race_grades[20], 0);
+    game.use_taiwan_training()?;
+    game.set_race_filter(20, 1)?;
+    assert!(game.optional_races()?.is_empty());
+    assert_eq!(game.base.race_grades[20], 4);
+    assert_eq!(game.base.race_grades.len(), 72);
+    // T23 只有 G1 和公开赛。限制最高到 G2 时，实际只剩公开赛。
+    assert_eq!(game.base.race_grades[22], 4);
+    game.set_race_aptitudes(Aptitudes {
+        ground: [8; 2],
+        distance: [8; 4],
+        style: [8; 4],
+    })?;
+    assert!(game.optional_races()?.is_empty());
+    assert!(game.enter_race(&Action::Race).is_err());
+    advance(&mut game, 21, Stage::Train)?;
+    let offered = game.optional_races()?;
+    assert!(!offered.is_empty());
+    assert!(offered.iter().all(|p| p.tier() == Some(4)));
+    game.set_race_entries(21, &[626])?;
+    assert!(game.optional_races()?.is_empty());
     Ok(())
 }
 

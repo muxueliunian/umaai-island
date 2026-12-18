@@ -166,7 +166,7 @@ fn preview(prior: &LuckTracker, input: DecisionInput, gate: RiskGate) -> Result<
     })
 }
 
-// 未满额的评价会前最后三次行动、目标赛前两回合和有生涯失败样本的决策只比较均值。
+// 建设保留独立复评与历史记录，但与临近目标、评价未达标或生涯失败风险一样只按均值选择。
 fn gate(game: &IslandGame, config: &RiskConfig, stats: &[IslandTerminalStats]) -> Result<RiskGate> {
     let state = game.eval_state();
     let turn = game.turn();
@@ -184,7 +184,9 @@ fn gate(game: &IslandGame, config: &RiskConfig, stats: &[IslandTerminalStats]) -
     Ok(RiskGate {
         early_turn: turn < config.min_turn,
         obligation_pending: target || game.fan_shortfall()? > 0,
-        scenario_blocked: tight || stats.iter().any(|row| row.career_failed.mean() > 0.0),
+        scenario_blocked: game.stage() == Stage::Plan.into()
+            || tight
+            || stats.iter().any(|row| row.career_failed.mean() > 0.0),
         ill: !game.uma().flags.ill.is_empty(),
     })
 }
@@ -212,6 +214,7 @@ mod tests {
         assert!(game.next());
         let mut config = IslandConfig::default();
         config.search.search_n = 2;
+        config.search.darc_enabled = true;
         let trainer = IslandSearchTrainer::new(config)?;
         let policy = &trainer.policy;
         let first = umaai_core::RolloutSeeds::from_rng(&mut rng.clone()).seed_at(0);
@@ -340,6 +343,11 @@ mod tests {
             let config = &self.inner.policy.scope.risk;
             let lambda = umasim::search::objective::risk::effective_lambda(config, context.z_luck, context.gate);
             assert_eq!(pick.lambda, lambda);
+            if game.stage() == Stage::Plan.into() {
+                assert!(context.gate.scenario_blocked);
+                assert_eq!(pick.lambda, 0.0);
+                assert!(!flipped);
+            }
             assert!(!flipped || pick.lambda > 0.0);
             let mut counts = self.counts.get();
             if let Some(z) = context.z_luck {
@@ -381,7 +389,7 @@ mod tests {
         let data = Arc::new(IslandData::load(&dir)?);
         let mut island = IslandConfig::load(dir.join(crate::config::SCENARIO_CONFIG_FILE), None)?;
         island.search.search_n = 32;
-        assert!(island.search.darc_enabled);
+        island.search.darc_enabled = true;
         let runs = if cfg!(debug_assertions) { 1 } else { 5 };
         let mut active = 0;
         for seed in 1..=runs {
@@ -419,7 +427,7 @@ mod tests {
             assert!(counts.decisions > 0);
         }
         if !cfg!(debug_assertions) {
-            assert!(active > 0, "默认配置下种子 1–5 的 D-ARC 风险预算始终为零");
+            assert!(active > 0, "显式开启后种子 1–5 的 D-ARC 风险预算始终为零");
         }
         Ok(())
     }

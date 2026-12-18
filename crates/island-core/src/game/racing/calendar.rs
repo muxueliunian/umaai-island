@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
-use umaai_core::race_grades::{RACE_TABLE_LEN, merge_by_aptitude};
+use umaai_core::race_grades::RACE_TABLE_LEN;
 
 /// 单人育成主表中的一场比赛。场地与距离下标对应衣装适性数组。
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -54,12 +54,14 @@ impl RaceProgram {
         ) && (day - 1) % 24 + 1 == self.slot
     }
 
-    fn table_key(&self) -> Result<String> {
-        let ground = ["turf", "dirt"].get(usize::from(self.ground)).context("赛事场地越界")?;
-        let distance = ["short", "mile", "mid", "long"]
-            .get(usize::from(self.distance))
-            .context("赛事距离分类越界")?;
-        Ok(format!("{ground}_{distance}"))
+    // 场地和距离在载入时校验。档位编号越小等级越高，调用方只能限制可报的最高等级。
+    pub(super) fn permitted_tier(&self, ground: [u8; 2], distance: [u8; 4], min: u8, ceiling: i32) -> Option<i32> {
+        let tier = i32::from(self.tier()?);
+        (ceiling > 0
+            && tier >= ceiling
+            && ground[usize::from(self.ground)] >= min
+            && distance[usize::from(self.distance)] >= min)
+            .then_some(tier)
     }
 }
 
@@ -83,7 +85,6 @@ struct Calendar {
     aptitudes: BTreeMap<u32, Aptitude>,
     programs: Vec<RaceProgram>,
     optional: [Vec<RaceProgram>; RACE_TABLE_LEN],
-    grades: BTreeMap<String, Vec<i32>>,
 }
 
 impl Calendar {
@@ -100,7 +101,6 @@ impl Calendar {
         let mut programs = region.programs;
         programs.extend_from_slice(&shared.programs);
         programs.sort_unstable_by_key(|race| race.id);
-        let mut grades = BTreeMap::<String, Vec<i32>>::new();
         let mut optional: [Vec<RaceProgram>; RACE_TABLE_LEN] = std::array::from_fn(|_| Vec::new());
         let mut previous = 0;
         for race in &programs {
@@ -111,27 +111,22 @@ impl Calendar {
                 "赛事 {} 的参赛人数或日期无效",
                 race.id
             );
-            let key = race.table_key()?;
-            let Some(tier) = race.tier() else {
+            ensure!(
+                race.ground < 2 && race.distance < 4,
+                "赛事 {} 的场地或距离分类越界",
+                race.id
+            );
+            if race.tier().is_none() {
                 ensure!(matches!(race.grade, 800 | 900 | 1000), "赛事 {} 等级无效", race.id);
                 continue;
-            };
-            let table = grades.entry(key).or_insert_with(|| vec![0; RACE_TABLE_LEN]);
-            for (turn, best) in table.iter_mut().enumerate() {
+            }
+            for (turn, candidates) in optional.iter_mut().enumerate() {
                 if race.eligible_day(u8::try_from(turn + 1)?) {
-                    optional[turn].push(*race);
-                    if *best == 0 || i32::from(tier) < *best {
-                        *best = i32::from(tier);
-                    }
+                    candidates.push(*race);
                 }
             }
         }
-        Ok(Self {
-            aptitudes,
-            programs,
-            optional,
-            grades,
-        })
+        Ok(Self { aptitudes, programs, optional })
     }
 }
 
@@ -188,18 +183,31 @@ pub(super) fn aptitudes(taiwan: bool, uma: u32) -> Result<([u8; 2], [u8; 4])> {
     Ok((row.ground, row.distance))
 }
 
-/// 按给定适性与最低档合并本服 72 个回合的自选赛等级。第 0 格对应 T1，0 表示无候选。
-pub(super) fn merged_grades(taiwan: bool, ground: [u8; 2], distance: [u8; 4], min: u8) -> Result<Vec<i32>> {
+/// 按实际赛历逐场取交集，避免将没有对应场次的上限档误当作当天的最高可报等级。
+pub(super) fn filtered_grades(
+    taiwan: bool,
+    ground: [u8; 2],
+    distance: [u8; 4],
+    min: u8,
+    ceilings: &[i32],
+) -> Result<Vec<i32>> {
     ensure!(
         valid_scores(ground, distance) && (1..=8).contains(&min),
         "适性及最低档须为 1 至 8"
     );
-    Ok(merge_by_aptitude(
-        &calendar(taiwan)?.grades,
-        ground.map(i32::from),
-        distance.map(i32::from),
-        i32::from(min),
-    ))
+    let ceilings = ceilings.get(..RACE_TABLE_LEN).context("自选赛等级表不足 72 项")?;
+    Ok(calendar(taiwan)?
+        .optional
+        .iter()
+        .zip(ceilings)
+        .map(|(races, &ceiling)| {
+            races
+                .iter()
+                .filter_map(|race| race.permitted_tier(ground, distance, min, ceiling))
+                .min()
+                .unwrap_or(0)
+        })
+        .collect())
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 
 mod history;
 mod numeric;
+mod panel;
 #[cfg(test)]
 mod progression;
 mod support;
@@ -14,6 +15,7 @@ use umaai_core::gamedata::ActionValue;
 use super::rewards::apply_layer;
 use super::{Action, IslandGame, LearnedSkills, Participants, schedule};
 pub(super) use history::SupportHistory;
+pub use panel::{PanelContext, PanelInput, PanelSeat};
 use support::SupportEffects;
 
 /// 一项可选训练的成功预览。各层按速、耐、力、根、智、技能 Pt 排列。

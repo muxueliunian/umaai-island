@@ -479,6 +479,16 @@ dependencies = [
 [[package]]
 name = "island-tools"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "island-core",
+ "rand",
+ "serde",
+ "serde_json",
+ "umaai",
+ "umaai-core",
+ "umasim",
+]
 
 [[package]]
 name = "itoa"

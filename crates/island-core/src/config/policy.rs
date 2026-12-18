@@ -56,6 +56,39 @@ impl Default for IslandTrainerConfig {
     }
 }
 
+/// 推演直构与基策比较设施时共用的相对收益，已按卡组擅长人数折算。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlanningWeights {
+    training: [f64; 5],
+    hint: f64,
+}
+
+impl PlanningWeights {
+    pub(crate) fn new(config: &IslandTrainerConfig, counts: &[i32; 7]) -> Self {
+        Self {
+            training: std::array::from_fn(|i| config.status_weights[i] * (1.0 + 0.25 * f64::from(counts[i]))),
+            hint: config.hint_weight,
+        }
+    }
+
+    /// 首级开通参训位置。海之家首级提供屋内席位，后续覆盖全队。
+    pub(crate) fn facility(&self, slot: usize, state: u16) -> f64 {
+        let level = f64::from(state / 10 % 10);
+        if level == 0.0 {
+            return 0.0;
+        }
+        if slot == 5 {
+            return 6.0 + 3.2 * (level - 1.0);
+        }
+        let branch = match state % 10 {
+            1 => 0.55,
+            2 => self.hint,
+            _ => 0.0,
+        };
+        (2.0 + 0.8 * (level - 1.0) + branch * (level - 2.0)) * self.training[slot]
+    }
+}
+
 fn validate_rate(section: &str, rate: f64) -> Result<()> {
     ensure!(rate.is_finite() && rate > 0.0, "{section}.pt_favor_rate 应为有限正数");
     Ok(())
@@ -115,7 +148,7 @@ impl Default for IslandSearchConfig {
             pt_favor_rate: None,
             plan_coarse_n: 16,
             plan_coarse_keep: 24,
-            darc_enabled: true,
+            darc_enabled: false,
             risk: RiskConfig::default(),
         }
     }

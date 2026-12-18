@@ -36,12 +36,13 @@ ticket_weight = 200.0
 tucker_weight = 5.0
 failure_penalty = 250.0
 
+# 无人岛搜索以此段为准。覆盖层可单独启用 D-ARC，建设决策只按均值排序。
 [search]
 search_n = 32 # 设为 0 时只使用手写基策
 # pt_favor_rate = 1.0 # 省略时继承 trainer.pt_favor_rate
 plan_coarse_n = 16
 plan_coarse_keep = 24
-darc_enabled = true
+darc_enabled = false
 
 # 仅覆盖需要调整的字段，其余沿用引擎默认值。
 [search.risk]

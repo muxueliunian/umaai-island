@@ -79,9 +79,8 @@ impl Game for IslandGame {
     fn list_actions(&self) -> Result<Vec<Self::Action>> {
         match self.stage {
             Stage::Plan => {
-                let plans = self
-                    .progress()?
-                    .plans(&self.data, self.day()?, self.rollout_fast_plan)?;
+                let fast = self.rollout_fast_plan.then_some(&self.planning);
+                let plans = self.progress()?.plans(&self.data, self.day()?, fast)?;
                 Ok(plans.into_iter().map(Action::Plan).collect())
             }
             Stage::Train => self.turn_actions(),
@@ -116,25 +115,7 @@ impl Game for IslandGame {
     }
 
     fn init_persons(&mut self) -> Result<()> {
-        // 卡组前缀固定，后加入的 PJ 仅追加至末尾。
-        let persons: Vec<BasePerson> = self
-            .base
-            .deck
-            .iter()
-            .map(|card| {
-                let mut person = BasePerson::try_from(card)?;
-                if card.card_type == 5 && card.data.chara_id != 9049 {
-                    person.person_type = umasim::game::PersonType::OtherFriend;
-                }
-                Ok(person)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        for person in persons {
-            self.add_person(person);
-        }
-        self.add_person(BasePerson::yayoi());
-        self.add_person(BasePerson::reporter());
-        Ok(())
+        self.initialize_roster()
     }
 
     fn distribution(&self) -> &Vec<Vec<i32>> {

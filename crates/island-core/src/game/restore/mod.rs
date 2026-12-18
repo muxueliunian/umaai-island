@@ -44,6 +44,7 @@ impl IslandGame {
             "通用帧的必赛标记与离线赛历冲突"
         );
         let mut game = Self {
+            planning: crate::config::PlanningWeights::new(&Default::default(), &base.card_type_count),
             base,
             persons: Vec::new(),
             stage: Stage::Train,

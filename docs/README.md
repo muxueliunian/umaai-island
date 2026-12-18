@@ -14,7 +14,7 @@
 | [历史 · P6、P7 与 S8 调研](next-research.md) | 事件生成、赛果、粉丝和插件帧的证据冲突及待确认建议 |
 | [历史 · 与午式骏大祭的进度对照](matsuri-comparison.md) | 逐项能力、建设搜索规模、实时帧缺口与 S7 至 S9 验收建议 |
 | [开发计划](dev_plan.md) · [当前待办](todo.md) | 开发顺序与通过条件 |
-| [验收说明](tests_overview.md) | 阶段 2A 回归命令、同种子对照和 S1 至 S6 历史记录 |
+| [验收说明](tests_overview.md) · [四档基准](../benchmark/README.md) · [实录协议](capture_schema.md) | 阶段 2B 回归、配对与实录校验，保留历次验收记录 |
 | [数值待核](stubs.md) · [口径记录](changelog.md) | 未核数值与已作决策 |
 | [交接](handoff.md) · [协作规范](agents/) | 后续开发入口与工作约束 |
 

@@ -1,5 +1,9 @@
 use super::*;
 
+fn merged_grades(taiwan: bool, ground: [u8; 2], distance: [u8; 4], min: u8) -> Result<Vec<i32>> {
+    filtered_grades(taiwan, ground, distance, min, &[1; RACE_TABLE_LEN])
+}
+
 #[test]
 fn server_membership_is_required_for_outfits_and_programs() -> Result<()> {
     for (taiwan, outfits, races) in [(false, 270, 1118), (true, 224, 1097)] {

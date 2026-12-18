@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::IslandData;
+use crate::config::PlanningWeights;
 use crate::data::{PlanWindow, Upgrade};
 
 /// 计划过线后的完整设施状态和提交时未使用的预算。
@@ -91,30 +92,51 @@ impl BuildPlan {
         Ok(plans)
     }
 
-    /// 直接构造一份计划。先开海之家和未建训练设施，再升海之家与五项训练，同槽优先低费用。
-    pub(in crate::game) fn greedy(data: &IslandData, states: &[u16; 6], half: u16, target: u16) -> Result<Self> {
+    /// 每轮选剩余额度内收益最高的升级，同分保留编号较小者。最多六轮，不枚举计划。
+    pub(in crate::game) fn greedy(
+        data: &IslandData,
+        states: &[u16; 6],
+        half: u16,
+        target: u16,
+        weights: &PlanningWeights,
+    ) -> Result<Self> {
         ensure!(half < target, "前半建设节点必须低于满额线");
-        let options = data.upgrade_options(states)?;
+        let mut options = data.upgrade_options(states)?;
         let mut split = Partition::default();
-        let mut spent = 0;
+        let mut remaining = target;
         let mut early = 0;
-        for opening in [true, false] {
-            for slot in [5, 0, 1, 2, 3, 4] {
-                if (states[slot] == crate::data::Facilities::INITIAL[slot]) != opening {
-                    continue;
-                }
-                let Some(edge) = options[slot].iter().min_by_key(|e| e.cost()) else {
-                    continue;
-                };
-                if edge.cost() <= target - spent {
-                    spent += edge.cost();
-                    if spent <= half {
-                        early = spent;
-                        split.early[slot] = edge.target();
-                    } else {
-                        split.late[slot] = (edge.target(), edge.cost());
+        for _ in 0..options.len() {
+            let mut best = None;
+            let mut highest = f64::NEG_INFINITY;
+            for (slot, edges) in options.iter().enumerate() {
+                let before = weights.facility(slot, states[slot]);
+                for edge in *edges {
+                    if edge.cost() > remaining {
+                        continue;
+                    }
+                    let gain = weights.facility(slot, edge.target()) - before;
+                    // 每槽每期仅可升一次，按一个基础格加实际费用折算，兼顾升级机会与预算。
+                    let priority = gain / (100.0 + f64::from(edge.cost()));
+                    ensure!(priority.is_finite(), "设施升级收益超出范围");
+                    if priority > highest {
+                        highest = priority;
+                        best = Some((slot, *edge));
                     }
                 }
+            }
+            let Some((slot, edge)) = best else {
+                break;
+            };
+            options[slot] = &[];
+            remaining -= edge.cost();
+            if target - remaining <= half {
+                early += edge.cost();
+                split.early[slot] = edge.target();
+            } else {
+                split.late[slot] = (edge.target(), edge.cost());
+            }
+            if remaining == 0 {
+                break;
             }
         }
         split.representative(half - early).context("本期没有可提交的计划")
@@ -336,6 +358,10 @@ mod tests {
     use crate::game::{IslandGame, Stage, TurnOutcome, test_game};
     use crate::testing;
 
+    fn weights() -> PlanningWeights {
+        PlanningWeights::new(&Default::default(), &[0; 7])
+    }
+
     #[test]
     fn priority_restores_construction_order() -> Result<()> {
         let data = IslandData::load(testing::data_dir())?;
@@ -539,7 +565,7 @@ mod tests {
                 unique.len()
             );
             assert_eq!((full.len(), representatives.len()), (count, classes));
-            assert!(unique.contains(&BuildPlan::greedy(&data, &states, half, target)?));
+            assert!(unique.contains(&BuildPlan::greedy(&data, &states, half, target, &weights())?));
             if states == recorded || states == alternate {
                 // 每种满额状态各自对应多少个可实现的前半状态。两条路线的全排列数恰好相同。
                 let mut by_final = BTreeMap::new();
@@ -570,12 +596,39 @@ mod tests {
             for number in 1..=5 {
                 let window = data.plans().get(deck, number)?;
                 let (half, target) = (window.half(), window.target());
-                let greedy = BuildPlan::greedy(&data, &states, half, target)?;
+                let greedy = BuildPlan::greedy(&data, &states, half, target, &weights())?;
                 let compiled = greedy.compile(&data, &states, target)?;
                 assert_eq!(greedy, compiled.representative(half)?);
                 compiled.apply_through(target, &mut states);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn greedy_follows_deck_status_and_hint_preferences() -> Result<()> {
+        let data = IslandData::load(testing::data_dir())?;
+        let states = [10120, 10220, 10320, 10420, 10520, 10630];
+        let mut trainer = crate::IslandTrainerConfig {
+            hint_weight: 0.0,
+            ..Default::default()
+        };
+        for slot in 0..5 {
+            let mut counts = [0; 7];
+            counts[slot] = 3;
+            let weights = PlanningWeights::new(&trainer, &counts);
+            let plan = BuildPlan::greedy(&data, &states, 200, 400, &weights)?;
+            let first = plan.targets()[0];
+            assert_eq!(first, states[slot] + 11);
+            assert_eq!(data.facilities().cost(states[slot], first)?, 200);
+            assert_eq!(plan, plan.compile(&data, &states, 400)?.representative(200)?);
+        }
+        trainer.status_weights[4] = 2.0;
+        trainer.hint_weight = 1.0;
+        let weights = PlanningWeights::new(&trainer, &[0; 7]);
+        let plan = BuildPlan::greedy(&data, &states, 100, 300, &weights)?;
+        assert_eq!(plan.targets()[0], 10532);
+        assert_eq!(plan, plan.compile(&data, &states, 300)?.representative(100)?);
         Ok(())
     }
 
@@ -588,10 +641,18 @@ mod tests {
         let states = [10120, 10220, 10320, 10420, 10520, 10600];
         let window = data.plans().get(3, 5)?;
         let (half, target) = (window.half(), window.target());
-        let expected = BuildPlan::ordered(&[10132, 10232, 10610, 10332, 10432, 10532])?;
-        expected.compile(&data, &states, target)?;
+        let trainer = crate::IslandTrainerConfig {
+            hint_weight: 0.0,
+            ..Default::default()
+        };
+        let weights = PlanningWeights::new(&trainer, &[1, 0, 0, 1, 3, 1, 0]);
+        let expected = BuildPlan::ordered(&[10531, 10610, 10131, 10431])?;
+        assert_eq!(
+            expected,
+            expected.compile(&data, &states, target)?.representative(half)?
+        );
         for _ in 0..1_000_000 {
-            let plan = BuildPlan::greedy(black_box(&data), black_box(&states), half, target)?;
+            let plan = BuildPlan::greedy(black_box(&data), black_box(&states), half, target, &weights)?;
             assert_eq!(black_box(plan), expected);
         }
         Ok(())
@@ -652,7 +713,7 @@ mod tests {
         let mut states = [10152, 10252, 10352, 10452, 10552, 10630];
         assert!(BuildPlan::enumerate(&data, &states, 800)?.is_empty());
         assert!(BuildPlan::enumerate_unique(&data, &states, 400, 800)?.is_empty());
-        assert!(BuildPlan::greedy(&data, &states, 400, 800).is_err());
+        assert!(BuildPlan::greedy(&data, &states, 400, 800, &weights()).is_err());
         assert!(BuildPlan::enumerate(&data, &Facilities::INITIAL, 0)?.is_empty());
         states.swap(0, 1);
         assert!(BuildPlan::enumerate(&data, &states, 0).is_err());
@@ -660,7 +721,7 @@ mod tests {
         states[0] = 10130;
         assert!(BuildPlan::enumerate(&data, &states, 0).is_err());
         assert!(BuildPlan::enumerate_unique(&data, &states, 100, 300).is_err());
-        assert!(BuildPlan::greedy(&data, &states, 100, 300).is_err());
+        assert!(BuildPlan::greedy(&data, &states, 100, 300, &weights()).is_err());
         Ok(())
     }
 }

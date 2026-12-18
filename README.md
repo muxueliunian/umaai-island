@@ -19,7 +19,7 @@ cargo build --release --offline --locked -p island-cli --bin island
 cargo run --release --offline --locked -p island-sim --bin compare-plans -- --seed 42 --runs 5
 ```
 
-- `island` 使用启发式基策，`random` 随机选择，`search` 全程使用 RACE。三者的 `--seed` 同时初始化规则流和决策流。`search --search-n 32` 指定搜索预算，`--search-n 0` 使用基策，`--no-darc` 关闭风险重排。`manual` 在决策点交互，无需逐行录入事件。
+- `island` 使用启发式基策，`random` 随机选择，`search` 全程使用 RACE。三者的 `--seed` 同时初始化规则流和决策流。`search --search-n 32` 指定搜索预算，`--search-n 0` 使用基策，风险重排默认关闭，`--darc` 开启，`--no-darc` 显式关闭。`manual` 在决策点交互，无需逐行录入事件。
 - `compare-plans` 用共同随机数比较三份二期建设计划，统计 T24 的建设结果，续跑到 T78 输出终局。
 - `online` 在指定根目录（默认当前目录）检测插件目录。有插件目录时实时监听，50 ms 超时后继续等待。否则读取文件流，读尽即退出。通用帧缺少完整建设状态，无法据此提供实战建议。本次未修改插件。
 

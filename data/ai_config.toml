@@ -9,7 +9,7 @@
 #
 # 段说明：
 #   sim    一局构造与运行参数（马娘 / 卡组 / 继承 / 种子 / 预设选择）
-#   search 搜索与算法参数（搜索内核只读该结构，不读全局）
+#   search 引擎通用入口的必填参数。无人岛搜索从 island_config.toml 读取配置。
 #   record 在线记录参数（落盘由上层实现，引擎只产出数据）
 #   output 输出与日志参数（由入口层消费，引擎自己不打印）
 #   presets 具名预设表（按名取、缺失即报错，不静默兜底）
@@ -52,8 +52,8 @@ race_grades = "standard"
 # 分配方案：race（生产默认）/ ucb / sh；`use_ucb` 仅在 kind = "ucb" 时生效
 scheme = { kind = "race" }
 
-# 每个动作搜索次数
-search_n = 1024
+# 与无人岛默认预算对齐。调整无人岛搜索请覆盖 island_config.toml 的 [search]。
+search_n = 32
 
 # 最大搜索深度（0 = 搜到终局；> 0 需剧本提供 leaf 估值器）
 max_depth = 0
@@ -76,8 +76,8 @@ expected_search_stdev = 2200.0
 # 是否按 rollout 序号保留有序原始分（仅教师数据采集用）
 record_ordered_rollouts = false
 
-# PT 偏好折算率（搜索排序口径；1.0 = 不偏 PT，2.0 = 既有定档）
-pt_favor_rate = 2.0
+# 与无人岛默认值对齐。无人岛搜索未指定该项时继承 trainer.pt_favor_rate。
+pt_favor_rate = 1.0
 
 # ---------- record ----------
 

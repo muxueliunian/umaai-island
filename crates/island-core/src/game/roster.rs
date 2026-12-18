@@ -108,7 +108,30 @@ impl Participants {
 }
 
 impl IslandGame {
-    fn add_project_members(&mut self, count: usize) {
+    /// 按卡组重建支援和工作人员，保留卡槽顺序。额外 PJ 由当期状态另行加入。
+    pub(super) fn initialize_roster(&mut self) -> Result<()> {
+        let persons: Vec<BasePerson> = self
+            .base
+            .deck
+            .iter()
+            .map(|card| {
+                let mut person = BasePerson::try_from(card)?;
+                if card.card_type == 5 && card.data.chara_id != 9049 {
+                    person.person_type = PersonType::OtherFriend;
+                }
+                Ok(person)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.persons.clear();
+        for person in persons {
+            self.add_person(person);
+        }
+        self.add_person(BasePerson::yayoi());
+        self.add_person(BasePerson::reporter());
+        Ok(())
+    }
+
+    pub(super) fn add_project_members(&mut self, count: usize) {
         for _ in 0..count {
             self.add_person(BasePerson {
                 person_type: PersonType::Npc,

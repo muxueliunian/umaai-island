@@ -1,0 +1,116 @@
+use island_core::testing;
+use serde_json::{Value, json};
+
+use super::*;
+
+fn parse(args: &[&str]) -> Result<Options> {
+    Options::parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+}
+
+#[test]
+fn invalid_flags_and_seed_overflow_fail_before_simulation() {
+    for args in [
+        &["--runs", "0"][..],
+        &["--threads", "0"],
+        &["--seed", "-1"],
+        &["--seed", "18446744073709551615", "--runs", "2"],
+        &["--trainer", "unknown"],
+        &["--trainer", "random", "--search-n", "1"],
+        &["--trainer", "search", "--darc", "--no-darc"],
+        &["--seed", "1", "--seed", "1"],
+        &["--out", "--darc"],
+        &["--island-config"],
+        &["--other"],
+    ] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+    assert!(parse(&["--seed", "18446744073709551615"]).is_ok());
+}
+
+#[test]
+fn repository_decks_use_existing_umas_cards_and_budgets() -> Result<()> {
+    let root = testing::repo_root();
+    let experiment = Experiment::load(&root, &parse(&[])?)?;
+    let cfg = Config::load_from_data_root(testing::data_dir(), None)?;
+    let all = decks(&root, "all")?;
+    assert_eq!(all.len(), 4);
+    let default = &all[0];
+    assert_eq!(default.uma_id, cfg.sim.uma);
+    assert_eq!(default.cards.as_slice(), cfg.sim.cards);
+    for (spec, (name, budget)) in all.iter().zip([
+        ("default_tucker", 3),
+        ("no_tucker", 0),
+        ("low_lb", 2),
+        ("tight_race", 3),
+    ]) {
+        assert_eq!(spec.profile, name);
+        let game = experiment.game(spec)?;
+        assert_eq!(game.view().construction.context("缺少建设状态")?.deck_id, budget);
+        assert_eq!(game.uma().uma_id, spec.uma_id);
+        assert_eq!(game.deck().len(), 6);
+        for (card, id) in game.deck().iter().zip(spec.cards) {
+            assert_eq!(card.card_id * 10 + card.rank, id);
+        }
+    }
+    assert_eq!(all[2].cards, default.cards.map(|id| id - id % 10));
+    assert_eq!(all[3].uma_id, 109001);
+    assert_eq!(all[3].cards, default.cards);
+    assert!(decks(&root, "absent").is_err());
+    Ok(())
+}
+
+#[test]
+fn search_arguments_override_the_loaded_configuration() -> Result<()> {
+    let root = testing::repo_root();
+    let mut opts = parse(&["--trainer", "search", "--search-n", "3", "--darc", "--runs", "2"])?;
+    opts.overlay = Some(testing::data_dir().join(SCENARIO_CONFIG_FILE));
+    let exp = Experiment::load(&root, &opts)?;
+    assert_eq!(exp.settings.threads, 1);
+    assert_eq!(exp.settings.search_n, 3);
+    assert_eq!(exp.config.search.search_n, 3);
+    assert!(exp.config.search.darc_enabled && exp.settings.darc_enabled);
+    assert!(exp.settings.island_overlay.is_some());
+    opts.search_n = Some(0);
+    assert!(!Experiment::load(&root, &opts)?.settings.darc_enabled);
+    opts.overlay = Some(root.join("absent.toml"));
+    assert!(Experiment::load(&root, &opts).is_err());
+    Ok(())
+}
+
+#[test]
+fn island_run_counts_odd_speed_and_even_wisdom_caps_and_keeps_raw_limits() -> Result<()> {
+    let root = testing::repo_root();
+    let opts = parse(&["--trainer", "island", "--seed", "1"])?;
+    let experiment = Experiment::load(&root, &opts)?;
+    let selected = decks(&root, "no_tucker")?;
+    let profile = serde_json::to_value(experiment.measure(&selected[0])?)?;
+    let run = &profile["runs"][0];
+    assert_eq!(run["career_failed"], false);
+    assert_eq!(run["five_status_limit"], json!([2737, 2245, 2200, 2000, 1400]));
+    assert_eq!(run["five_status"][0], 2736);
+    assert_eq!(run["five_status"][4], 1400);
+    assert_eq!(run["cap_hits"], json!([true, false, false, false, true]));
+    assert_eq!(profile["summary"]["cap_hit_rate"], json!([1.0, 0.0, 0.0, 0.0, 1.0]));
+    Ok(())
+}
+
+#[test]
+fn parallel_results_match_serial_runs_except_for_timing() -> Result<()> {
+    let root = testing::repo_root();
+    let sample = |threads: &str| -> Result<Value> {
+        let opts = parse(&["--trainer", "random", "--runs", "3", "--threads", threads])?;
+        let exp = Experiment::load(&root, &opts)?;
+        let selected = decks(&root, "tight_race")?;
+        let mut profile = serde_json::to_value(exp.measure(&selected[0])?)?;
+        let runs = profile["runs"].as_array_mut().context("缺少逐局记录")?;
+        assert_eq!(runs.len(), 3);
+        for (i, run) in runs.iter_mut().enumerate() {
+            assert_eq!(run["seed"], 1 + i);
+            run["elapsed_ms"].take();
+        }
+        profile["summary"]["elapsed_ms_mean"].take();
+        Ok(profile)
+    };
+    assert_eq!(sample("1")?, sample("2")?);
+    Ok(())
+}

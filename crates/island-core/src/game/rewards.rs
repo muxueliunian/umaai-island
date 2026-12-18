@@ -15,10 +15,21 @@ pub(crate) fn apply_layer(before: i32, limit: i32, gain: i32) -> Result<i32> {
         let over = if above > 0 { (above / 2).max(1) * 2 } else { 0 };
         before.saturating_add(below).saturating_add(over).min(limit)
     };
-    Ok(if after > 1200 { after - after % 2 } else { after })
+    Ok(settled_status(after))
+}
+
+fn settled_status(raw: i32) -> i32 {
+    if raw > 1200 { raw - raw % 2 } else { raw }
 }
 
 impl IslandGame {
+    /// 返回速、耐、力、根、智在当前上限下能结算到的最高原值。
+    /// 超过 1200 的奇数上限向下归偶，保留局面中的原始上限。
+    #[must_use]
+    pub fn reachable_status_limits(&self) -> [i32; 5] {
+        self.base.uma.five_status_limit.map(settled_status)
+    }
+
     /// 结算一笔独立事件。五维使用折半前的增量，技能 Pt 不折半。
     pub(super) fn award_stats(&mut self, gain: [i32; 6]) -> Result<()> {
         let uma = &mut self.base.uma;
@@ -37,6 +48,24 @@ impl IslandGame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reachable_limits_match_saturated_rewards_without_changing_raw_state() -> Result<()> {
+        let mut game = crate::game::test_game()?;
+        game.base.uma.five_status_limit = [1199, 1200, 1201, 1202, 2737];
+        game.base.uma.five_status = [1198, 1200, 1200, 1200, 2734];
+        let before = game.clone();
+        let caps = game.reachable_status_limits();
+        assert_eq!(caps, [1199, 1200, 1200, 1202, 2736]);
+        assert_eq!(game, before);
+        assert!(game.base.uma.five_status[4] < caps[4]);
+        game.award_stats([10, 10, 10, 10, 10, 0])?;
+        assert_eq!(game.base.uma.five_status, caps);
+        assert_eq!(game.base.uma.five_status_limit, before.base.uma.five_status_limit);
+        game.base.uma.five_status_limit = [2736, 2245, 2244, 1202, 2737];
+        assert_eq!(game.reachable_status_limits(), [2736, 2244, 2244, 1202, 2736]);
+        Ok(())
+    }
 
     #[test]
     fn losses_and_odd_limits_keep_only_visible_points() -> Result<()> {

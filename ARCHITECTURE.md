@@ -11,7 +11,8 @@ island-cli ──┬── island-ai ── island-core ── umaai / umasim / 
 
 island-sim ──┬── island-core
              └── umaai / umasim / umaai-core
-island-tools     后续离线实验入口
+island-tools ┬── island-core
+             └── umaai / umasim / umaai-core
 island-launcher  版本查询，尚未配置发布渠道
 ```
 
@@ -37,6 +38,8 @@ island-launcher  版本查询，尚未配置发布渠道
 | RACE、终局统计、搜索契约与 D-ARC | [search.rs](crates/island-core/src/search.rs)、[search/game.rs](crates/island-core/src/search/game.rs)、[search/luck.rs](crates/island-core/src/search/luck.rs) |
 | 终端、人工核对 | [main.rs](crates/island-cli/src/main.rs)、[manual.rs](crates/island-cli/src/manual.rs) |
 | 整局集成测试 | [默认、无塔克、指定和轮换卡组](crates/island-core/tests/forward.rs) |
+| 多卡组基准和配对 | [bench](crates/island-tools/src/bench.rs)、[统计](crates/island-tools/src/report.rs)、[归档规则](benchmark/README.md) |
+| 只读实录校验 | [协议](docs/capture_schema.md)、[audit-capture](crates/island-tools/src/audit.rs)、[面板复算](crates/island-core/src/game/training/panel.rs) |
 | 二期建设清单对照 | [配对计算](crates/island-sim/src/bench.rs)、[命令行](crates/island-sim/src/bin/compare-plans.rs) |
 
 ## 估值与搜索
@@ -44,7 +47,7 @@ island-launcher  版本查询，尚未配置发布渠道
 [ADR-0003](docs/adr/已采纳/0003-已采纳-建设计划等价剪枝与全程搜索.md) 规定核心模块的单向依赖。箭头指向被依赖方。
 
 ```text
-game    → data
+game    → data, config
 value   → game
 trainer → value, game
 search  → trainer, value, game
@@ -52,10 +55,10 @@ search  → trainer, value, game
 
 - `game` 提供不含资产引用的 `Copy` 快照 `EvalState`。建设两节点的设施状态及余额由 `plan_preview` 计算，评价溢出回复由 `review_recovery` 查询。预览、估值和基策均只读，不消耗随机数。
 - `IslandValue` 以评分为单位估计局面、动作和事件选项。结合五维边际、技能 Pt、灵感、体力、干劲、牵绊、失败风险、设施、发展 Pt 和岛训券。非递归的 `IslandTrainer` 比较合法候选，平分保留原顺序。T65–72 的库存估值与基策共用截至 T72 的后续非目标赛日数。若余券超过该天数且能用券，基策直接选岛训练。
-- 主局在 `Plan` 按前半与满额节点的两组六项设施状态生成等价代表，保留路线差异。只对推演分支在 `fork_for_rollout` 时开启 `rollout_fast_plan`，后续规划由 `BuildPlan::greedy` 直接构造一份代表，不走 DFS。根动作与主局都调用 `apply_decision`。
+- 主局在 `Plan` 按前半与满额节点的两组六项设施状态生成等价代表，保留路线差异。只对推演分支在 `fork_for_rollout` 时开启 `rollout_fast_plan`，后续规划由 `BuildPlan::greedy` 直接构造一份代表，不走 DFS。[规划偏好](crates/island-core/src/config/policy.rs)由五维权重、卡组各擅长人数和灵感权重构成，供游戏层和估值层共用。贪心在六槽内按设施增益除以（100 + 升级费用）选取可负担的边，最后还原两节点的等价代表。根动作与主局都调用 `apply_decision`。
 - `IslandSearchTrainer` 在整局的多候选行动和规划点执行并行、严格的 RACE，单候选直取，事件交给基策。仅当规划候选超过 K 时，先按估值保留至多 2K，再用小预算 RACE 按均值保留 K 个，恢复原序后精搜并映射回原下标。[默认配置](data/island_config.toml)取 K=24，粗筛预算 16，精搜预算 32。CLI 预算为零时直接跑基策。
 - 末期用券与 D-ARC 门控均调用 `game.projected_goal_race`，以从 1 开始的游戏回合查询当前日至 T78 的目标赛和 URA。条件目标默认取同序号最早未跳过的日期，完成后不重复。
-- D-ARC 只参与精搜。引擎首轮采样后，用本局 `umasim::luck::LuckTracker` 的副本和本轮观测计算风险上下文，冻结到 `RacePrimed::finish`，首轮波动优先取精搜子集中基策所选动作的官方评分标准差，终轮取中选动作。
+- 无人岛搜索读取 `island_config.toml`，`ai_config.toml` 的通用搜索默认值同步为 32 和 1.0。D-ARC 默认关闭，CLI 的 `--darc` 和 `--no-darc` 互斥。显式启用后仅在精搜参与风险重排，`Stage::Plan` 风险预算固定为零，仍保留多候选决策的独立复评。引擎首轮采样后，用本局 `umasim::luck::LuckTracker` 的副本和本轮观测计算风险上下文，冻结到 `RacePrimed::finish`，首轮波动优先取精搜子集中基策所选动作的官方评分标准差，终轮取中选动作。
 - 开启 D-ARC 的多候选决策在精搜后只复评中选动作。将下标映射回原动作表，从精搜后决策流的副本按回合及原下标加盐派生独立流，均匀采样 `min(256, search_n)` 次。官方均分交给引擎的 `unbiased_actual_official_score`，成功后提交一次历史。复评不改变本次裁决、主局或主决策流。粗筛、关闭 D-ARC 和强制单候选均跳过复评。门控和局限见[近似清单](docs/stubs.md)。
 - `FlatSearchGame` 完整实现在 `search/game.rs`。推演到终局，`max_depth = 0`。生涯失败的搜索分固定为 −50,000，正常局仅对已折算的 Pt 分量乘一次 `search.pt_favor_rate`，省略时继承 `trainer.pt_favor_rate`，默认 1.0。`IslandTerminal` 独立记录五维原值、`total_pt()`、失败标志和官方评分。CLI 的技能 Pt 列显示 `skill_pt`。
 
@@ -83,9 +86,14 @@ search  → trainer, value, game
 1. `Begin` 先处理塔克 T+1 效果和建设，再生成站位、灵感和海之家面板。海之家每次固定预取五个 `next_u64` 随机字，同类超额时用 `bucket_of` 采样，避免打乱共同随机数配对。
 2. `generate_events` 优先取固定事件和符合条件的 T25 塔克新年。固定事件、合宿或 `no_event_turns` 抑制随机部分。其余回合先判塔克解锁，再按 [constants.json](data/constants.json) 的分布和 [events.json](data/events.json) 的事件数据抽取支援卡连续剧情、育成马事件、掉干劲或空事件。
 3. `Game::run_event` 通过 `Trainer::select_event_choice` 选择事件选项，`apply_event` 复用 `BaseGame::apply_base_event`，再更新状态、牵绊与塔克进度。4012、4013 追加继承收益和上限，刷新适性筛选。
-4. `Plan` 枚举与提交共用预算判定，仅候选生成折叠等价顺序，合法有序计划仍可提交。`Train` 的预览与行动共用准入。只有目标日才检查错过目标。自选赛按赛历、适性、已知粉丝与可选报名清单筛选，赛奖走 `BaseGame::push_race_event`。
+4. `Plan` 枚举与提交共用预算判定，仅候选生成折叠等价顺序，合法有序计划仍可提交。`Train` 的预览与行动共用准入。只有目标日才检查错过目标。自选赛保留建局时传入的 `race_grades`，每次按原表限档与当前场地、距离适性取交集，再按已知粉丝与可选报名清单筛选，赛奖走 `BaseGame::push_race_event`。
 5. `End` 处理行动结果、建设、训练灵感和塔克同训事件，再处理当日固定奖励与限期，最后消费 `base.unresolved_events`。`Begin`、`End`、`Review` 就地推进，不保证出错后整局回滚。
 6. `Game::next` 在生涯失败或正常终局时停止。`on_simulation_end` 接受生涯失败或已结算的 T78，失败局不补发结局。其他中途停局报错。
+
+## 离线工具
+
+- `bench` 通过 `std::thread::scope` 在每档内并发跑局，各局用同一个种子值分别初始化规则流与决策流，按种子排序后汇总。搜索默认一次跑一局，保留局内并行。`compare` 校验档位、衣装与有序卡组后按种子逐局相减。
+- `audit-capture` 分服建局，台服先调用 `use_taiwan_training()`。`panel_preview` 在临时副本上读取行动前条件，复用训练计算。`race_fans_preview` 复用同服赛历和头名估算。实测与预测只在统计时比较，不推进主局。
 
 ## 引擎与剧本约束
 

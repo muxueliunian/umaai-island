@@ -14,6 +14,7 @@ mod inputs;
 mod policy;
 
 pub use inputs::{LearnedSkills, TuckerChoices};
+pub(crate) use policy::PlanningWeights;
 pub use policy::{IslandSearchConfig, IslandTrainerConfig};
 
 /// 塔克的离线事件概率（整数百分比）与临时擅长率叠算方式。
@@ -282,6 +283,10 @@ mod tests {
         assert_eq!(IslandConfig::parse("sample_order=[0]", None)?.trainer, defaults.trainer);
         assert_eq!(defaults.trainer.pt_favor_rate, 1.0);
         assert_eq!(defaults.search.pt_favor_rate, None);
+        assert!(!defaults.search.darc_enabled);
+        let engine = umaai::Config::load_from_data_root(crate::testing::data_dir(), None)?;
+        assert_eq!(engine.search.search_n, defaults.search.search_n);
+        assert_eq!(engine.search.pt_favor_rate, defaults.trainer.pt_favor_rate);
         Ok(())
     }
 

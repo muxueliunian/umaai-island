@@ -109,6 +109,8 @@ pub(super) struct Entry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Races {
     today: Today,
+    // 始终保留原表。适性变化及实际报名都可能改写底座上当时可用的最高档。
+    original_grades: Arc<Vec<i32>>,
     minimum: Option<u8>,
     aptitudes: Option<Aptitudes>,
     branches: std::collections::BTreeMap<u8, Branch>,
@@ -118,11 +120,16 @@ pub(super) struct Races {
 
 impl Races {
     /// 新局按 D 以上的场地和距离适性筛选自选赛。
-    pub(super) fn new_career() -> Self {
-        Self {
+    pub(super) fn new_career(grades: Arc<Vec<i32>>) -> Result<Self> {
+        ensure!(
+            grades.len() >= umaai_core::race_grades::RACE_TABLE_LEN && grades.iter().all(|n| (0..=4).contains(n)),
+            "自选赛等级表须至少 72 项且各项为 0 至 4"
+        );
+        Ok(Self {
+            original_grades: grades,
             minimum: Some(4),
             ..Self::default()
-        }
+        })
     }
 
     pub(super) fn observed(&self) -> Option<Aptitudes> {
@@ -251,7 +258,13 @@ impl IslandGame {
 
     fn apply_race_filter(&mut self, minimum: u8) -> Result<()> {
         let (ground, distance) = self.race_aptitudes()?;
-        let grades = calendar::merged_grades(self.taiwan_training, ground, distance, minimum)?;
+        let grades = calendar::filtered_grades(
+            self.taiwan_training,
+            ground,
+            distance,
+            minimum,
+            &self.races.original_grades,
+        )?;
         let mut spans = self.base.uma.free_races.clone();
         for span in &mut spans {
             span.update_turn_mask(&grades)?;
@@ -429,11 +442,8 @@ impl IslandGame {
         }
         if let Some(minimum) = self.races.minimum {
             let (ground, distance) = self.race_aptitudes()?;
-            let surface = ground.get(usize::from(program.ground)).context("场地越界")?;
-            let length = distance.get(usize::from(program.distance)).context("距离越界")?;
-            if *surface < minimum || *length < minimum {
-                return Ok(false);
-            }
+            let ceiling = self.base.race_grade().context("本回合没有自选赛档位")?;
+            return Ok(program.permitted_tier(ground, distance, minimum, ceiling).is_some());
         }
         Ok(true)
     }

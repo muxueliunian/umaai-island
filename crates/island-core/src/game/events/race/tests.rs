@@ -25,6 +25,31 @@ fn finish(game: &mut IslandGame) -> Result<()> {
 }
 
 #[test]
+fn fan_preview_uses_raw_grades_ura_days_and_server_membership() -> Result<()> {
+    let mut game = test_game()?;
+    let before = game.clone();
+    for (day, id, expected) in [
+        (12, 1090, 1120),
+        (20, 633, 5760),
+        (23, 623, 10400),
+        (31, 162, 16800),
+        (69, 3101, 16800),
+        (74, 2001, 11200),
+        (76, 2101, 16000),
+        (78, 2201, 48000),
+    ] {
+        assert_eq!(game.race_fans_preview(day, id)?, expected);
+    }
+    assert!(game.race_fans_preview(0, 633).is_err());
+    assert!(game.race_fans_preview(79, 633).is_err());
+    assert_eq!(game, before);
+    game.use_taiwan_training()?;
+    assert!(game.race_fans_preview(69, 3101).is_err());
+    assert_eq!(game.race_fans_preview(20, 633)?, 5760);
+    Ok(())
+}
+
+#[test]
 fn debut_is_credited_once_at_end() -> Result<()> {
     let mut game = test_game()?;
     panel(&mut game, 12)?;

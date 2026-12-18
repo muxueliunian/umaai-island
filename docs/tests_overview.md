@@ -1,6 +1,86 @@
 # 本地验收与回归计划
 
-## 当前验收 · 阶段 2A
+## 当前验收 · 阶段 2B
+
+2026-12-19 在仓根使用 PowerShell 7 串行执行。常规测试 230 通过、3 忽略，含忽略项 233 全过。格式、Clippy、Rust 文档链接和 `deslop-please` 全部通过，生产代码禁用项为零。含忽略项需先用 [prepare_umasim.py](../tests/prepare_umasim.py) 转换上游样例。
+
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --offline --locked -- -D warnings
+$env:RUSTDOCFLAGS = '-D rustdoc::broken_intra_doc_links'
+cargo doc --workspace --no-deps --offline --locked
+cargo test --workspace --offline --locked
+cargo test --workspace --offline --locked -- --include-ignored
+./target/check-tools/bin/deslop-please.exe --lang rust
+```
+
+### 四档 Release 基线
+
+[复跑与配对命令](../benchmark/README.md)使用日服四档卡组。[随机](../benchmark/baselines/random-s1-100.json)与[基策](../benchmark/baselines/island-s1-100.json)每档各跑 100 局，局间并发 4。[搜索](../benchmark/baselines/search-n32-no-darc-s1-20.json)每档 20 局，局间并发 1，预算 32，关闭 D-ARC。共 880 局。下表给出官方均分、各维触顶率（速/耐/力/根/智，%）、生涯失败率与建局后平均耗时。触顶按每局可达上限计算，失败局也计入。
+
+| 档位 | 训练员 | 均分 | 五维触顶率 | 失败率 | 毫秒/局 |
+|---|---|---:|---:|---:|---:|
+| default_tucker | random | 27730.35 | 0/0/0/0/0 | 0% | 0.57 |
+| | island | 48897.73 | 93/0/1/0/100 | 0% | 1.34 |
+| | search | 53108.50 | 55/0/30/5/90 | 0% | 1593.96 |
+| no_tucker | random | 25584.12 | 0/0/0/0/0 | 0% | 0.49 |
+| | island | 43452.54 | 100/0/0/0/100 | 0% | 1.13 |
+| | search | 48464.10 | 65/0/15/0/95 | 0% | 1461.84 |
+| low_lb | random | 23484.04 | 0/0/0/0/0 | 0% | 0.56 |
+| | island | 37138.65 | 0/0/0/0/100 | 0% | 1.14 |
+| | search | 42675.80 | 35/0/0/0/85 | 0% | 1626.73 |
+| tight_race | random | 4450.47 | 0/0/0/0/0 | 100% | 0.13 |
+| | island | 49907.23 | 92/0/7/0/97 | 0% | 1.40 |
+| | search | 54442.00 | 60/0/45/0/90 | 0% | 1817.76 |
+
+按同档同种子逐局计算候选减基准。基策对随机取种子 1–100，搜索对基策仅取 1–20，所用基策子集均分按表序为 48560.25、44083.95、36906.45、49669.95。SE 为配对标准误，失败率变化以百分点计。
+
+| 档位 | 候选 − 基准 | 均差 | SE | z | 胜/平/负 | 失败率变化 |
+|---|---|---:|---:|---:|---:|---:|
+| default_tucker | 基策 − 随机 | 21167.38 | 243.40 | 86.97 | 100/0/0 | 0 |
+| no_tucker | 基策 − 随机 | 17868.42 | 182.27 | 98.03 | 100/0/0 | 0 |
+| low_lb | 基策 − 随机 | 13654.61 | 174.40 | 78.30 | 100/0/0 | 0 |
+| tight_race | 基策 − 随机 | 45456.76 | 223.87 | 203.05 | 100/0/0 | −100 |
+| default_tucker | 搜索 − 基策 | 4548.25 | 535.70 | 8.49 | 19/0/1 | 0 |
+| no_tucker | 搜索 − 基策 | 4380.15 | 355.74 | 12.31 | 20/0/0 | 0 |
+| low_lb | 搜索 − 基策 | 5769.35 | 456.38 | 12.64 | 20/0/0 | 0 |
+| tight_race | 搜索 − 基策 | 4772.05 | 449.85 | 10.61 | 20/0/0 | 0 |
+
+四档搜索合计 79 胜、0 平、1 负。唯一失分局为 `default_tucker` 种子 2，搜索 51169 对基策 51910，低 741 分，两局均无生涯失败。
+
+低突档基策速度未触顶，智力仍全部触顶。紧赛程档随机 100 局全部失败，分差和耗时受提前终止影响。按随机策略不主动参加自选赛、出道预计 1120 粉丝推断，T23 的 3000 粉丝门槛可解释失败，归档未记录失败日期。四档样本不能单独证明某项改动的收益。
+
+### 回归范围
+
+- [建设](../crates/island-core/src/game/construction/plan.rs)检查预算档 0–3 各五期的合法代表、按擅长人数改变槽位、低灵感权重下可选 200 Pt 本能路线。[资源](../crates/island-core/src/value/resources.rs)检查节点附近单调性及留券价值衰减。[赛事](../crates/island-core/src/game/racing/tests.rs)检查原表禁赛、限档与适性刷新。
+- [工具](../crates/island-tools/src/)检查四档衣装与卡组、并发与串行逐局一致（排除耗时）、奇数上限触顶、配对拒绝错键和零方差统计。另用 `low_lb` 种子 1–4 复测搜索（N=32，D-ARC 关闭），局间 1 线程和 2 线程的逐局记录除 `elapsed_ms` 外各字段一致。[实录协议](capture_schema.md)使用构造样本核对日台分服、训练模式、缺帧计数、独立赛果及实测值不影响预测。
+
+### 核心 Release 复测
+
+```powershell
+cargo test --release --offline --locked -p island-core --lib -- --include-ignored --nocapture
+foreach ($round in 1..3) {
+    cargo test --release --offline --locked -p island-core --lib -- --ignored --exact game::construction::plan::tests::greedy_plan_batch_at_800_points
+}
+```
+
+核心库含忽略项 200 项全过。800 Pt 用例在第五期、预算档 3、`hint_weight = 0` 下每轮构造并核对 100 万次代表计划。测试内部计时 0.28、0.27、0.28 秒，中位约 0.28 微秒/次，含每轮一次数据加载与逐次断言，不含编译和进程启动。
+
+[五局审计](../crates/island-core/src/search/luck.rs)显式开启 D-ARC，预算 32，默认卡组种子 1–5 的官方分依次为 51117、50997、55987、49722、54783。365 次多候选决策中，360 次有有效 Z，162 次超过 0.2，202 次通过安全门控，90 次风险预算为正，18 次改变均值最优选择。建设窗均验证风险预算归零且无改选。该审计检验门控行为，独立于关闭 D-ARC 的四档基线。
+
+### 只读实录对拍
+
+```powershell
+./target/release/island-tools.exe audit-capture --input crates/island-tools/tests/captures
+```
+
+[台服 T6](../crates/island-tools/tests/captures/turn6.json) 五项训练的五维、技能 Pt、体力、失败率和发展 Pt 各有五个样本，MAE 和最大绝对误差均为 0。[赛果](../crates/island-tools/tests/captures/races.jsonl)单独计数，日服 1 场新增粉丝 MAE / 最大绝对误差为 234 / 234，台服 2 场为 660 / 1290。这三帧均跳过训练统计。
+
+两份夹具中，超过 1200 的五维展示值及上限按已有证据还原，无法确定原值奇偶时取偶数下界构造，训练面板展示增量和实得粉丝保留实测值。夹具没有日服训练实测。另把台服 T6 同一输入按日服复算，五项训练的速度 MAE 为 0.4、最大绝对误差为 2，仅用于验证分服。协议中的构造示例另计五个面板、零场赛果，仅验证格式。
+
+## 历史验收 · 阶段 2A
+
+下列命令、默认值和实测数字仅对应 2A。当时搜索默认开启 D-ARC，当前需显式加 `--darc`。
 
 2026-12-18 在仓根用 PowerShell 7 串行验收。常规测试 201 通过、3 忽略，含忽略项 204 全过。格式、Clippy、Rust 文档链接检查通过，`deslop-please: ok`。64 个 Rust 源文件的生产代码禁用项为零。引擎和大祭范本的状态与差异统计均为空。
 

@@ -16,7 +16,8 @@ pub use config::{IslandConfig, IslandSearchConfig, IslandTrainerConfig};
 pub use data::IslandData;
 pub use game::{
     Action, Aptitudes, BuildPlan, CareerFailure, ConstructionView, HintLedger, HomeCommands, IslandGame, IslandView,
-    LearnedSkills, RaceGoal, RaceProgram, RaceRecord, Stage, TrainingPreview, TuckerChoices, build_game,
+    LearnedSkills, PanelContext, PanelInput, PanelSeat, RaceGoal, RaceProgram, RaceRecord, Stage, TrainingPreview,
+    TuckerChoices, build_game,
 };
 pub use search::IslandSearchTrainer;
 pub use trainer::IslandTrainer;

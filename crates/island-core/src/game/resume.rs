@@ -39,7 +39,13 @@ impl Trainer<IslandGame> for MatchingPlans {
         }
         let state = game.eval_state();
         let window = state.window.context("缺少建设窗口")?;
-        let plan = BuildPlan::greedy(&game.data, &state.facilities, window.half(), window.target())?;
+        let plan = BuildPlan::greedy(
+            &game.data,
+            &state.facilities,
+            window.half(),
+            window.target(),
+            &game.planning,
+        )?;
         if game.rollout_fast_plan {
             assert_eq!(actions, [Action::Plan(plan)]);
         } else {

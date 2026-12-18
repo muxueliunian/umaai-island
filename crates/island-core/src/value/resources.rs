@@ -7,6 +7,12 @@ use super::Board;
 use crate::data::PlanWindow;
 use crate::game::BuildPlan;
 
+// 以一次普通训练约 85 Pt 为过渡带，越接近节点，已经计入的收益越多。
+fn approach(missing: u32) -> f64 {
+    let fraction = 1.0 - (f64::from(missing) / 85.0).min(1.0);
+    fraction * fraction * (3.0 - 2.0 * fraction)
+}
+
 impl Board<'_> {
     pub(super) fn resources(&self) -> Result<f64> {
         let mut score = 0.0;
@@ -54,24 +60,8 @@ impl Board<'_> {
         Ok(self.bond(slot, after)? - self.bond(slot, old)?)
     }
 
-    // 首级开通参训位置；海之家首级提供屋内席位，后续覆盖全队。分支价值按卡组擅长位和灵感偏好调整。
     fn facility(&self, slot: usize, state: u16) -> f64 {
-        let level = f64::from(state / 10 % 10);
-        if level == 0.0 {
-            return 0.0;
-        }
-        let value = if slot == 5 {
-            6.0 + 3.2 * (level - 1.0)
-        } else {
-            let matching = f64::from(self.game.card_type_count[slot]);
-            let branch = match state % 10 {
-                1 => 0.55 * (level - 2.0),
-                2 => self.weights.hint_weight * (level - 2.0),
-                _ => 0.0,
-            };
-            (2.0 + 0.8 * (level - 1.0) + branch) * (1.0 + 0.25 * matching) * self.weights.status_weights[slot]
-        };
-        self.weights.facility_weight * self.horizon() * value
+        self.weights.facility_weight * self.horizon() * self.planning.facility(slot, state)
     }
 
     pub(super) fn plan(&self, plan: &BuildPlan) -> Result<f64> {
@@ -100,23 +90,18 @@ impl Board<'_> {
         let pace = f64::from(missing) / remaining;
         let pressure = (pace / 85.0).min(2.0);
         let gap = f64::from(missing) * (0.55 + 0.55 * pressure) + 0.2 * f64::from(half.saturating_sub(points));
-        let milestone = if missing == 0 {
-            350.0 / remaining
-        } else if points < half {
-            -30.0
-        } else {
-            0.0
-        };
+        let milestone = 350.0 * approach(missing) / remaining - 30.0 * (1.0 - approach(half.saturating_sub(points)));
         let recovery = self.game.review_recovery(points)?;
         Ok(self.weights.development_weight * (milestone - gap) + self.recover(i32::from(recovery)))
     }
 
     fn stock(&self, tickets: u8) -> f64 {
+        // 第五期逐步为合宿后的用券机会留出半张券的溢价。末期随剩余可用日线性回落。
         let price = match self.day {
             73.. => 0.0,
-            65..=72 => 1.0 + f64::from(self.later_ticket_days) * 0.55,
-            61..=64 => 5.0,
-            _ => 1.0,
+            65..=72 => 1.5 * f64::from(self.later_ticket_days + 1) / 8.0,
+            61..=64 => 1.5,
+            day => 1.0 + 0.5 * f64::from(day.saturating_sub(48)) / 12.0,
         };
         f64::from(tickets) * price * self.weights.ticket_weight
     }
@@ -133,22 +118,79 @@ impl Board<'_> {
         let next = [window.half(), window.target()]
             .into_iter()
             .find(|&line| line > self.state.settled);
-        // 新节点只刷新到一张。若本次消耗能立即补回，或即将被下一次过线覆盖，则降低用券成本。
+        // 到线刷新至一张，按本次推进量逐步计入补券价值。已持券时避免重复计入。
         if let Some(line) = next {
-            let gap = f64::from(u32::from(line).saturating_sub(points));
-            if gap == 0.0 {
-                score += self.stock(1) - self.stock(held);
-                if spend {
-                    score += 0.5 * self.weights.ticket_weight;
-                }
-            } else if spend {
-                score -= self.stock(1) * (gap / 180.0).min(1.0);
+            let line = u32::from(line);
+            let gap = line.saturating_sub(points);
+            let refresh = approach(gap) - approach(line.saturating_sub(before));
+            if spend {
+                score += self.stock(1) * (0.5 * refresh - (f64::from(gap) / 180.0).min(1.0));
+            } else if held == 0 {
+                score += self.stock(1) * refresh;
             }
         } else if spend {
-            // 第五期满额后不再刷新，留券与 T65 的两张赠券叠加。此前跨期可等下一窗前半线补券。
-            let reserve = if window.check_point_turn() == 60 { 10.0 } else { 1.0 };
-            score -= reserve * self.stock(1);
+            // 满额后不再刷新，持券机会成本已包含第五期的留券溢价。
+            score -= self.stock(1);
         }
         Ok(score)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::test_game;
+    use crate::{IslandTrainer, IslandValue, Stage};
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    #[test]
+    fn progress_is_monotone_across_both_lines_and_overflow() -> Result<()> {
+        let game = test_game()?;
+        let value = IslandValue::default();
+        let mut board = value.action_board(&game)?;
+        let window = board.state.window.context("缺少一期窗口")?;
+        for day in [window.first_turn(), window.check_point_turn()] {
+            board.day = day;
+            let mut last = board.progress(window, 0)?;
+            for points in 1..=u32::from(window.target()) + 100 {
+                let next = board.progress(window, points)?;
+                assert!(next >= last, "T{day} {points} Pt");
+                if [window.half(), window.target()].contains(&(points as u16)) {
+                    assert!(next - last < 5.0, "节点不应一次计入整笔奖励");
+                }
+                last = next;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ticket_premium_is_bounded_and_decays_to_expiry() -> Result<()> {
+        let mut game = test_game()?;
+        let mut rng = StdRng::seed_from_u64(7);
+        while game.turn() != 59 || game.stage() != Stage::Train.into() {
+            game.run_stage(&IslandTrainer::default(), &mut rng)?;
+            assert!(game.next());
+        }
+        let value = IslandValue::default();
+        let mut board = value.action_board(&game)?;
+        let window = board.state.window.context("缺少第五期窗口")?;
+        board.state.points = u32::from(window.target());
+        board.state.settled = window.target();
+        board.state.tickets = 1;
+        let held = board.stock(1);
+        assert!(held > board.weights.ticket_weight && held <= 1.5 * board.weights.ticket_weight);
+        assert_eq!(board.development(0, true)?, -held);
+        let mut previous = held;
+        for day in 61..=73 {
+            board.day = day;
+            board.later_ticket_days = 72_u8.saturating_sub(day);
+            let price = board.stock(1);
+            assert!(price <= previous && previous - price <= held / 8.0);
+            previous = price;
+        }
+        assert_eq!(previous, 0.0);
+        Ok(())
     }
 }

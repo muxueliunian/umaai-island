@@ -1,6 +1,7 @@
 //! 只保存固有实际需要的跨回合信息。编组奖励仅在新建离线局时发放。
 
 use anyhow::{Context, Result, ensure};
+use umasim::game::SupportCard;
 
 use super::{IslandGame, Participants};
 
@@ -29,6 +30,10 @@ impl IslandGame {
         Ok(())
     }
 
+    pub(super) fn tracks_friend_training(&self, card: &SupportCard) -> bool {
+        card.data.unique_effect_type == 6 && self.card_unlocked(card)
+    }
+
     /// 只在实际参训的对应卡自身触发友情时记一次，行动前的增益沿用旧层数。
     pub(super) fn after_friend_training(&self, people: &Participants, island: bool, success: bool) -> Result<[u8; 6]> {
         let mut counts = self.support_history.friend_counts;
@@ -37,7 +42,7 @@ impl IslandGame {
         }
         for (slot, _) in people.supports() {
             let card = self.base.deck.get(slot).context("友情训练卡槽越界")?;
-            if card.data.unique_effect_type != 6 || !self.card_unlocked(card) {
+            if !self.tracks_friend_training(card) {
                 continue;
             }
             let count = counts.get_mut(slot).context("友情训练层数卡槽越界")?;

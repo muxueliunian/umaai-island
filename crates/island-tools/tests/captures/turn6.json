@@ -1,0 +1,36 @@
+{
+  "server": "tw",
+  "scenario_id": 11,
+  "uma_id": 102902,
+  "cards": [302604, 300624, 302634, 300194, 300440, 302574],
+  "inherit": {"blue_count":[15,3,0,0,0],"extra_count":[0,30,0,0,30,30]},
+  "turns": [{
+    "turn": 6,
+    "stage": "Train",
+    "action": 103,
+    "before": {
+      "five_status":[177,213,153,161,99], "five_status_limit":[2550,2226,2232,2000,1418],
+      "vital":80, "max_vital":100, "motivation":4, "skill_pt":156, "fans":1,
+      "construction":{"period":1,"facilities":[10100,10200,10300,10400,10500,10600],"points":156,"tickets":0,"last_result":null}
+    },
+    "context": {
+      "training_levels":[1,1,1,1,1], "bonds":[34,44,54,26,19,25],
+      "friend_counts":[0,0,0,0,0,0], "learned_skills":[0,0,0], "trainer_bias":0,
+      "hints":[false,false,false,false,false,false],
+      "seats":[{"cards":[4],"pj":0},{"cards":[0],"pj":0},{"cards":[1],"pj":1},
+               {"cards":[2,3],"pj":2},{"cards":[],"pj":3},{"cards":[],"pj":0}]
+    },
+    "panels": [
+      {"command_id":101,"five_status":[15,0,1,0,0],"skill_pt":7,"vital":-20,"failure_rate":0,"development":66},
+      {"command_id":105,"five_status":[0,11,0,7,0],"skill_pt":7,"vital":-20,"failure_rate":0,"development":66},
+      {"command_id":102,"five_status":[0,5,15,0,0],"skill_pt":7,"vital":-20,"failure_rate":0,"development":72},
+      {"command_id":103,"five_status":[3,0,3,18,0],"skill_pt":11,"vital":-20,"failure_rate":0,"development":84},
+      {"command_id":106,"five_status":[6,0,0,0,10],"skill_pt":7,"vital":5,"failure_rate":0,"development":78}
+    ],
+    "after": {
+      "five_status":[180,213,156,179,99], "five_status_limit":[2550,2226,2232,2000,1418],
+      "vital":60, "max_vital":100, "motivation":4, "skill_pt":167, "fans":1,
+      "construction":{"period":1,"facilities":[10100,10200,10300,10400,10500,10600],"points":240,"tickets":0,"last_result":null}
+    }
+  }]
+}

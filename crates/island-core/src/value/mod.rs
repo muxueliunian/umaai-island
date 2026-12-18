@@ -9,7 +9,7 @@ use umaai_core::gamedata::EventData;
 use umaai_core::score::status_point;
 use umasim::game::{FriendOutState, Game, UmaFlagsExt};
 
-use crate::config::IslandTrainerConfig;
+use crate::config::{IslandTrainerConfig, PlanningWeights};
 use crate::game::{Action, EvalState, IslandGame, TrainingPreview, apply_layer};
 
 /// 无内部随机状态的局面、动作及事件估值器。所有输入均为已知的行动前信息。
@@ -23,6 +23,7 @@ pub(crate) struct Board<'a> {
     game: &'a IslandGame,
     state: EvalState,
     weights: &'a IslandTrainerConfig,
+    planning: PlanningWeights,
     day: u8,
     later_ticket_days: u8,
     pt: f64,
@@ -44,6 +45,7 @@ impl IslandValue {
             game,
             state: game.eval_state(),
             weights: &self.weights,
+            planning: PlanningWeights::new(&self.weights, &game.card_type_count),
             day,
             later_ticket_days: 0,
             pt,

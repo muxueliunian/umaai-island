@@ -93,11 +93,16 @@ impl IslandData {
     pub(crate) fn assessment(&self, period: u8, target: u16, actual: u32) -> Result<Assessment> {
         let target = u32::from(target);
         let result = if actual >= target { 2 } else { 1 };
+        self.assessment_by_result(period, result, actual.saturating_sub(target))
+    }
+
+    /// 按已确定的评价档位和本次溢出量读取持续效果与即时回复。
+    pub(crate) fn assessment_by_result(&self, period: u8, result: u8, excess: u32) -> Result<Assessment> {
         Ok(Assessment {
             period,
             result,
             bonuses: *self.checkpoints.get(period, result)?,
-            recovery: self.checkpoints.recovery(period, actual.saturating_sub(target))?,
+            recovery: self.checkpoints.recovery(period, excess)?,
         })
     }
 

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use umasim::game::SupportCard;
 
 use crate::IslandData;
+use crate::config::PlanningWeights;
 use crate::data::{Assessment, Bonuses, Facilities, PlanWindow};
 pub use plan::BuildPlan;
 use plan::CommittedPlan;
@@ -119,6 +120,21 @@ impl Construction {
         })
     }
 
+    // 只供临时面板读取建设效果，不补发即时评价奖励。
+    pub(super) fn set_panel_effects(
+        &mut self,
+        data: &IslandData,
+        facilities: [u16; 6],
+        last_result: Option<(u8, u8)>,
+    ) -> Result<()> {
+        data.upgrade_options(&facilities)?;
+        self.completed = last_result
+            .map(|(period, result)| data.assessment_by_result(period, result, 0))
+            .transpose()?;
+        self.facilities = facilities;
+        Ok(())
+    }
+
     pub(super) fn view(&self) -> ConstructionView {
         let resources = self.resources();
         ConstructionView {
@@ -170,11 +186,11 @@ impl Construction {
     }
 
     /// 当前规划点的合法等价代表。快速模式只构造一份。
-    pub(super) fn plans(&self, data: &IslandData, turn: u8, fast: bool) -> Result<Vec<BuildPlan>> {
+    pub(super) fn plans(&self, data: &IslandData, turn: u8, fast: Option<&PlanningWeights>) -> Result<Vec<BuildPlan>> {
         let window = self.planning(turn)?.window;
         let (half, target) = (window.half(), window.target());
-        if fast {
-            return Ok(vec![BuildPlan::greedy(data, &self.facilities, half, target)?]);
+        if let Some(weights) = fast {
+            return Ok(vec![BuildPlan::greedy(data, &self.facilities, half, target, weights)?]);
         }
         let plans = BuildPlan::enumerate_unique(data, &self.facilities, half, target)?;
         ensure!(!plans.is_empty(), "本期没有可提交的计划");

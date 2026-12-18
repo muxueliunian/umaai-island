@@ -42,7 +42,7 @@ fn run() -> Result<()> {
         Some("--help" | "-h") => {
             println!("island manual                       手动选择计划、行动和事件选项");
             println!("island [island|random] [--seed N]   启发式或随机跑局");
-            println!("island search [--seed N] [--search-n N] [--no-darc]   全程 RACE 搜索，零预算使用启发式");
+            println!("island search [--seed N] [--search-n N] [--darc|--no-darc]   全程 RACE 搜索，零预算使用启发式");
             println!("island online --root <目录>         测试通用帧接入");
             println!("island --version                    查看版本");
             Ok(())
@@ -124,7 +124,7 @@ fn run_online(args: Vec<String>) -> Result<()> {
 struct RunOptions {
     seed: Option<u64>,
     search_n: Option<usize>,
-    no_darc: bool,
+    darc: Option<bool>,
 }
 
 impl RunOptions {
@@ -140,7 +140,11 @@ impl RunOptions {
                     let value = args.next().context("--search-n 需要整数")?;
                     options.search_n = Some(value.parse().context("--search-n 必须是非负整数")?);
                 }
-                "--no-darc" if command == "search" => options.no_darc = true,
+                "--darc" | "--no-darc" if command == "search" => {
+                    let value = arg == "--darc";
+                    ensure!(options.darc.is_none_or(|old| old == value), "--darc 与 --no-darc 互斥");
+                    options.darc = Some(value);
+                }
                 other => return Err(anyhow!("{command} 不支持参数 {other}")),
             }
         }
@@ -160,7 +164,9 @@ fn run_game(command: &str, args: impl Iterator<Item = String>) -> Result<()> {
     if let Some(n) = options.search_n {
         island.search.search_n = n;
     }
-    island.search.darc_enabled &= !options.no_darc;
+    if let Some(enabled) = options.darc {
+        island.search.darc_enabled = enabled;
+    }
     let mut game = build_game(&cfg, data)?;
     game.configure(&island);
     if command == "manual" {
@@ -227,10 +233,17 @@ mod tests {
         let options = RunOptions::parse("search", args.into_iter().map(String::from))?;
         assert_eq!(options.seed, Some(7));
         assert_eq!(options.search_n, Some(0));
-        assert!(options.no_darc);
+        assert_eq!(options.darc, Some(false));
+        assert_eq!(RunOptions::parse("search", std::iter::empty())?.darc, None);
+        let enabled = RunOptions::parse("search", ["--darc".to_owned()].into_iter())?;
+        assert_eq!(enabled.darc, Some(true));
+        for flags in [["--darc", "--no-darc"], ["--no-darc", "--darc"]] {
+            assert!(RunOptions::parse("search", flags.into_iter().map(String::from)).is_err());
+        }
         for command in ["island", "random"] {
             let options = RunOptions::parse(command, ["--seed", "7"].into_iter().map(String::from))?;
             assert_eq!(options.seed, Some(7));
+            assert!(RunOptions::parse(command, ["--darc".to_owned()].into_iter()).is_err());
             assert!(RunOptions::parse(command, ["--no-darc".to_owned()].into_iter()).is_err());
         }
         for invalid in [["--seed", "-1"], ["--search-n", "x"]] {

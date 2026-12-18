@@ -43,10 +43,10 @@ pub use racing::{Aptitudes, CareerFailure, RaceGoal, RaceProgram, RaceRecord};
 pub(crate) use rewards::apply_layer;
 use roster::Participants;
 pub use stage::Stage;
-pub use training::TrainingPreview;
+pub use training::{PanelContext, PanelInput, PanelSeat, TrainingPreview};
 
 use crate::IslandConfig;
-use crate::config::EventRules;
+use crate::config::{EventRules, PlanningWeights};
 pub use crate::config::{LearnedSkills, TuckerChoices};
 use crate::data::{Facilities, IslandData, PlanWindow};
 
@@ -114,6 +114,7 @@ pub struct IslandGame {
     tucker_choices: TuckerChoices,
     outcome: TurnOutcome,
     great_reviews: u8,
+    planning: PlanningWeights,
     /// 仅搜索分支的后续规划使用快速单候选。
     rollout_fast_plan: bool,
     /// 剧本自持策略流（动作结算与剧本机制随机；从规则主种子派生）
@@ -139,6 +140,8 @@ impl DerefMut for IslandGame {
 impl IslandGame {
     /// 按日服规则建局。宿主须先调用 `umaai_core::Data::init`。
     ///
+    /// `race_grades` 须至少 72 项且各项为 0–4。只取前 72 项限制自选赛，0 禁赛，
+    /// 1–4 为 G1 至公开赛。适性更新保留原上限。
     /// `data` 是剧本自持资产（宿主载入后注入）：训练基础值表等数值都取自它。
     pub fn newgame(
         uma_id: u32,
@@ -152,13 +155,15 @@ impl IslandGame {
         let (construction, tucker) = Construction::from_deck(&data, &base.deck)?;
         // 通用底座默认选最后一张友人或团体卡。岛上只按塔克的实际卡片登记外出进度。
         base.friend = umasim::game::FriendState::new(tucker)?;
+        let races = racing::Races::new_career(base.race_grades.clone())?;
         let mut game = Self {
+            planning: PlanningWeights::new(&Default::default(), &base.card_type_count),
             base,
             persons: Vec::new(),
             stage: Stage::Begin,
             construction: Some(construction),
             home: None,
-            races: racing::Races::new_career(),
+            races,
             fans: Some(0),
             support_history: Default::default(),
             house: Vec::new(),
@@ -205,8 +210,9 @@ impl IslandGame {
         Ok(())
     }
 
-    /// 加载配置中的概率、塔克选项和已学技能数，不改变已结算事件或已揭示的人员。
+    /// 加载配置中的规划偏好、概率、塔克选项和已学技能数，不改变已结算事件或已揭示的人员。
     pub fn configure(&mut self, config: &IslandConfig) {
+        self.planning = PlanningWeights::new(&config.trainer, &self.base.card_type_count);
         self.rules = config.events;
         self.set_tucker_choices(config.tucker_choices);
         self.set_learned_skills(config.learned_skills);

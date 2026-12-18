@@ -31,6 +31,12 @@ fn expected_fans(day: u8, grade: u16) -> u32 {
 }
 
 impl IslandGame {
+    /// 查询本服赛事按头名估算的新增粉丝数。回合从 1 开始，不校验报名资格或实际名次。
+    pub fn race_fans_preview(&self, turn: u8, program_id: u32) -> Result<u32> {
+        ensure!((1..=78).contains(&turn), "比赛回合越界");
+        Ok(expected_fans(turn, self.program(program_id)?.grade))
+    }
+
     pub(super) fn finish_race(&mut self, entry: Entry) -> Result<()> {
         let day = self.day()?;
         if entry.schedule == Schedule::Final {

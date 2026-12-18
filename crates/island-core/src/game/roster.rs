@@ -2,71 +2,13 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use rand::Rng;
-use rand::seq::{IndexedRandom, SliceRandom};
+use rand::seq::IndexedRandom;
 use umaai_core::Data;
 use umasim::game::base::BasePerson;
-use umasim::game::{Game, PersonType};
+use umasim::game::{Game, PersonType, bucket_of};
 
 use super::{Action, IslandGame, schedule};
 use crate::data::Facilities;
-
-// 人员落位和标记是行动前已经揭示的随机结果。这里没有可覆盖累计属性或牵绊的字段。
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Placement {
-    outside: [Vec<i32>; 5],
-    house: Vec<usize>,
-    marked: Vec<usize>,
-}
-
-impl IslandGame {
-    fn install_placement(&mut self, placement: &Placement, built: &[u16; 6]) -> Result<()> {
-        let mut seen = vec![false; self.persons.len()];
-        for row in &placement.outside {
-            ensure!(row.len() <= 5, "训练位置超过五人");
-            for &slot in row {
-                let i = usize::try_from(slot).context("训练人头为负数")?;
-                let used = seen.get_mut(i).context("训练人头越界")?;
-                ensure!(self.person_is_available(i), "训练人头 {i} 尚未出场");
-                ensure!(!*used, "连续回放不接受重复落位");
-                *used = true;
-            }
-        }
-        ensure!(placement.house.len() <= 5, "海之家超过五人");
-        ensure!(
-            placement.house.is_empty() || built[5] != Facilities::INITIAL[5],
-            "海之家尚未建成"
-        );
-        self.house.clear();
-        self.base.distribution = placement.outside.to_vec();
-        let outside = self.positions(built, None)?;
-        for (i, &slot) in placement.house.iter().enumerate() {
-            let person = self.persons.get(slot).context("海之家人头越界")?;
-            ensure!(
-                (person.card_id.is_some() || person.person_type == PersonType::Npc)
-                    && self.person_is_available(slot)
-                    && outside[slot].is_none()
-                    && !placement.house[..i].contains(&slot),
-                "海之家成员重复或不符合条件"
-            );
-        }
-        self.house.clone_from(&placement.house);
-        for person in &mut self.persons {
-            person.is_hint = false;
-        }
-        for &slot in &placement.marked {
-            let person = self.persons.get_mut(slot).context("标记人头越界")?;
-            ensure!(
-                person.person_type == PersonType::Card
-                    && !person.is_hint
-                    && (seen[slot] || placement.house.contains(&slot)),
-                "不合法的灵感标记"
-            );
-            person.is_hint = true;
-        }
-        Ok(())
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Support {
@@ -156,28 +98,6 @@ impl Participants {
         self.collect_all
     }
 
-    // 已知抽签只缩小可选集，不得凭空加入未标记者，或跳过需要全领的成员。
-    pub(super) fn select_observed(&mut self, slots: &[usize]) -> Result<()> {
-        let count = if self.all_hints() {
-            self.hints.len()
-        } else {
-            self.hints.len().min(1)
-        };
-        ensure!(
-            slots.len() == count,
-            "训练灵感领取数不符，应为 {count}，实际 {}",
-            slots.len()
-        );
-        for (i, slot) in slots.iter().enumerate() {
-            ensure!(
-                self.hints.contains(slot) && !slots[..i].contains(slot),
-                "训练灵感卡槽 {slot} 未标记或重复"
-            );
-        }
-        self.hints = slots.to_vec();
-        Ok(())
-    }
-
     fn recipients(&self, rng: &mut impl Rng) -> Vec<usize> {
         if self.all_hints() || self.hints().len() <= 1 {
             return self.hints().to_vec();
@@ -250,63 +170,23 @@ impl IslandGame {
     }
 
     /// 建设状态生效后按回合固定流生成面板，预览和行动均复用该面板。
-    #[cfg(test)]
     pub(super) fn prepare_roster(&mut self, rng: &mut impl Rng) -> Result<()> {
-        self.prepare_panel(rng, None)
-    }
-
-    pub(super) fn prepare_panel(&mut self, rng: &mut impl Rng, observed: Option<&Placement>) -> Result<()> {
         let day = self.day()?;
         let built = self.built()?;
         let command = if schedule::camp(day) { 3601 } else { 101 };
         let effects = self.data.effects(&built, command, 0)?;
-        if observed.is_none() {
-            self.validate_placement()?;
-        }
         self.specialty = effects.specialty;
         self.base.absent_rate_drop = effects.appearance;
         if day == 3 && self.person_index_of_type(PersonType::Npc).is_none() {
             self.add_project_members(6);
         }
-        if let Some(placement) = observed {
-            return self.install_placement(placement, &built);
-        }
-        self.draw_positions(rng)?;
+        self.distribute_roster(rng)?;
         self.mark_hints(rng)?;
         self.seat_house(&built, rng)
     }
 
     /// 重置五格和灵感标记，按引擎顺序分配人员。额外 PJ 在落位前单独判定缺席。
     pub(super) fn distribute_roster(&mut self, rng: &mut impl Rng) -> Result<()> {
-        self.validate_placement()?;
-        self.draw_positions(rng)
-    }
-
-    // 只拦截需要生成新分布的路径。已有分布可以直接读取，不依赖落位概率。
-    fn validate_placement(&self) -> Result<()> {
-        for card in &self.base.deck {
-            let id = card.card_id;
-            if !matches!(id, 30160 | 30188) || !self.card_unlocked(card) {
-                continue;
-            }
-            let (threshold, rule) = match (
-                id,
-                card.data.unique_effect_type,
-                card.data.unique_effect_param.as_slice(),
-            ) {
-                (30160, 18, &[118, 1, threshold @ 60, 0, 0, 0]) => (threshold, "双位置的落位分布"),
-                (30188, 19, &[119, 50, 1, threshold @ 60, 0, 0]) => (threshold, "编组出现率与缺席权重的换算"),
-                _ => bail!("卡 {id} 的落位固有参数不匹配"),
-            };
-            ensure!(
-                card.friendship < threshold,
-                "卡 {id} 牵绊达到 {threshold}，{rule}尚未核实，无法生成训练分布"
-            );
-        }
-        Ok(())
-    }
-
-    fn draw_positions(&mut self, rng: &mut impl Rng) -> Result<()> {
         self.reset_distribution();
         self.house.clear();
         for kind in [
@@ -366,21 +246,6 @@ impl IslandGame {
     fn positions(&self, built: &[u16; 6], target: Option<usize>) -> Result<Vec<Option<usize>>> {
         let rows = &self.base.distribution;
         ensure!(rows.len() == 5, "训练分布应有五格");
-        if target.is_none()
-            && let Some(slot) = self.person_index_of_card(30160)
-        {
-            // 五训只有槽位，没有本体标记。先查全部格，避免把未建设格上的本体过滤掉。
-            let raw = i32::try_from(slot)?;
-            let mut trains = rows.iter().enumerate().filter(|(_, row)| row.contains(&raw));
-            if let Some((first, _)) = trains.next() {
-                let outside = built[first] != Facilities::INITIAL[first];
-                let inside = built[5] != Facilities::INITIAL[5] && self.house.contains(&slot);
-                ensure!(
-                    trains.next().is_none() && !(outside && inside),
-                    "卡 30160 在多个位置，岛训练无法区分本体与分身"
-                );
-            }
-        }
         let mut positions = vec![None; self.persons.len()];
         for (train, row) in rows.iter().enumerate() {
             let active = match target {
@@ -406,6 +271,8 @@ impl IslandGame {
     }
 
     fn seat_house(&mut self, built: &[u16; 6], rng: &mut impl Rng) -> Result<()> {
+        // 每个座位预留一个随机字，未建成、未超编或支援优先占座时也保持后续规则流对齐。
+        let words: [u64; 5] = std::array::from_fn(|_| rng.next_u64());
         self.house.clear();
         if built[5] == Facilities::INITIAL[5] {
             return Ok(());
@@ -422,10 +289,15 @@ impl IslandGame {
         if self.house.len() > 5 {
             // 卡组前缀保证支援先于额外 PJ。只打散超编的同类候选，等概率是离线假设。
             let cards = self.house.partition_point(|&index| index < self.base.deck.len());
-            if cards > 5 {
-                self.house[..cards].shuffle(rng);
-            } else if cards < 5 {
-                self.house[cards..].shuffle(rng);
+            let (start, end) = if cards > 5 {
+                (0, cards)
+            } else {
+                (cards, self.house.len())
+            };
+            let weights = vec![1; end - start];
+            for (seat, word) in words.into_iter().enumerate().skip(start) {
+                let offset = bucket_of(word, &weights[..end - seat]).context("海之家没有可选成员")?;
+                self.house.swap(seat, seat + offset);
             }
             self.house.truncate(5);
         }
@@ -498,8 +370,7 @@ impl IslandGame {
         let mut bonus = 0;
         for (slot, card) in self.base.deck.iter().enumerate() {
             let id = card.card_id;
-            if id == 30207 && self.card_unlocked(card) {
-                ensure!(!participants.island, "卡 30207 的岛训练牵绊加成范围尚未核实");
+            if !participants.island && id == 30207 && self.card_unlocked(card) {
                 let (22, &[121, all @ 1, together @ 2, 0, 0, 0]) =
                     (card.data.unique_effect_type, card.data.unique_effect_param.as_slice())
                 else {
@@ -507,12 +378,6 @@ impl IslandGame {
                 };
                 let present = participants.supports().any(|(index, _)| index == slot);
                 bonus = all + if present { together } else { 0 };
-            }
-            if participants.island && card.card_type >= 5 {
-                ensure!(
-                    card.data.chara_id == 9049 && Some(id) == self.base.friend.card_id,
-                    "卡 {id} 的友人或团体岛训练牵绊尚未核实"
-                );
             }
         }
         Ok(bonus)
@@ -529,7 +394,7 @@ impl IslandGame {
             if !participants.island && !participants.supports().any(|(slot, _)| slot == index) {
                 continue;
             }
-            // 友人和团体同训 +4。岛训练全队另 +3，目前仅普通卡和塔克有结算依据。
+            // 友人和团体同训 +4。岛训练全队另 +3，未适配的友人或团体沿用此规则。
             let base = if self.base.deck[index].card_type < 5 { 7 } else { 4 };
             let value = base + bonus + if participants.island { 3 } else { 0 };
             self.base.add_friendship(&mut self.persons, index, value);
@@ -543,15 +408,15 @@ impl IslandGame {
 
 #[cfg(test)]
 mod tests {
-    use rand::SeedableRng;
     use rand::rngs::StdRng;
+    use rand::{RngCore, SeedableRng};
 
     use super::*;
-    use crate::game::replay::game_for_replay;
+    use crate::game::test_game;
     use crate::game::{BuildPlan, Stage};
 
     fn lineup(first: [u32; 3]) -> Result<IslandGame> {
-        let fixture = game_for_replay()?;
+        let fixture = test_game()?;
         let mut game = IslandGame::newgame(
             102902,
             &[first[0], first[1], first[2], 302574, 300194, 300440],
@@ -617,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_friend_placement_stops_before_drawing_but_accepts_an_observed_board() -> Result<()> {
+    fn friends_use_standard_placement_after_sixty_bond() -> Result<()> {
         for id in [30160, 30188] {
             let mut game = lineup([id * 10 + 4, 302604, 300624])?;
             let mut rng = StdRng::seed_from_u64(17);
@@ -632,14 +497,17 @@ mod tests {
             let mut t3 = game.clone();
             t3.base.turn = 2;
             t3.house = vec![2];
-            let before = t3.clone();
-            let stream = rng.clone();
-            for result in [t3.distribute_all(&mut rng), t3.prepare_roster(&mut rng)] {
-                let error = result.unwrap_err().to_string();
-                assert!(error.contains(&id.to_string()) && error.contains("60"), "{error}");
-                assert_eq!(t3, before);
-                assert_eq!(rng, stream);
-            }
+            let mut reference = t3.clone();
+            set_bond(&mut reference, 0, 59);
+            let mut stream = rng.clone();
+            t3.distribute_all(&mut rng)?;
+            reference.distribute_all(&mut stream)?;
+            assert_eq!(t3.base.distribution, reference.base.distribution);
+            assert_eq!(rng, stream);
+            t3.prepare_roster(&mut rng)?;
+            reference.prepare_roster(&mut stream)?;
+            assert_eq!(t3.base.distribution, reference.base.distribution);
+            assert_eq!(rng, stream);
             let speed = Action::Train(0);
             game.training_preview(&speed)?;
             game.settle_training(&speed, true, &mut rng)?;
@@ -650,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn observed_double_position_is_local_to_each_training_and_ambiguous_on_the_island() -> Result<()> {
+    fn double_position_counts_once_on_the_island() -> Result<()> {
         let mut game = lineup([301604, 302604, 300624])?;
         set_bond(&mut game, 0, 60);
         game.base.distribution[0] = vec![0, 1];
@@ -663,13 +531,14 @@ mod tests {
         let mut built = [10110, 10210, 10300, 10400, 10500, 10610];
         for state in [10210, 10200] {
             built[1] = state;
-            let error = game.participants_at(&Action::IslandTrain, &built).unwrap_err();
-            assert!(error.to_string().contains("本体"));
+            let members = game.participants_at(&Action::IslandTrain, &built)?;
+            assert_eq!(members.support_count(), if state == 10210 { 3 } else { 2 });
+            assert_eq!(members.supports().next(), Some((0, Some(0))));
         }
         game.base.distribution[1].clear();
-        assert_eq!(game.participants_at(&Action::IslandTrain, &built)?.support_count(), 2);
         game.house = vec![0];
-        assert!(game.participants_at(&Action::IslandTrain, &built).is_err());
+        let members = game.participants_at(&Action::IslandTrain, &built)?;
+        assert_eq!((members.outside_supports(), members.inside_supports()), (2, 0));
         Ok(())
     }
 
@@ -717,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn unverified_island_bonds_preserve_preview_ticket_rewards_and_random_stream() -> Result<()> {
+    fn island_bonds_use_the_base_rule_for_friends_and_groups() -> Result<()> {
         let mut rng = StdRng::seed_from_u64(7);
         for id in [30160, 30188, 30207, 30067] {
             let mut game = lineup([id * 10 + 4, 302604, 300624])?;
@@ -732,14 +601,17 @@ mod tests {
             }
             game.base.turn = 6;
             for house in [vec![0, 1], vec![1]] {
-                game.house = house;
+                let mut branch = game.clone();
+                branch.house = house;
                 let action = Action::IslandTrain;
-                let before = game.clone();
                 let stream = rng.clone();
-                assert!(game.training_preview(&action)?.development > 0);
-                let error = game.settle_training(&action, true, &mut rng).unwrap_err().to_string();
-                assert!(error.contains(&id.to_string()) && error.contains("牵绊"), "{error}");
-                assert_eq!(game, before);
+                let preview = branch.training_preview(&action)?;
+                assert!(preview.development > 0);
+                branch.settle_training(&action, true, &mut rng)?;
+                assert_eq!(branch.persons[0].friendship, game.persons[0].friendship + 7);
+                assert_eq!(branch.persons[1].friendship, game.persons[1].friendship + 10);
+                assert_eq!(branch.progress()?.view().tickets, 0);
+                assert_eq!(branch.progress()?.view().points, 240 + u32::from(preview.development));
                 assert_eq!(rng, stream);
             }
         }
@@ -748,7 +620,7 @@ mod tests {
 
     #[test]
     fn project_opening_and_reviews_append_pj_after_the_deck_and_staff() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(13);
         let tucker = game.person_index_of_card(30257).context("塔克")?;
         let reporter = game.person_index_of_type(PersonType::Reporter).context("记者")?;
@@ -780,7 +652,7 @@ mod tests {
 
     #[test]
     fn absent_pj_can_enter_the_house_without_displacing_anyone_from_training() -> Result<()> {
-        let mut baseline = game_for_replay()?;
+        let mut baseline = test_game()?;
         baseline.base.turn = 20;
         baseline.base.absent_rate_drop = 20;
         let friend = baseline.persons.len();
@@ -834,8 +706,37 @@ mod tests {
     }
 
     #[test]
+    fn house_reserves_five_words_regardless_of_overflow_or_construction() -> Result<()> {
+        let mut game = test_game()?;
+        game.base.turn = 20;
+        game.add_project_members(12);
+        let mut expected = StdRng::seed_from_u64(42);
+        for _ in 0..5 {
+            expected.next_u64();
+        }
+        for (house, outside) in [(10600, 0), (10610, 0), (10610, 1), (10610, 4)] {
+            let mut rng = StdRng::seed_from_u64(42);
+            game.reset_distribution();
+            game.base.distribution[0] = (0..outside).collect();
+            game.seat_house(&[10110, 10200, 10300, 10400, 10500, house], &mut rng)?;
+            assert_eq!(rng, expected);
+            if house == 10600 {
+                assert!(game.house.is_empty());
+                continue;
+            }
+            assert_eq!(game.house.len(), 5);
+            let cards = game.house.iter().filter(|&&i| i < game.base.deck.len()).count();
+            assert_eq!(cards, (6 - outside as usize).min(5));
+            for (i, slot) in game.house.iter().enumerate() {
+                assert!(!game.house[..i].contains(slot));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn island_merges_clones_and_seats_absent_supports_before_extra_pj() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(7);
         game.base.turn = 42;
         game.add_project_members(6);
@@ -872,7 +773,7 @@ mod tests {
 
     #[test]
     fn skilled_speed_only_marks_and_collects_everyone_for_3601() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(56);
         let states = [10152, 10241, 10342, 10431, 10510, 10630];
         for (day, speed, marked) in [(56, [1, 2, 4], &[1, 2, 4][..]), (71, [0, 1, 3], &[0, 3][..])] {
@@ -907,7 +808,7 @@ mod tests {
 
     #[test]
     fn taiwan_charm_applies_to_supports_but_not_staff_training_or_reviews() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         game.use_taiwan_training()?;
         game.base.uma.flags.aijiao = true;
         let chair = game.person_index_of_type(PersonType::Yayoi).context("理事长")?;
@@ -934,7 +835,7 @@ mod tests {
 
     #[test]
     fn island_bonds_reach_absent_cards_before_hint_rewards() -> Result<()> {
-        let fixture = game_for_replay()?;
+        let fixture = test_game()?;
         let mut game = IslandGame::newgame(
             102902,
             &[302574, 302604, 300624, 302634, 300194, 300440],

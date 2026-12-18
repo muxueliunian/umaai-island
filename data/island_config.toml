@@ -1,4 +1,4 @@
-# 训练顺序按零基编号表示速、耐、力、根、智。
+# 兼容旧版轮训配置，按零基编号表示速、耐、力、根、智。
 sample_order = [0, 1, 2, 3, 4]
 
 # 离线模拟假设，以下四项为 0–100 的整数百分比。
@@ -19,3 +19,32 @@ gain_development = [true, true, true, true, true]
 speed = 0
 acceleration = 0
 recovery = 0
+
+# 基策估值以终局评分为单位。
+[trainer]
+status_weights = [1.0, 1.0, 1.0, 1.0, 1.0] # 速、耐、力、根、智
+cap_discount = 0.25 # 接近上限时保留的边际收益比例
+pt_favor_rate = 1.0 # 只按官方折算计入技能 Pt
+vital_weight = 3.0
+vital_curve = 1.5
+motivation_weight = 100.0
+bond_weight = 4.0
+hint_weight = 0.4
+development_weight = 1.2
+facility_weight = 100.0
+ticket_weight = 200.0
+tucker_weight = 5.0
+failure_penalty = 250.0
+
+[search]
+search_n = 32 # 设为 0 时只使用手写基策
+# pt_favor_rate = 1.0 # 省略时继承 trainer.pt_favor_rate
+plan_coarse_n = 16
+plan_coarse_keep = 24
+darc_enabled = true
+
+# 仅覆盖需要调整的字段，其余沿用引擎默认值。
+[search.risk]
+alpha = 0.15
+lambda_max = 0.35
+min_turn = 12

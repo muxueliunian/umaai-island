@@ -14,49 +14,6 @@ use crate::data::{HintPool, HintReward};
 
 const MAX_LEVEL: u8 = 5;
 
-// 实录只选择本次的卡和组。实际属性、技能等级及牵绊仍由卡池与局面计算。
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::game) struct HintDraw {
-    pub(in crate::game) slot: usize,
-    group: u32,
-}
-
-// 每个阶段至多一笔建设或评价灵感。训练可有多个领取者，缺项时不能回退到模型。
-pub(in crate::game) enum HintInput<'a> {
-    Sample,
-    Recorded {
-        support: Option<HintDraw>,
-        training: &'a [HintDraw],
-    },
-}
-
-impl HintInput<'_> {
-    // None 表示本次允许按模型抽取。实录必须与当前奖励来源一一对应。
-    fn take(&mut self, recipient: Option<usize>) -> Result<Option<HintDraw>> {
-        let Self::Recorded { support, training } = self else {
-            return Ok(None);
-        };
-        let draw = match recipient {
-            None => support.take().context("缺少建设或评价灵感记录")?,
-            Some(slot) => {
-                let (draw, tail) = training.split_first().context("缺少训练灵感记录")?;
-                ensure!(draw.slot == slot, "训练灵感与领取卡槽不符");
-                *training = tail;
-                *draw
-            }
-        };
-        Ok(Some(draw))
-    }
-
-    pub(in crate::game) fn finish(self) -> Result<()> {
-        if let Self::Recorded { support, training } = self {
-            ensure!(support.is_none() && training.is_empty(), "本阶段有未消费的灵感记录");
-        }
-        Ok(())
-    }
-}
-
 /// 本局已获得的技能灵感等级，按技能组和稀有度分开累计。同一技能的各来源共享上限。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HintLedger(BTreeMap<(u32, u8), u8>);
@@ -82,45 +39,17 @@ impl IslandGame {
         Ok(HintPool::get(card.card_id, self.taiwan_training)?.map(|pool| (pool, card.rank)))
     }
 
-    fn redeem_observed(&mut self, draw: HintDraw) -> Result<()> {
-        let (pool, _) = self.card_hints(draw.slot)?.context("实录灵感来源卡没有可用卡池")?;
-        let deck = &self.base.deck;
-        ensure!(
-            deck[draw.slot].calc_threshold_effect(deck).hint_count_bonus == 0,
-            "连续回放尚不支持一张卡的多次灵感奖励"
-        );
-        ensure!(
-            self.available_groups(pool).any(|id| id == draw.group),
-            "卡槽 {} 的灵感组 {} 不存在或已满级",
-            draw.slot,
-            draw.group
-        );
-        self.award_hint_group(draw.slot, draw.group)
-    }
-
     /// 使用训练后的牵绊计算灵感次数，奖励每次单独抽取，牵绊只增加一次。
-    pub(super) fn award_training_hint(
-        &mut self,
-        slot: usize,
-        rng: &mut impl Rng,
-        hints: &mut HintInput<'_>,
-    ) -> Result<()> {
+    pub(super) fn award_training_hint(&mut self, slot: usize, rng: &mut impl Rng) -> Result<()> {
         let card = self.base.deck.get(slot).context("训练灵感卡槽越界")?;
         ensure!((0..=4).contains(&card.card_type), "训练灵感需要普通支援卡");
-        if let Some(draw) = hints.take(Some(slot))? {
-            self.redeem_observed(draw)?;
-        } else {
-            self.award_hint(slot, rng)?;
-        }
+        self.award_hint(slot, rng)?;
         self.base.add_friendship(&mut self.persons, slot, 5);
         Ok(())
     }
 
     /// 建设和评价先从当前服别有可领组的普通卡中等概率选一张。无候选卡时不发奖励。
-    pub(in crate::game) fn award_support_hint(&mut self, rng: &mut impl Rng, hints: &mut HintInput<'_>) -> Result<()> {
-        if let Some(draw) = hints.take(None)? {
-            return self.redeem_observed(draw);
-        }
+    pub(super) fn award_support_hint(&mut self, rng: &mut impl Rng) -> Result<()> {
         let mut candidates = Vec::with_capacity(self.base.deck.len());
         for slot in 0..self.base.deck.len() {
             if let Some((pool, _)) = self.card_hints(slot)?
@@ -180,7 +109,7 @@ impl HintLedger {
     pub(super) fn add(&mut self, total: &mut i32, group: u32, rarity: u8, levels: u8) -> Result<()> {
         ensure!(group > 0 && rarity > 0, "技能组或稀有度无效");
         let before = self.level(group, rarity);
-        let after = before.saturating_add(levels).min(MAX_LEVEL);
+        let after = before + capped_gain(before, levels);
         if after > before {
             // 引擎总数包含初始技能折扣，不能用本局账本求和覆盖。
             *total = total
@@ -190,4 +119,9 @@ impl HintLedger {
         }
         Ok(())
     }
+}
+
+/// 折算一笔灵感奖励在当前等级下的净增量。
+pub(super) fn capped_gain(before: u8, levels: u8) -> u8 {
+    levels.min(MAX_LEVEL.saturating_sub(before))
 }

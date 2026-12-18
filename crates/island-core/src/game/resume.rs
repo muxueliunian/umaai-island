@@ -5,6 +5,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use umaai::Config;
 use umaai_core::Data;
+use umaai_core::gamedata::{EventChoice, EventData};
 use umasim::game::{Game, Trainer};
 use umasim::search::FlatSearchGame;
 
@@ -28,9 +29,54 @@ struct Branch {
     decision: StdRng,
 }
 
+// 只固定建设决策，其余行动和事件仍由同一个基策选择。
+struct MatchingPlans(IslandTrainer);
+
+impl Trainer<IslandGame> for MatchingPlans {
+    fn select_action(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<usize> {
+        if game.stage != Stage::Plan {
+            return self.0.select_action(game, actions, rng);
+        }
+        let state = game.eval_state();
+        let window = state.window.context("缺少建设窗口")?;
+        let plan = BuildPlan::greedy(&game.data, &state.facilities, window.half(), window.target())?;
+        if game.rollout_fast_plan {
+            assert_eq!(actions, [Action::Plan(plan)]);
+        } else {
+            assert!(actions.len() > 1);
+        }
+        actions
+            .iter()
+            .position(|a| *a == Action::Plan(plan))
+            .context("缺少快速计划")
+    }
+
+    fn select_choice(&self, game: &IslandGame, choices: &[Vec<EventChoice>], rng: &mut StdRng) -> Result<usize> {
+        self.0.select_choice(game, choices, rng)
+    }
+
+    fn select_event_choice(
+        &self,
+        game: &IslandGame,
+        event: &EventData,
+        choices: &[Vec<EventChoice>],
+        rng: &mut StdRng,
+    ) -> Result<usize> {
+        self.0.select_event_choice(game, event, choices, rng)
+    }
+}
+
+fn comparable(branch: &IslandGame) -> IslandGame {
+    assert!(branch.rollout_fast_plan);
+    let mut copy = branch.clone();
+    copy.rollout_fast_plan = false;
+    copy
+}
+
 #[test]
 fn resumed_roots_match_every_stage_through_turn_78() -> Result<()> {
     let (mut game, trainer, mut decision) = start()?;
+    let trainer = MatchingPlans(trainer);
     let roots = [
         (1, Stage::Train),
         (2, Stage::Train),
@@ -46,7 +92,7 @@ fn resumed_roots_match_every_stage_through_turn_78() -> Result<()> {
         let turn = game.turn() + 1;
         let at = (turn, game.stage);
         for branch in &mut branches {
-            branch.game.run_fixture_stage(&trainer, &mut branch.decision)?;
+            branch.game.run_stage(&trainer, &mut branch.decision)?;
         }
         if roots.contains(&at) {
             let mut rng = decision.clone();
@@ -63,7 +109,7 @@ fn resumed_roots_match_every_stage_through_turn_78() -> Result<()> {
             });
         }
 
-        game.run_fixture_stage(&trainer, &mut decision)?;
+        game.run_stage(&trainer, &mut decision)?;
         match game.stage {
             Stage::Plan => {
                 let state = game.view().construction.context("提交后缺少建设状态")?;
@@ -85,12 +131,23 @@ fn resumed_roots_match_every_stage_through_turn_78() -> Result<()> {
             _ => {}
         }
         for branch in &branches {
-            assert_eq!(branch.game, game, "从 {:?} 续跑，执行 {at:?} 后不同", branch.root);
+            assert_eq!(
+                comparable(&branch.game),
+                game,
+                "从 {:?} 续跑，执行 {at:?} 后不同",
+                branch.root
+            );
+            assert_eq!(branch.decision, decision);
         }
         let more = game.next();
         for branch in &mut branches {
             assert_eq!(branch.game.next(), more, "分支 {:?} 终止时点不同", branch.root);
-            assert_eq!(branch.game, game, "从 {:?} 续跑，离开 {at:?} 后不同", branch.root);
+            assert_eq!(
+                comparable(&branch.game),
+                game,
+                "从 {:?} 续跑，离开 {at:?} 后不同",
+                branch.root
+            );
         }
         if !more {
             break;
@@ -109,11 +166,13 @@ fn invalid_and_repeated_plans_leave_the_whole_game_unchanged() -> Result<()> {
     let (mut game, trainer, mut decision) = start()?;
     while game.stage != Stage::Plan {
         assert!(game.turn() < 3, "未进入首期规划");
-        game.run_fixture_stage(&trainer, &mut decision)?;
+        game.run_stage(&trainer, &mut decision)?;
         assert!(game.next());
     }
     assert_eq!(game.turn() + 1, 3);
     let before = game.clone();
+    assert!(game.plan_preview(&BuildPlan::ordered(&[10120])?).is_err());
+    assert_eq!(game, before);
     for invalid in [Action::Plan(BuildPlan::ordered(&[10120])?), Action::Rest] {
         assert!(game.apply_root_action(&invalid, &mut decision).is_err());
         assert_eq!(game, before);
@@ -158,7 +217,7 @@ fn ura_races_reserve_their_turns_and_reject_other_actions() -> Result<()> {
             }
             assert_eq!(game, before);
         }
-        game.run_fixture_stage(&trainer, &mut decision)?;
+        game.run_stage(&trainer, &mut decision)?;
         if !game.next() {
             break;
         }
@@ -174,9 +233,9 @@ fn review_caps_vital_and_does_not_pay_twice() -> Result<()> {
     while game.stage != Stage::Review {
         if game.stage == Stage::Train {
             let t = game.day()?;
-            game.record_turn(t, if t < 3 { 0 } else { 60 }, false)?;
+            game.record_action(t, if t < 3 { 0 } else { 60 }, false)?;
         } else {
-            game.run_fixture_stage(&trainer, &mut decision)?;
+            game.run_stage(&trainer, &mut decision)?;
         }
         assert!(game.next());
     }
@@ -199,11 +258,11 @@ fn controller_can_branch_inside_the_decision_callback() -> Result<()> {
         fn select_action(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<usize> {
             let action = actions.first().context("没有合法动作")?;
             let mut fork = game.fork_for_rollout(game.rule_master().context("缺少规则种子")?);
-            assert_eq!(fork, *game);
+            assert_eq!(comparable(&fork), *game);
             let mut next = rng.clone();
             fork.apply_root_action(action, &mut next)?;
             assert!(fork.next());
-            fork.run_fixture_stage(&IslandGame::default_rollout_trainer(), &mut next)?;
+            fork.run_stage(&IslandGame::default_rollout_trainer(), &mut next)?;
             Ok(0)
         }
 
@@ -223,7 +282,7 @@ fn controller_can_branch_inside_the_decision_callback() -> Result<()> {
         if matches!(game.stage, Stage::Plan | Stage::Train) {
             roots.push((game.day()?, game.stage));
         }
-        game.run_fixture_stage(&Probe, &mut rng)?;
+        game.run_stage(&Probe, &mut rng)?;
         if game.stage == Stage::Begin {
             let revealed = game.clone();
             game.run_stage(&Probe, &mut rng)?;

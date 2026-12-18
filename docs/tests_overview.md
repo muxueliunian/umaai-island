@@ -1,12 +1,101 @@
 # 本地验收与回归计划
 
-## 当前验收
+## 当前验收 · 阶段 2A
 
-[P5 独立验收](p5-validation.md)包含 11 项核心测试、2 项命令行测试。核对单局连续轨迹时使用 `game::replay::continuous::`。截到 T12 时同时验收二期计划。P5 包含在 `game::replay::` 的更广筛选中，不重复加总。
+2026-12-18 在仓根用 PowerShell 7 串行验收。常规测试 201 通过、3 忽略，含忽略项 204 全过。格式、Clippy、Rust 文档链接检查通过，`deslop-please: ok`。64 个 Rust 源文件的生产代码禁用项为零。引擎和大祭范本的状态与差异统计均为空。
 
-本轮另跑规则回归，筛选范围见 [P1 至 P4 复现命令](simulator-validation.md)。186 项核心测试通过，含 P5 的 11 项及本机外部算例对照，另有 11 项核心测试不在筛选范围。9 项手动入口测试通过。全工作区的只读格式检查、离线 check、Clippy、文档生成及项目架构检查均通过。
+```powershell
+git -C umaai_next status --short
+git -C umaai_next diff --stat
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --offline --locked -- -D warnings
+$env:RUSTDOCFLAGS = '-D rustdoc::broken_intra_doc_links'
+cargo doc --workspace --no-deps --offline --locked
+cargo test --workspace --offline --locked
+cargo test --workspace --offline --locked -- --include-ignored
+./target/check-tools/bin/deslop-please.exe --lang rust
+cargo build --release --offline --locked -p island-cli -p island-sim
+foreach ($seed in 1..5) {
+    ./target/release/island.exe random --seed $seed
+    ./target/release/island.exe island --seed $seed
+    ./target/release/island.exe search --seed $seed --search-n 32
+    ./target/release/island.exe search --seed $seed --search-n 32 --no-darc
+    ./target/release/island.exe search --seed $seed --search-n 0
+}
+./target/release/compare-plans.exe --seed 1 --runs 3
+```
 
-[模拟器 P1 至 P4](simulator-validation.md)当时的筛选覆盖 175 项核心规则及 9 项手动入口测试。各阶段回归有交集，未运行 AI、搜索、基准或 GA。下文 S1 至 S6 的结果属于各自版本，不能当作当前自动跑局成绩。
+含忽略项的全量验收需先用 [prepare_umasim.py](../tests/prepare_umasim.py) 转换上游样例，覆盖 [12 组 272 条外部算例](umasim-comparison.md)。另外两个忽略项为百万次建设对拍和 D-ARC 五局审计。
+
+### 前向覆盖
+
+[四项集成测试](../crates/island-core/tests/forward.rs)共跑 98 局。94 组满突卡组轮换覆盖 563 张卡，另测默认卡组、无塔克档 0、指定六卡（30148、30160、30188、30094、30083、30207）及补充六卡（30086、30091、30108、30112、30107、30123）。测试训练员优先用券，每局连续行动 78 次，覆盖普通训练、耗券岛训练与夏合宿，检查 URA 三胜、无生涯失败、结局奖励和待处理事件清空。
+
+[支援效果单测](../crates/island-core/src/game/training/support/tests.rs)另对 563 张卡逐张检查五档突破的建卡和普通训练固有解析。该测试没有逐档跑整局。五卡在绝不调下出现负倍率的 T7 回归也已通过。[数值边界](stubs.md)仍需实机样本验证。
+
+### 阶段 2A 回归
+
+- [赛事](../crates/island-core/src/game/racing/tests.rs)检查默认 D 门槛。即使粉丝达 10 万，仅有 G 场地或 G 距离的自选赛时也无比赛动作，预览和报名均拒绝。另查门槛覆写、粉丝限期和继承后刷新。目标赛预览覆盖默认分支、跳过后顺延、已完成目标去重及 URA。
+- [基策](../crates/island-core/src/trainer.rs)覆盖低体、疾病、彩圈、T72 用券、事件期望、五维与技能 Pt 边际和海之家建成时点。种子 1–10 的启发式、随机、旧轮训均分分别为 49050.8、27406.6、15241.3。
+- [搜索](../crates/island-core/src/search/tests.rs)检查终局统计、默认 Pt 倍率与官方评分一致、失败罚分、精搜下标回映和合成风险分布。默认中位数软罚为零，另设正系数验证罚分、失败门控与历史隔离。独立复评在搜索预算 3 和 300 下分别实采 3 和 256 次，复评前后局面与主决策流一致。[续跑](../crates/island-core/src/game/resume.rs)对拍主局与推演。
+- [建设](../crates/island-core/src/game/construction/plan.rs)以档 3 全排列为参照，逐计划核对两个节点状态、代表顺序和余额。分次过线与一次跨双线均检查发券、灵感、底座和随机流状态。
+
+| 规划回合 | 起点 | 有序计划 | 等价代表 |
+|---|---|---:|---:|
+| T3 | 第一期 | 180 | 70 |
+| T12 | 第二期 | 180 | 50 |
+| T24 | 第三期 | 768 | 185 |
+| T36 | 第四期 | 240 | 24 |
+| T48 | 第五期，实录本能耐力 10231 | 480 | 68 |
+| T48 | 改为熟练耐力 10232 | 480 | 51 |
+| T48 | 800 Pt 构造局面，五训 Lv2、海之家未建 | 14280 | 1445 |
+
+可单独复现建设规模、十局基策和快速计划对拍。
+
+```powershell
+cargo test --offline --locked -p island-core --lib unique_plans_match_first_order_and_node_rewards_in_every_window -- --nocapture
+cargo test --offline --locked -p island-core --lib ten_paired_careers_outscore_random_and_rotation -- --nocapture
+cargo test --release --offline --locked -p island-core --lib -- --ignored --exact game::construction::plan::tests::greedy_plan_batch_at_800_points
+```
+
+对最后一项直接计时 Release 测试可执行文件，传入相同的 `--ignored --exact` 及完整测试名。每轮构造并断言 100 万次，三轮用时 224.9793、211.9615、181.9216 ms。中位数 211.9615 ms，折合约 0.212 微秒/次，含进程启动、加载和断言，不含编译。
+
+### Release 同种子对照
+
+默认卡组，每行依次列种子 1–5 的官方评分，全部到达 T78。耗时取 CLI 建局后计时，按毫秒显示。
+
+| 策略 | 逐局评分 | 均分 | 生涯失败率 | 平均毫秒/局 |
+|---|---|---:|---:|---:|
+| random | 28425 / 29081 / 28428 / 25301 / 24382 | 27123.4 | 0/5 | 4.2 |
+| island | 47494 / 50466 / 50801 / 49097 / 48820 | 49335.6 | 0/5 | 4.4 |
+| search，0 | 47494 / 50466 / 50801 / 49097 / 48820 | 49335.6 | 0/5 | 5.0 |
+| search，32，D-ARC 开 | 54540 / 53261 / 55191 / 48946 / 51714 | 52730.4 | 0/5 | 4136.8 |
+| search，32，D-ARC 关 | 52895 / 53261 / 56173 / 49309 / 55237 | 53375.0 | 0/5 | 3828.4 |
+
+同轮配对中，D-ARC 开启组 1 胜、1 平、3 负，均分低 644.6。五局不足以判断长期收益，耗时仅在同轮比较。零预算与基策的终局五维、技能 Pt 和评分逐局一致。[二期建设对照](../crates/island-sim/src/bench.rs)配对 3/3，三份计划共 9 局均到 T78。
+
+### D-ARC 五局审计
+
+```powershell
+cargo test --release --offline --locked -p island-core search::luck::tests::darc_live_seed_audit -- --ignored --exact --nocapture
+```
+
+[审计测试](../crates/island-core/src/search/luck.rs)使用每候选 32 次预算，五局评分与 CLI 逐局相同。审计只加载数据目录中的默认配置，忽略本地覆盖，Release 验收要求种子 1–5 合计至少一次 λ > 0（`active > 0`）。每局有 73 次多候选决策。下表分别统计运气信号有效、超过默认阈值、通过安全门控、风险预算为正及相对均值最优动作发生改选的次数。
+
+| 种子 | 有效 Z | Z > 0.2 | 通过安全门控 | λ > 0 | 改选 |
+|---|---:|---:|---:|---:|---:|
+| 1 | 72 | 32 | 46 | 18 | 2 |
+| 2 | 72 | 0 | 44 | 0 | 0 |
+| 3 | 72 | 69 | 43 | 40 | 4 |
+| 4 | 72 | 25 | 42 | 18 | 1 |
+| 5 | 72 | 72 | 43 | 43 | 8 |
+| 共 365 次 | 360 | 198 | 218 | 119 | 15 |
+
+这些统计确认风险重排实际改变了部分动作。此前复用同一批选优样本估计中选收益，旧版五局的 217 次安全决策均未出现正风险预算。为减少选后偏差，现用独立样本复评，旧版数据仅用于说明修正原因。
+
+## 历史验收
+
+以下 S1–S6、[P1–P4](simulator-validation.md)和 [P5](p5-validation.md) 对应旧版本。历史回放代码和强制录入入口已经移除，各期数字不能与当前结果加总。
 
 ## 初始装配验证
 
@@ -27,7 +116,7 @@ S2 验收时全工作区 26 项测试通过。S3 于 2026-12-18 完成最终复�
 |---|---|
 | [S2 数据](../crates/island-core/src/data.rs) | 七张专表与两服归档、来源 L 逐字段对照，201 行、1,121 个字段值相同。载入时拒绝结构与关联错误。固定数值由回归另查四档五期、十组增益和每期溢出 0–300 Pt 的回复 |
 | [计划校验](../crates/island-core/src/game/construction/plan.rs) | 按优先级复原计划，拒绝重复设施、跨级、换路线和超预算。仅剩一项、余额 100 时允许跳过 `10120`，锁定 `10132` 时须继续选。首期 300 / 400 Pt 分别枚举出 70 / 180 种合法顺序，S4 起也供正式候选生成使用 |
-| [本局建设回放](../crates/island-core/src/game/replay/reference.rs) | 五份计划、逐回合发展 Pt 增量、12 次用券和五次评价前体力取自[本局记录](run-2026-12-17.md)。逐阶段核对 78 回合、10 次建设和 5 次评价。T15 补券且设施不变，T40 过线后 T41 行动前建成，T44 在赛后建成。提交评价先换预算，再结算回复及清零 |
+| 本局建设回放 | 五份计划、逐回合发展 Pt 增量、12 次用券和五次评价前体力取自[本局记录](run-2026-12-17.md)。逐阶段核对 78 回合、10 次建设和 5 次评价。T15 补券且设施不变，T40 过线后 T41 行动前建成，T44 在赛后建成。提交评价先换预算，再结算回复及清零 |
 | [边界用例](../crates/island-core/src/game/construction/mod.rs) | 444 Pt 只结算 400 线，持券过线刷新，T39 过线延期到 T41，T65 赠券不重复，T73 清除余券。离线预算覆盖 R 满突、SSR 二至四突和两张卡交换位置 |
 | [搜索续跑](../crates/island-core/src/game/resume.rs) | T1、T2、T3 行动根与 T3、T12 规划根各取一个示例动作。相同规则种子下逐阶段对照完整局面至 T78。另测错误操作不改局面、评价回复截到体力上限、拒绝重复结算及三场 URA 必赛 |
 | [五维显示](../crates/island-cli/src/manual.rs) | 手动决策面板按原值测试 1191、1200、1201、1202、1214。通用回合行与终局表保持原值，计分由引擎独立换算 |
@@ -38,7 +127,7 @@ S2 验收时全工作区 26 项测试通过。S3 于 2026-12-18 完成最终复�
 
 本阶段单独运行全工作区 Release 测试，共 52 项通过。
 
-[实录行动测试](../crates/island-core/src/game/replay/commands.rs)对照 78 张面板共 581 个候选。主线只回放建设资源。每个候选在独立分支执行根动作，50 个自选日先验证缺少报名输入会被拒绝，再按天气候选和日历交集构造明确的测试清单。比赛资格与最终赛果用[独立回放](../crates/island-core/src/game/events/race/receipts.rs)核对。
+实录行动测试对照 78 张面板共 581 个候选。主线只回放建设资源。每个候选在独立分支执行根动作，50 个自选日先验证缺少报名输入会被拒绝，再按天气候选和日历交集构造明确的测试清单。比赛资格与最终赛果用独立回放核对。
 
 - 五次计划窗口分别有 180、180、768、240、480 份有序计划，实录提交均在其中。五项 Lv2、海之家未建、预算 800 的构造局面保留 14,280 份。手动模式按前缀逐项显示，提交返回原候选下标。
 - 比赛入口对应 10 场固定目标、3 场 URA 和 50 个可自选比赛的回合。T13 出道后比赛入口已开，但本局出道已胜，标准赛历没有可报赛事。T38 处于合宿仍强制比赛。另测小栗帽与爱丽数码的等级场次约束和无等级粉丝目标。
@@ -48,7 +137,7 @@ S2 验收时全工作区 26 项测试通过。S3 于 2026-12-18 完成最终复�
 
 2026-12-18 复查，全工作区 Release 测试 73 项通过，其中 `island-core` 66 项、`island-ai` 4 项、`island-cli` 3 项。格式、工作区检查、Clippy、文档链接与 `deslop-please` 均通过。默认、随机、手动跑局均完成 249 个阶段。两次 `search --seed 7` 的动作、样本数和均值相同。
 
-[训练回归](../crates/island-core/src/game/replay/training.rs)使用[脱敏数值](../tests/fixtures/training/dec17.json)。逐张恢复 65 张自由面板上的五维、上限、体力、干劲、牵绊、站位和标记。建设进度、评价和普通训练成功次数沿实录推进。预览不读取实测收益。实选训练另克隆一份局面并指定已知的成功结果。
+训练回归使用[脱敏数值](../tests/fixtures/training/dec17.json)。逐张恢复 65 张自由面板上的五维、上限、体力、干劲、牵绊、站位和标记。建设进度、评价和普通训练成功次数沿实录推进。预览不读取实测收益。实选训练另克隆一份局面并指定已知的成功结果。
 
 | 模式 | 预览 | 有发展 Pt 预览行 | 成功实结 |
 |---|---:|---:|---:|
@@ -66,27 +155,6 @@ S2 验收时全工作区 26 项测试通过。S3 于 2026-12-18 完成最终复�
 ## S6 事件专项
 
 [专项验收记录](s6-validation.md)列出 A–G 实施范围、实录与合成测试的区别、卡片覆盖和二期配对数据。S6 专项共 49 项，属于工作区 120 项中的一个子集。常规工作区命令通过 119 项，另外 1 项需本地准备上游算例后显式启用。
-
-## 现行复现入口
-
-在仓根用 PowerShell 7，按[分项验收中的顺序](simulator-validation.md)执行。常用的短检查如下。
-
-```powershell
-$env:CARGO_NET_OFFLINE = 'true'
-$env:CARGO_BUILD_JOBS = '1'
-cargo fmt --all --check
-cargo check --workspace --all-targets --offline --locked
-cargo clippy --workspace --all-targets --offline --locked -- -D warnings
-cargo test --release --offline --locked -p island-core --lib -- game::events:: game::racing:: game::replay::
-cargo test --release --offline --locked -p island-cli --bin island manual::
-$env:RUSTDOCFLAGS = '-D rustdoc::broken_intra_doc_links'
-cargo doc --workspace --no-deps --offline --locked
-if (Test-Path ./target/check-tools/bin/deslop-please.exe) {
-    ./target/check-tools/bin/deslop-please.exe --lang rust
-} else {
-    deslop-please --lang rust
-}
-```
 
 ## 后续机制回归
 
@@ -107,7 +175,7 @@ if (Test-Path ./target/check-tools/bin/deslop-please.exe) {
 | T57、59 的面板还原 | T59 五训标记只有 1，3101 还有屋内槽 3。T57 目标赛不能仅检查 3101 启用位 |
 | T49、66 的岛训练技能 Pt | T49 三人分两格，预览 46 + 32。T66 三人分三格，实得 61 + 79。用人数查档或分项取整时应能定位差异 |
 | Lv3 非目标赛和第五次评价 | T29、49 的 401 预览为 62、63。T60 提交后预算为 0、发展 Pt 仍为 1188，结果事件后发展 Pt 归零，技能 Pt +300，不能生成第六次计划 |
-| 塔克非末槽和已编入但当次缺席 | 置换后按实际卡位判断。缺席时不发同训擅长率，岛训练的全队牵绊另算。未编入塔克的对局不纳入首版验收 |
+| 塔克非末槽和已编入但当次缺席 | 置换后按实际卡位判断。缺席时不发同训擅长率，岛训练的全队牵绊另算。无塔克时走档 0 并跳过塔克事件 |
 | 训练失败或合宿 | 补实录失败处罚，区分直接结算与事后惩罚。成功次数和有效等级已有合成与回放检查 |
 | 不同目标路线 | 补分支赛历、实际报名和名次。已有固定目标、补赛和 URA 行动测试 |
 | 搜索隔离 | 每个合法根动作均与主路径对拍。已揭示面板保持一致，未揭示未来不复用主局状态 |

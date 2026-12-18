@@ -1,13 +1,4 @@
-//! 通用在线示例与无人岛离线只读帧使用不同的解析入口。
-//!
-//! 在线帧 `thisTurn.json` → 局面。通用段（回合 / 五维 / 体力 / 卡组 / 羁绊 / 状态位）
-//! 由引擎 [`BaseStatus::to_base_game`] 负责；**剧本专属还原归剧本**：阶段投影
-//! （`playing_state` / `source`）、检查点、友人 / 赛事进度等必须在真实剧本里补。
-//! 模板用 [`Stage::Train`] 占位：它只表示「停在训练决策点」，不解释回合状态机。
-//!
-//! 实机示例只读取通用段。脱敏的先行离线帧走独立只读入口，不送入训练员。
-
-pub mod offline;
+//! 从在线帧提取通用行动面板。缺少建设状态时只能查询候选。
 
 use std::sync::Arc;
 
@@ -15,7 +6,7 @@ use anyhow::{Result, ensure};
 use umaai::{BaseParams, BaseStatus, FrameNote, FrameOutcome};
 use umasim::game::Game;
 
-use super::{IslandGame, Stage};
+use super::{IslandGame, Stage, TurnOutcome};
 use crate::data::IslandData;
 
 impl IslandGame {
@@ -61,7 +52,6 @@ impl IslandGame {
             races: Default::default(),
             fans: None,
             support_history: Default::default(),
-            board_ready: true,
             house: Vec::new(),
             specialty: [0; 5],
             review_levels: 0,
@@ -72,8 +62,9 @@ impl IslandGame {
             rules: Default::default(),
             tucker: Default::default(),
             tucker_choices: Default::default(),
-            event_progress: Default::default(),
-            experiment: None,
+            outcome: TurnOutcome::Ready,
+            great_reviews: 0,
+            rollout_fast_plan: false,
             strategy: None,
             data,
         };

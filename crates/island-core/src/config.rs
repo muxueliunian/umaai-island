@@ -1,7 +1,7 @@
 //! 剧本配置段（`island_config.toml`）：schema、载入与覆盖层合并
 //!
 //! 复用引擎「默认层 + 覆盖层」的泛型解析（`OverlayConfig` / `parse_with_overlay`）：
-//! 默认层字段齐全、未知键严格报错；覆盖层同构、字段全 `Option`，段缺失整段沿用。
+//! 缺省字段沿用内建值，覆盖层逐字段合并，两层都严格拒绝未知键。
 //! 根目录由宿主注入，本模块不写死路径。
 
 use std::path::Path;
@@ -11,8 +11,10 @@ use serde::Deserialize;
 use umaai::config::{OverlayConfig, parse_with_overlay};
 
 mod inputs;
+mod policy;
 
 pub use inputs::{LearnedSkills, TuckerChoices};
+pub use policy::{IslandSearchConfig, IslandTrainerConfig};
 
 /// 塔克的离线事件概率（整数百分比）与临时擅长率叠算方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -108,17 +110,31 @@ pub const SCENARIO_CONFIG_FILE: &str = "island_config.toml";
 const TRAIN_INDEX_MAX: usize = 4;
 
 /// 剧本专属配置段
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct IslandConfig {
-    /// 训练优先顺序（样例训练员按回合轮转取用）
+    /// 兼容旧版轮训配置，启发式训练员不使用此顺序。
     pub(crate) sample_order: Vec<usize>,
-    #[serde(default)]
+    /// 手写基策与事件选择共用的估值权重。
+    pub trainer: IslandTrainerConfig,
+    /// 根节点搜索预算和风险参数。
+    pub search: IslandSearchConfig,
     pub(crate) events: EventRules,
-    #[serde(default)]
     pub(crate) tucker_choices: TuckerChoices,
-    #[serde(default)]
     pub(crate) learned_skills: LearnedSkills,
+}
+
+impl Default for IslandConfig {
+    fn default() -> Self {
+        Self {
+            sample_order: (0..=TRAIN_INDEX_MAX).collect(),
+            trainer: IslandTrainerConfig::default(),
+            search: IslandSearchConfig::default(),
+            events: EventRules::default(),
+            tucker_choices: TuckerChoices::default(),
+            learned_skills: LearnedSkills::default(),
+        }
+    }
 }
 
 /// 覆盖层：与默认层同构、字段全 `Option`（`None` = 沿用默认层）
@@ -126,6 +142,10 @@ pub struct IslandConfig {
 #[serde(deny_unknown_fields)]
 pub struct IslandConfigOverlay {
     sample_order: Option<Vec<usize>>,
+    #[serde(default)]
+    trainer: policy::TrainerOverlay,
+    #[serde(default)]
+    search: policy::SearchOverlay,
     #[serde(default)]
     events: EventOverlay,
     #[serde(default)]
@@ -141,6 +161,8 @@ impl OverlayConfig for IslandConfig {
         if let Some(order) = overlay.sample_order {
             self.sample_order = order;
         }
+        overlay.trainer.apply(&mut self.trainer);
+        overlay.search.apply(&mut self.search);
         self.events.merge(overlay.events);
         overlay.tucker_choices.apply(&mut self.tucker_choices);
         overlay.learned_skills.apply(&mut self.learned_skills);
@@ -180,8 +202,10 @@ impl IslandConfig {
         Self::load(base_dir.as_ref().join(SCENARIO_CONFIG_FILE), overlay.as_deref())
     }
 
-    /// 载入期校验：顺序表非空、训练下标在 0-4
-    fn validate(&self) -> Result<()> {
+    /// 校验合并后的估值、搜索、事件参数和旧版训练下标。
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.trainer.validate()?;
+        self.search.validate()?;
         self.events.validate()?;
         ensure!(!self.sample_order.is_empty(), "sample_order 不能为空");
         for &index in &self.sample_order {
@@ -247,5 +271,64 @@ mod tests {
     #[test]
     fn out_of_range_index_rejected() {
         assert!(IslandConfig::parse("sample_order = [5]", None).is_err());
+    }
+
+    #[test]
+    fn repository_and_minimal_configs_use_the_same_policy_defaults() -> Result<()> {
+        let path = crate::testing::data_dir().join(SCENARIO_CONFIG_FILE);
+        let defaults = IslandConfig::default();
+        assert_eq!(IslandConfig::load(path, None)?, defaults);
+        assert_eq!(IslandConfig::parse("", None)?, defaults);
+        assert_eq!(IslandConfig::parse("sample_order=[0]", None)?.trainer, defaults.trainer);
+        assert_eq!(defaults.trainer.pt_favor_rate, 1.0);
+        assert_eq!(defaults.search.pt_favor_rate, None);
+        Ok(())
+    }
+
+    #[test]
+    fn policy_overlay_preserves_unmentioned_fields_at_each_level() -> Result<()> {
+        let base = "[trainer]\npt_favor_rate=1.2\n[search]\nplan_coarse_keep=8\npt_favor_rate=1.1\n\
+                    [search.risk]\nalpha=0.25\nmin_turn=2";
+        let overlay = "[trainer]\nstatus_weights=[2.0,1.0,1.0,1.0,1.0]\nticket_weight=0.0\n\
+                       [search]\nsearch_n=0\nplan_coarse_n=1\ndarc_enabled=false\n[search.risk]\nmin_turn=78";
+        let cfg = IslandConfig::parse(base, Some(overlay))?;
+        assert_eq!(cfg.trainer.pt_favor_rate, 1.2);
+        assert_eq!(cfg.trainer.status_weights, [2.0, 1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(cfg.trainer.ticket_weight, 0.0);
+        assert_eq!(cfg.search.search_n, 0);
+        assert_eq!(cfg.search.plan_coarse_n, 1);
+        assert_eq!(cfg.search.plan_coarse_keep, 8);
+        assert!(!cfg.search.darc_enabled);
+        assert_eq!(cfg.search.pt_favor_rate, Some(1.1));
+        assert_eq!(cfg.search.risk.alpha, 0.25);
+        assert_eq!(cfg.search.risk.min_turn, 78);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_policy_parameters_are_rejected_in_both_layers() {
+        for text in [
+            "trainer.extra=1",
+            "search.extra=1",
+            "search.risk.extra=1",
+            "trainer.status_weights=[1.0]",
+            "trainer.status_weights=[1.0,1.0,nan,1.0,1.0]",
+            "trainer.cap_discount=1.01",
+            "trainer.hint_weight=-0.1",
+            "trainer.pt_favor_rate=0.0",
+            "trainer.vital_curve=inf",
+            "trainer.failure_penalty=-1.0",
+            "search.search_n=-1",
+            "search.pt_favor_rate=nan",
+            "search.pt_favor_rate=0.0",
+            "search.plan_coarse_keep=0",
+            "search.plan_coarse_n=0",
+            "search.risk.min_turn=79",
+            "search.risk.alpha=0.0",
+            "search.risk.lambda_max=1.1",
+        ] {
+            assert!(IslandConfig::parse(text, None).is_err(), "{text}");
+            assert!(IslandConfig::parse("", Some(text)).is_err(), "{text}");
+        }
     }
 }

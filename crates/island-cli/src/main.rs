@@ -1,28 +1,16 @@
-//! 无人岛终端。手动模式逐阶段输入已知事件，在线模式只处理当前帧。
-//!
-//! 用法：
-//! - `island manual` 手动核对。自动跑局（默认 `island` 或 `random`）缺少已知事件时停止。
-//! - `island frames [--day T]` 从标准输入读取无人岛离线帧，输出只读核对报告。
-//! - `island race-check <情景.json>` 条件获胜的赛奖与两档粉丝对照。
-//! - `island experiment <情景.json> [--through N]` 手选行动，仅生成情景允许的输入。
-//! - `island replay <实录.json> [--through N]` 从开局连续核对到指定回合。
-//! - `island online --root <目录>`：在线示例。目录含 `.portable` 时按真机目录监听，
-//!   否则按回放目录读帧；回合帧还原局面后由样例训练员决策，终局帧解析后输出终局行；
-//! - `island search [--seed <n>]` 在开局决策点搜索，缺少事件结果时停止。
-//! - `island --version`：对齐启动器 `--version` 契约。
-//!
-//! 数据根由 `DATA_ROOT` 指定。当前仅用于验证装配。
+//! 无人岛手动与自动跑局。在线示例只处理当前帧。
 
 mod manual;
-mod recording;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
-use island_core::{IslandConfig, IslandData, IslandTrainer, build_game};
+use anyhow::{Context, Result, anyhow, ensure};
+use island_core::{IslandConfig, IslandData, IslandGame, IslandSearchTrainer, IslandTrainer, build_game};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 use umaai::Config;
 use umaai::protocol::{BaseParams, FrameKind, FrameSource, connected_payload, error_payload, plugin_dir};
 use umaai::runner::Runner;
@@ -31,7 +19,6 @@ use umaai_cli::logging::init_logger;
 use umaai_cli::render::term;
 use umaai_core::Data;
 use umasim::game::Game;
-use umasim::search::SearchConfig;
 use umasim::trainer::RandomTrainer;
 
 /// 统一数据根（代码级配置）：引擎静态数据拷贝 + 剧本资产 + 双配置默认层
@@ -51,53 +38,32 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let command = args.next();
-    if !matches!(
-        command.as_deref(),
-        Some("--version" | "-V" | "--help" | "-h" | "frames")
-    ) {
-        eprintln!("训练行动按离线规则结算，结果仅供机制核对。");
-    }
     match command.as_deref() {
         Some("--help" | "-h") => {
-            println!("island manual                       手动选择计划和行动，逐阶段录入事件");
-            println!("island frames [--day T]             从标准输入核对离线 JSONL 帧");
-            println!("island race-check <情景>            对照两档粉丝倍率和逐场参赛条件");
-            println!("island experiment <情景> [--through N]   台服雪之美人实验，手选行动");
-            println!("island replay <实录> [--through N]  连续核对已知行动及阶段结果");
-            println!("island [island|random]              自动跑局");
-            println!("island search [--seed N]            Race 搜索");
+            println!("island manual                       手动选择计划、行动和事件选项");
+            println!("island [island|random] [--seed N]   启发式或随机跑局");
+            println!("island search [--seed N] [--search-n N] [--no-darc]   全程 RACE 搜索，零预算使用启发式");
             println!("island online --root <目录>         测试通用帧接入");
             println!("island --version                    查看版本");
-            println!("自动跑局和搜索缺少已知事件时会停止。随机种子不能代替事件记录。");
-            println!("{}", manual::EVENT_HELP);
             Ok(())
         }
         Some("--version" | "-V") => {
             println!("island {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some("replay") => recording::run(args.collect()),
-        Some("frames") => frames(args.collect()),
-        Some("experiment") => manual::experiment(args.collect()),
-        Some("race-check") => manual::race_check(args.collect()),
         Some("online") => run_online(args.collect()),
-        Some("search") => run_search(args.collect()),
-        Some(trainer) => run_game(trainer),
-        None => run_game("island"),
+        other => run_game(other.unwrap_or("island"), args),
     }
 }
 
-fn frames(args: Vec<String>) -> Result<()> {
-    use island_core::game::restore::offline::inspect_frames;
-
-    let day = match args.as_slice() {
-        [] => None,
-        [flag, value] if flag == "--day" => Some(value.parse::<u8>().context("游戏回合应为 1–78")?),
-        _ => anyhow::bail!("用法 island frames [--day 1–78]，从标准输入读取离线 JSONL"),
-    };
-    let report = inspect_frames(std::io::stdin().lock(), day)?;
-    println!("{}", serde_json::to_string(&report)?);
-    Ok(())
+// 真机超时只代表本次没有新帧，回放的空帧表示文件已读完。
+fn poll_frame<T>(live: bool, mut read: impl FnMut() -> Result<Option<T>>) -> Result<Option<T>> {
+    loop {
+        let frame = read()?;
+        if frame.is_some() || !live {
+            return Ok(frame);
+        }
+    }
 }
 
 /// 在线示例：真机目录监听或回放目录，逐帧输出 `protocol::output` JSON 行
@@ -128,13 +94,14 @@ fn run_online(args: Vec<String>) -> Result<()> {
         friend_chara_id: 9049,
         friend_first_event: 809049001,
     };
-    let mut source = if plugin_dir(&root).is_dir() {
+    let live = plugin_dir(&root).is_dir();
+    let mut source = if live {
         FrameSource::open_live(&root)?
     } else {
         FrameSource::open_replay(&root)?
     };
     println!("{}", connected_payload(island_ai::SCENARIO_KEY));
-    while let Some(frame) = source.next_frame(Duration::from_millis(50))? {
+    while let Some(frame) = poll_frame(live, || source.next_frame(Duration::from_millis(50)))? {
         // 单帧失败不终止循环：输出错误行，宿主决定是否继续（协议口径）
         let payload = match frame.kind {
             FrameKind::ThisTurn => {
@@ -153,56 +120,84 @@ fn run_online(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-/// 搜索示例：开局训练决策点跑一次 `FlatSearch`（默认 `Race` 分配）
-fn run_search(args: Vec<String>) -> Result<()> {
-    let mut seed: u64 = 0;
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        match arg.as_str() {
-            "--seed" => {
-                let value = iter.next().ok_or_else(|| anyhow!("--seed 需要整数"))?;
-                seed = value.parse().context("--seed 必须是 u64")?;
+#[derive(Default)]
+struct RunOptions {
+    seed: Option<u64>,
+    search_n: Option<usize>,
+    no_darc: bool,
+}
+
+impl RunOptions {
+    fn parse(command: &str, mut args: impl Iterator<Item = String>) -> Result<Self> {
+        let mut options = Self::default();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--seed" => {
+                    let value = args.next().context("--seed 需要整数")?;
+                    options.seed = Some(value.parse().context("--seed 必须是 u64")?);
+                }
+                "--search-n" if command == "search" => {
+                    let value = args.next().context("--search-n 需要整数")?;
+                    options.search_n = Some(value.parse().context("--search-n 必须是非负整数")?);
+                }
+                "--no-darc" if command == "search" => options.no_darc = true,
+                other => return Err(anyhow!("{command} 不支持参数 {other}")),
             }
-            other => return Err(anyhow!("未知参数 {other}（search 只支持 --seed <n>）")),
         }
+        Ok(options)
     }
+}
+
+fn run_game(command: &str, args: impl Iterator<Item = String>) -> Result<()> {
+    let options = RunOptions::parse(command, args)?;
+    let mut cfg = Config::load_with_overlay_file(DATA_ROOT, ".").context("载入配置失败")?;
+    cfg.sim.trainer = command.to_owned();
+    let seed = options.seed.unwrap_or(cfg.sim.seed);
+    cfg.sim.seed = seed;
     Data::init(DATA_ROOT)?;
-    let cfg = Config::load_with_overlay_file(DATA_ROOT, ".").context("载入配置失败")?;
     let data = Arc::new(IslandData::load(DATA_ROOT).context("载入剧本数据失败")?);
-    let island_cfg = IslandConfig::load_with_overlay_file(DATA_ROOT, ".").context("载入剧本配置失败")?;
+    let mut island = IslandConfig::load_with_overlay_file(DATA_ROOT, ".").context("载入剧本配置失败")?;
+    if let Some(n) = options.search_n {
+        island.search.search_n = n;
+    }
+    island.search.darc_enabled &= !options.no_darc;
     let mut game = build_game(&cfg, data)?;
-    game.configure(&island_cfg);
-    // 先核对开局所需的已知事件，缺少结果时不进入搜索。
-    game.set_rule_master(cfg.sim.seed);
-    game.run_stage(&RandomTrainer, &mut rand::SeedableRng::seed_from_u64(seed))?;
-    anyhow::ensure!(game.next(), "未进入首回合行动");
-    // 示例档：生产按预算调大（Race 首轮每候选至多 64 次）
-    let search_cfg = SearchConfig {
-        search_n: 64,
-        ..SearchConfig::default()
-    };
-    let example = island_core::search::search_example(&game, search_cfg, seed)?;
+    game.configure(&island);
+    if command == "manual" {
+        return run_manual(&cfg, game);
+    }
+
+    // 与 Runner 同源播种。直接保留终局，以读取剧本自持的失败状态。
+    let start = Instant::now();
+    game.set_rule_master(seed);
+    let mut rng = StdRng::seed_from_u64(seed);
+    match command {
+        "random" => game.run_full_game(&RandomTrainer, &mut rng)?,
+        "search" if island.search.search_n > 0 => {
+            ensure!(cfg.search.max_depth == 0, "无人岛搜索要求 max_depth = 0");
+            println!(
+                "RACE 每候选 {} 次  D-ARC={}",
+                island.search.search_n, island.search.darc_enabled
+            );
+            game.run_full_game(&IslandSearchTrainer::new(island)?, &mut rng)?;
+        }
+        "island" | "search" => game.run_full_game(&IslandTrainer::new(island), &mut rng)?,
+        other => return Err(anyhow!("未知命令 {other}，用 --help 查看用法")),
+    }
+    let uma = game.uma();
     println!(
-        "best={} idx={} n={:?} means={:?}",
-        example.best_action, example.best_idx, example.candidate_n, example.candidate_means
+        "种子 {seed}  T{} 终局评分 {}  技能 Pt {}  五维原值 {:?}  育成失败={}  耗时 {:.3} 秒",
+        game.turn() + 1,
+        uma.calc_score()?,
+        uma.skill_pt,
+        uma.five_status,
+        game.career_failed(),
+        start.elapsed().as_secs_f64()
     );
     Ok(())
 }
 
-/// 装配一局并跑到底
-fn run_game(trainer_name: &str) -> Result<()> {
-    // 配置两份同名不同位：默认层在数据根、覆盖层在当前目录（与引擎约定一致）
-    let cfg = Config::load_with_overlay_file(DATA_ROOT, ".").context("载入配置失败")?;
-    Data::init(DATA_ROOT)?;
-    let data = Arc::new(IslandData::load(DATA_ROOT).context("载入剧本数据失败")?);
-    let island_cfg = IslandConfig::load_with_overlay_file(DATA_ROOT, ".").context("载入剧本配置失败")?;
-
-    let mut game = build_game(&cfg, data)?;
-    game.configure(&island_cfg);
-    if trainer_name == "manual" {
-        return manual::run(game, cfg.sim.seed);
-    }
-
+fn run_manual(cfg: &Config, game: IslandGame) -> Result<()> {
     let consts = &Data::get()?.consts;
     let mut out = std::io::stdout();
     let opts = PrintOptions {
@@ -211,19 +206,46 @@ fn run_game(trainer_name: &str) -> Result<()> {
         color: false,
     };
     let mut fe = PrintFrontend::new(&mut out, opts, consts);
-    // 规则主种子由 Runner 注入（`cfg.sim.seed`）：引擎两轴与剧本策略轴都按它派生
-    let mut runner = Runner::new(&cfg, &mut fe)?;
-    match trainer_name {
-        "island" => {
-            let trainer = IslandTrainer::new(island_cfg);
-            runner.run_game(game, &trainer, None)?;
-        }
-        "random" => {
-            runner.run_game(game, &RandomTrainer, None)?;
-        }
-        other => {
-            return Err(anyhow!("未知训练员: {other}（可选 island / random / manual）"));
-        }
-    }
+    let summary = Runner::new(cfg, &mut fe)?.run_game(game, &manual::ManualTrainer, None)?;
+    println!(
+        "T{} 终局评分 {}  技能 Pt {}  五维原值 {:?}",
+        summary.turn + 1,
+        summary.score,
+        summary.skill_pt,
+        summary.five_status
+    );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_runs_and_search_overrides() -> Result<()> {
+        let args = ["--search-n", "0", "--no-darc", "--seed", "7"];
+        let options = RunOptions::parse("search", args.into_iter().map(String::from))?;
+        assert_eq!(options.seed, Some(7));
+        assert_eq!(options.search_n, Some(0));
+        assert!(options.no_darc);
+        for command in ["island", "random"] {
+            let options = RunOptions::parse(command, ["--seed", "7"].into_iter().map(String::from))?;
+            assert_eq!(options.seed, Some(7));
+            assert!(RunOptions::parse(command, ["--no-darc".to_owned()].into_iter()).is_err());
+        }
+        for invalid in [["--seed", "-1"], ["--search-n", "x"]] {
+            assert!(RunOptions::parse("search", invalid.into_iter().map(String::from)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_live_sources_retry_empty_polls() -> Result<()> {
+        for live in [true, false] {
+            let mut frames = [None, Some(7)].into_iter();
+            let frame = poll_frame(live, || frames.next().context("读取次数超出预期"))?;
+            assert_eq!(frame, live.then_some(7));
+        }
+        Ok(())
+    }
 }

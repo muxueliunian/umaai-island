@@ -6,12 +6,12 @@ use umasim::search::FlatSearchGame;
 use umasim::trainer::RandomTrainer;
 
 use super::*;
-use crate::game::replay::{game_for_replay, plan};
+use crate::game::test_game;
 use crate::game::training::displayed;
 use crate::game::{Action, BuildPlan, Stage, TuckerChoices};
 
 fn first_slot(card: u32) -> Result<IslandGame> {
-    let fixture = game_for_replay()?;
+    let fixture = test_game()?;
     let mut game = IslandGame::newgame(
         102902,
         &[card, 302604, 300624, 302634, 300194, 300214],
@@ -29,10 +29,10 @@ fn reach(game: &mut IslandGame, day: u8, rng: &mut StdRng) -> Result<()> {
         let t = game.day()?;
         match game.stage {
             Stage::Plan if t == 3 && game.progress()?.view().deck_id == 3 => {
-                game.choose_plan(&BuildPlan::ordered(plan(3))?)?;
+                game.choose_plan(&BuildPlan::ordered(&[10610, 10110, 10210])?)?;
             }
-            Stage::Train => game.record_turn(t, if (3..=60).contains(&t) { 60 } else { 0 }, false)?,
-            _ => game.run_fixture_stage(&RandomTrainer, rng)?,
+            Stage::Train => game.record_action(t, if (3..=60).contains(&t) { 60 } else { 0 }, false)?,
+            _ => game.run_stage(&RandomTrainer, rng)?,
         }
         assert!(game.next());
     }
@@ -57,14 +57,18 @@ fn rates(game: &IslandGame) -> [f32; 6] {
 
 #[test]
 fn t7_first_meeting_follows_the_island_action_and_only_partners_get_specialty() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(7);
     game.rules.repeat = 100;
     game.rules.unlock_low = 0;
     reach(&mut game, 7, &mut rng)?;
     game.reset_distribution();
     game.house = vec![0, 1, 2, 4, 5];
+    for person in game.persons_mut() {
+        person.is_hint = false;
+    }
     game.uma_mut().motivation = 4;
+    game.uma_mut().flags.aijiao = false;
     let absent = game.persons[3].friendship;
     let mut without = game.clone();
     without.house.pop();
@@ -81,7 +85,7 @@ fn t7_first_meeting_follows_the_island_action_and_only_partners_get_specialty() 
     assert_eq!(game.persons[3].friendship, absent + 10);
     assert!(game.next());
     let before = game.clone();
-    game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+    game.run_stage(&RandomTrainer, &mut rng)?;
     assert_eq!(change(&game, &before), [6, 6, 6, 0, 0, 0]);
     assert_eq!((game.uma().max_vital, game.uma().motivation), (104, 5));
     assert_eq!(game.friend.out_state, FriendOutState::BeforeUnlock);
@@ -105,19 +109,23 @@ fn unlock_threshold_choices_and_new_year_once() -> Result<()> {
     game.rules.unlock_high = 100;
     game.base.add_friendship(&mut game.persons, 0, 34);
     assert_eq!(game.persons[0].friendship, 59);
-    game.begin_tucker(19, &mut rng)?;
+    game.base.turn = 18;
+    assert!(game.tucker_unlock(&mut rng).is_none());
     assert_eq!(game.friend.out_state, FriendOutState::BeforeUnlock);
     game.base.add_friendship(&mut game.persons, 0, 1);
     game.uma_mut().vital = 50;
+    game.base.turn = 19;
     let before = game.clone();
-    game.begin_tucker(20, &mut rng)?;
+    let event = game.generate_events(&mut rng).pop().context("塔克解锁")?;
+    assert_eq!(event.id, UNLOCK);
+    game.apply_event(&event, 0, &mut rng)?;
     assert_eq!(change(&game, &before), [6, 6, 0, 6, 0, 0]);
     assert_eq!(game.uma().vital, 50);
     assert_eq!(game.hints.level(20038, 1), 5);
 
     let mut recover = before.clone();
     recover.tucker_choices.recover_on_unlock = true;
-    recover.begin_tucker(20, &mut rng)?;
+    recover.apply_event(&event, 0, &mut rng)?;
     assert_eq!(change(&recover, &before), [0, 0, 0, 0, 0, 13]);
     assert_eq!(recover.uma().vital, 82);
     assert_eq!(recover.hints.level(20038, 1), 0);
@@ -131,23 +139,27 @@ fn unlock_threshold_choices_and_new_year_once() -> Result<()> {
     game.uma_mut().max_vital = 104;
     game.uma_mut().vital = 99;
     let unlocked = game.clone();
-    game.begin_tucker(25, &mut rng)?;
+    game.base.turn = 24;
+    let new_year = game.generate_events(&mut rng);
+    assert_eq!(new_year.iter().map(|e| e.id).collect::<Vec<_>>(), [4009, NEW_YEAR]);
+    game.apply_event(&new_year[1], 0, &mut rng)?;
     assert_eq!(change(&game, &unlocked), [13, 0, 0, 0, 0, 0]);
     assert_eq!(game.uma().vital, 104);
     assert_eq!(game.hints.level(20324, 1), 3);
     assert_eq!(game.persons[0].friendship, 70);
     let paid = game.clone();
-    game.begin_tucker(25, &mut rng)?;
+    assert!(game.tucker_new_year().is_none());
     assert_eq!(game, paid);
     recover.uma_mut().vital = 50;
-    recover.begin_tucker(25, &mut rng)?;
+    recover.base.turn = 24;
+    recover.apply_event(&new_year[1], 0, &mut rng)?;
     assert_eq!(recover.uma().vital, 74);
     Ok(())
 }
 
 #[test]
 fn target_race_uses_up_the_two_sources_of_specialty() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(56);
     reach(&mut game, 56, &mut rng)?;
     game.reset_distribution();
@@ -159,19 +171,24 @@ fn target_race_uses_up_the_two_sources_of_specialty() -> Result<()> {
     game.uma_mut().five_status[1] = 1300;
     game.settle_training(&Action::Train(0), true, &mut rng)?;
     let before = game.clone();
-    assert!(game.next());
-    reach(&mut game, 57, &mut rng)?;
+    game.finish_tucker_training(&mut rng)?;
     assert_eq!(change(&game, &before), [0, 3, 0, 0, 0, 0]);
     assert_eq!(game.uma().motivation, 4);
-    assert_eq!(game.list_actions()?, [Action::TargetRace]);
-    assert_eq!(rates(&game), [1.92, 1.92, 1.2, 1.2, 1.2, 1.0]);
-    let mut base = game.clone();
+    let mut ordinary = game.clone();
+    ordinary.begin_tucker(58, &mut rng)?;
+    assert_eq!(rates(&ordinary), [1.92, 1.92, 1.2, 1.2, 1.2, 1.0]);
+    let mut base = ordinary.clone();
     base.tucker = Tucker::default();
     let weight = 100.0 + base.specialty_weight(0);
-    assert!((100.0 + game.specialty_weight(0) - weight * 1.92).abs() < 0.001);
-    game.rules.multiply_specialty = false;
-    assert_eq!(rates(&game), [1.8, 1.8, 1.2, 1.2, 1.2, 1.0]);
+    assert!((100.0 + ordinary.specialty_weight(0) - weight * 1.92).abs() < 0.001);
+    ordinary.rules.multiply_specialty = false;
+    assert_eq!(rates(&ordinary), [1.8, 1.8, 1.2, 1.2, 1.2, 1.0]);
+    assert!(game.next());
+    reach(&mut game, 57, &mut rng)?;
+    // reach 跳过此前的赛果，先补齐实录粉丝数再检查目标赛准入。
     game.set_fan_count(57, 93_253)?;
+    assert_eq!(game.list_actions()?, [Action::TargetRace]);
+    assert_eq!(rates(&game), [1.0; 6]);
     game.apply_root_action(&Action::TargetRace, &mut rng)?;
     assert!(game.next());
     reach(&mut game, 58, &mut rng)?;
@@ -181,7 +198,7 @@ fn target_race_uses_up_the_two_sources_of_specialty() -> Result<()> {
 
 #[test]
 fn repeats_without_ordinary_partners_and_misses_without_a_successful_session() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(62);
     reach(&mut game, 62, &mut rng)?;
     game.reset_distribution();
@@ -205,7 +222,7 @@ fn repeats_without_ordinary_partners_and_misses_without_a_successful_session() -
     assert_eq!(change(&game, &before), [0, 6, 0, 0, 0, 0]);
     assert_eq!(game.uma().motivation, 3);
     assert_eq!(game.persons[5].friendship, bond + 4 + 5);
-    assert_eq!(rates(&game), [1.2, 1.2, 1.2, 1.2, 1.2, 1.0]);
+    assert_eq!(rates(&game), [1.0; 6]);
     Ok(())
 }
 
@@ -250,8 +267,8 @@ fn tucker_card_level_controls_recovery_and_development_while_only_ssr_has_the_pa
 }
 
 #[test]
-fn replay_outings_with_independent_skills_and_no_t68_extra() -> Result<()> {
-    let mut game = game_for_replay()?;
+fn outings_with_independent_skills_and_no_t68_extra() -> Result<()> {
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(32);
     game.set_tucker_choices(TuckerChoices {
         gain_development: [true, false, true, false, true],
@@ -283,10 +300,16 @@ fn replay_outings_with_independent_skills_and_no_t68_extra() -> Result<()> {
             assert_eq!(recover.uma().vital, 90);
         }
         let before = game.clone();
+        let (value, gain) = game.tucker_outing_preview()?;
+        assert_eq!(game, before);
         game.apply_root_action(&Action::TuckerOuting, &mut rng)?;
         if day < 68 {
             expected[5] += 3;
         }
+        assert_eq!(value.status_pt, expected);
+        assert_eq!(value.vital, vital);
+        assert_eq!(value.hint_level, game.uma().total_hints - before.uma().total_hints);
+        assert_eq!(u32::from(gain), points);
         assert_eq!(change(&game, &before), expected, "T{day}");
         assert_eq!(game.uma().max_vital, 104);
         assert_eq!(game.uma().vital, 35 + vital);
@@ -299,12 +322,16 @@ fn replay_outings_with_independent_skills_and_no_t68_extra() -> Result<()> {
         if day == 46 {
             assert_eq!(game.uma().skill_pt, 1490);
         }
+        assert_eq!(game.tucker.next.event, (rate * 100.0_f32).round() as u8 - 100);
         let paid = game.clone();
         assert!(game.apply_root_action(&Action::TuckerOuting, &mut rng).is_err());
         assert_eq!(game, paid);
         assert!(game.next());
         reach(&mut game, day + 1, &mut rng)?;
-        assert_eq!(rates(&game), [rate, rate, rate, rate, rate, 1.0]);
+        let expected_rate = if day == 68 { 1.0 } else { rate };
+        let mut expected = [expected_rate; 6];
+        expected[5] = 1.0;
+        assert_eq!(rates(&game), expected);
     }
     assert_eq!(game.hints.level(20365, 1), 2);
     assert_eq!(game.hints.level(20365, 2), 3);
@@ -318,7 +345,7 @@ fn replay_outings_with_independent_skills_and_no_t68_extra() -> Result<()> {
 fn failed_outing_keeps_the_action_and_retries_the_whole_reward() -> Result<()> {
     let mut rng = StdRng::seed_from_u64(46);
     for (day, used) in [(41, 1), (46, 2)] {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         reach(&mut game, day, &mut rng)?;
         game.friend.out_state = FriendOutState::AfterUnlock;
         game.friend.out_used[..used].fill(true);
@@ -352,7 +379,7 @@ fn extra_uses_the_outing_day_and_level_not_the_construction_band() -> Result<()>
     assert_eq!(outing_extra(60, 50, true), Some(80));
     assert_eq!(outing_extra(61, 50, true), None);
 
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(60);
     reach(&mut game, 60, &mut rng)?;
     game.friend.out_state = FriendOutState::AfterUnlock;
@@ -365,7 +392,7 @@ fn extra_uses_the_outing_day_and_level_not_the_construction_band() -> Result<()>
 
 #[test]
 fn ending_depends_on_meeting_and_completion_and_is_paid_once() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     game.base.turn = 77;
     game.uma_mut().five_status = [1300; 5];
     game.uma_mut().skill_pt = 4059;
@@ -389,7 +416,7 @@ fn ending_depends_on_meeting_and_completion_and_is_paid_once() -> Result<()> {
 
 #[test]
 fn third_outing_does_not_lose_one_unit_of_specialty_weight() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     game.base.deck[0] = SupportCard::new(200334)?;
     game.specialty.fill(0);
     assert_eq!(game.specialty_weight(0), 80.0);

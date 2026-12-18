@@ -4,7 +4,7 @@ use umaai_core::Data;
 use umasim::game::{Game, PersonType};
 
 use super::*;
-use crate::game::replay::game_for_replay;
+use crate::game::test_game;
 use crate::game::{Action, BuildPlan, IslandGame, LearnedSkills, Participants, Stage};
 
 const SPEED: Position = Position {
@@ -16,13 +16,57 @@ const SPEED: Position = Position {
 fn conditions(participants: &Participants) -> TrainingConditions<'_> {
     TrainingConditions {
         participants,
-        level: 5,
+        ordinary_level: Some(5),
         vital: 100,
         max_vital: 100,
         fans: Some(0),
         friend_counts: [0; 6],
         learned_skills: LearnedSkills::default(),
     }
+}
+
+#[test]
+fn five_high_motivation_cards_at_worst_mood_still_complete_training() -> Result<()> {
+    let fixture = test_game()?;
+    let mut game = IslandGame::newgame(
+        102902,
+        &[302754, 303144, 303124, 300264, 200134, 302574],
+        fixture.base.inherit.clone(),
+        &fixture.base.race_grades,
+        fixture.data.clone(),
+    )?;
+    game.set_rule_master(42);
+    let mut rng = StdRng::seed_from_u64(42);
+    while (game.day()?, game.stage) != (7, Stage::Train) {
+        game.run_stage(&umasim::trainer::RandomTrainer, &mut rng)?;
+        assert!(game.next());
+    }
+    game.reset_distribution();
+    game.house.clear();
+    game.base.distribution[0] = vec![0, 1, 2, 3, 4];
+    game.base.uma.vital = 100;
+    let speed = Action::Train(0);
+    let group = game.participants(&speed)?;
+    let effects = SupportEffects::resolve(&game.base.deck, &game.data, false, &conditions(&group), false)?;
+    assert_eq!(effects.factors[0].motivation, 420);
+    game.base.uma.motivation = 2;
+    assert!(game.training_preview(&speed)?.lower[0] > 0);
+    game.base.uma.motivation = 1;
+    let preview = game.training_preview(&speed)?;
+    assert_eq!(preview.raw_gain, [0; 6]);
+    assert_eq!(preview.failure_rate, 0);
+    assert!(preview.development > 0 && preview.vitality < 0);
+    let before = game.clone();
+    game.roll_training(&speed, &mut rng)?;
+    assert_eq!(game.uma().five_status, before.uma().five_status);
+    assert_eq!(game.uma().skill_pt, before.uma().skill_pt);
+    assert_eq!(game.uma().vital, before.uma().vital + preview.vitality);
+    assert_eq!(
+        game.progress()?.view().points,
+        before.progress()?.view().points + u32::from(preview.development)
+    );
+    assert!(game.persons[0].friendship > before.persons[0].friendship);
+    Ok(())
 }
 
 #[test]
@@ -37,7 +81,7 @@ fn keeps_fractional_vital_cost_reduction_until_the_final_operation() -> Result<(
 
 #[test]
 fn region_controls_unlock_and_friendship_uses_two_factors() -> Result<()> {
-    let game = game_for_replay()?;
+    let game = test_game()?;
     let participants = Participants::default();
     let resolve = |card: &SupportCard, tw| {
         let passive = game.data.passive(card.card_id);
@@ -59,7 +103,7 @@ fn region_controls_unlock_and_friendship_uses_two_factors() -> Result<()> {
 
 #[test]
 fn learned_skills_are_separate_counts_with_per_card_limits() -> Result<()> {
-    let game = game_for_replay()?;
+    let game = test_game()?;
     let participants = Participants::default();
     let mut state = conditions(&participants);
     // 下标 0..=4 为五维，5 为训练百分数。先核对三类不同数量，再独立核对每张卡的上限。
@@ -96,7 +140,7 @@ fn learned_skills_are_separate_counts_with_per_card_limits() -> Result<()> {
 
 #[test]
 fn locked_dynamic_effect_is_skipped_until_the_taiwan_level_threshold() -> Result<()> {
-    let game = game_for_replay()?;
+    let game = test_game()?;
     let participants = Participants::default();
     let mut state = conditions(&participants);
     state.learned_skills = LearnedSkills::new(3, 0, 0);
@@ -121,7 +165,7 @@ fn locked_dynamic_effect_is_skipped_until_the_taiwan_level_threshold() -> Result
 
 #[test]
 fn maximum_and_current_vitality_use_different_units_and_rounding() -> Result<()> {
-    let game = game_for_replay()?;
+    let game = test_game()?;
     let participants = Participants::default();
     let mut state = conditions(&participants);
     let training = |id, state: &TrainingConditions<'_>| -> Result<i32> {
@@ -178,7 +222,7 @@ fn first_period_board(deck: [u32; 6], gain: u16) -> Result<IslandGame> {
 }
 
 fn first_period_facilities(deck: [u32; 6], gain: u16, outside: [u16; 2]) -> Result<IslandGame> {
-    let fixture = game_for_replay()?;
+    let fixture = test_game()?;
     let data = fixture.data.clone();
     let mut game = IslandGame::newgame(
         105202,
@@ -207,7 +251,7 @@ fn first_period_facilities(deck: [u32; 6], gain: u16, outside: [u16; 2]) -> Resu
 
 #[test]
 fn test14_house_wisdom_uses_only_learned_speed_skills() -> Result<()> {
-    // 对照 docs/umasim-comparison.md 第 14 号首例。仅用塔克替换未参训的 30248 以满足离线建局。
+    // 对照 docs/umasim-comparison.md 第 14 号首例。用塔克替换未参训的 30248，固定首期预算档。
     let mut game = first_period_board([302574, 301794, 302014, 302274, 302554, 301554], 60)?;
     game.house = vec![1, 2, 3, 4, 5];
     game.base.uma.motivation = 5;
@@ -298,7 +342,7 @@ fn participant_count_includes_indoor_cards_and_tucker_once_but_excludes_pj_and_s
 }
 
 #[test]
-fn fans_use_complete_steps_and_distinguish_zero_from_missing() -> Result<()> {
+fn fans_use_complete_steps_and_default_to_zero() -> Result<()> {
     let mut game = first_period_board([300864, 301794, 302014, 302274, 302554, 302574], 100)?;
     game.base.distribution[0] = vec![0];
     let deck = &game.base.deck;
@@ -321,8 +365,8 @@ fn fans_use_complete_steps_and_distinguish_zero_from_missing() -> Result<()> {
     let effects = SupportEffects::resolve(deck, &game.data, false, &state, true)?;
     assert_eq!(effects.factors.map(|f| f.training), [11, 0, 7, 0, 0, 9]);
     state.fans = None;
-    let error = unique::resolve(&deck[0], deck, &state, SPEED).expect_err("不能以零替代未知粉丝数");
-    assert!(error.to_string().contains("30086 的训练固有缺少粉丝数"));
+    let effect = unique::resolve(&deck[0], deck, &state, SPEED)?;
+    assert_eq!(effect, CardTrainingEffect::from(deck[0].card_value()));
     Ok(())
 }
 
@@ -359,8 +403,7 @@ fn off_specialty_requires_bond_and_a_known_training_position() -> Result<()> {
         game.base.deck[0].friendship = 79;
         assert_eq!(percent(&game, Action::IslandTrain)?, 0);
         game.base.deck[0].friendship = 80;
-        let error = percent(&game, Action::IslandTrain).expect_err("岛训练非擅长位判定待核");
-        assert!(error.to_string().contains("30083 的岛训练非擅长位判定待核"));
+        assert_eq!(percent(&game, Action::IslandTrain)?, 0);
     }
     Ok(())
 }
@@ -428,10 +471,11 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
         let mut state = conditions(&group);
         SupportEffects::resolve(deck, &game.data, false, &state, true)?;
         state.friend_counts[slot] = 1;
-        let error = SupportEffects::resolve(deck, &game.data, false, &state, true)
-            .err()
-            .context("岛训练已有层数时的加成待核")?;
-        assert!(error.to_string().contains("岛训练友情层数加成待核"));
+        let result = SupportEffects::resolve(deck, &game.data, false, &state, true)?;
+        assert_eq!(
+            result.factors[train].friendship,
+            [regular * ISLAND_SCALE[train][train] / 100]
+        );
         game.reset_distribution();
         game.house = vec![slot];
         let indoor = game.participants(&Action::IslandTrain)?;
@@ -444,7 +488,7 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
 }
 
 #[test]
-fn low_vitality_only_needs_a_curve_for_the_shining_card_above_thirty() -> Result<()> {
+fn low_vitality_bonus_uses_base_friendship_above_thirty() -> Result<()> {
     let deck = [300944, 301124, 302014, 302274, 302554, 302574];
     let mut game = first_period_facilities(deck, 100, [10410, 10510])?;
     game.base.distribution[3] = vec![0, 1];
@@ -466,10 +510,8 @@ fn low_vitality_only_needs_a_curve_for_the_shining_card_above_thirty() -> Result
         }
         for vital in [31, 100] {
             state.vital = vital;
-            let error = SupportEffects::resolve(&game.base.deck, &game.data, false, &state, island)
-                .err()
-                .context("不能推测体力曲线")?;
-            assert!(error.to_string().contains("30094 的体力高于 30 时友情加成曲线待核"));
+            let result = SupportEffects::resolve(&game.base.deck, &game.data, false, &state, island)?;
+            assert_eq!(result.factors[3].friendship, if island { [10] } else { [20] });
         }
     }
     Ok(())
@@ -477,10 +519,10 @@ fn low_vitality_only_needs_a_curve_for_the_shining_card_above_thirty() -> Result
 
 #[test]
 fn other_stages_do_not_duplicate_training_bonuses_or_accept_unknown_parameters() -> Result<()> {
-    let game = game_for_replay()?;
+    let game = test_game()?;
     let participants = Participants::default();
     let state = conditions(&participants);
-    for id in [30108, 30146, 30160, 30188, 30207] {
+    for id in [30108, 30146, 30148, 30160, 30188, 30207] {
         let mut card = SupportCard::new(id * 10 + 4)?;
         card.friendship = 100;
         let effect = unique::resolve(&card, &game.base.deck, &state, SPEED)?;
@@ -501,6 +543,7 @@ fn other_stages_do_not_duplicate_training_bonuses_or_accept_unknown_parameters()
         (18, vec![118, 1, 70, 0, 0, 0]),
         (19, vec![119, 50, 1, 70, 0, 0]),
         (22, vec![121, 1, 3, 0, 0, 0]),
+        (24, vec![124, 8, 25, 0, 0, 0]),
         (999, vec![]),
     ] {
         let mut card = SupportCard::new(300914)?;
@@ -509,58 +552,69 @@ fn other_stages_do_not_duplicate_training_bonuses_or_accept_unknown_parameters()
         row.unique_effect_type = kind;
         row.unique_effect_param = params;
         card.data = Box::leak(Box::new(row));
-        let error = unique::resolve(&card, &game.base.deck, &state, SPEED).expect_err("未知固有必须拒绝");
+        let result = unique::resolve(&card, &game.base.deck, &state, SPEED);
+        if kind >= 24 {
+            assert_eq!(result?, CardTrainingEffect::from(card.card_value()));
+            continue;
+        }
+        let error = result.expect_err("已知固有参数异常必须拒绝");
         let message = error.to_string();
         assert!(message.contains(&format!("卡 30091 的固有类型 {kind}")), "{message}");
-        assert!(message.contains(if kind == 999 { "尚未接入训练" } else { "不匹配" }));
+        assert!(message.contains("不匹配"));
     }
     Ok(())
 }
 
 #[test]
-fn all_cards_with_known_fans_and_no_shining_only_lack_the_total_level_formula() -> Result<()> {
-    let game = game_for_replay()?;
+fn all_cards_resolve_without_fans_or_shining() -> Result<()> {
+    let game = test_game()?;
     let participants = Participants::default();
-    let state = conditions(&participants);
-    let mut unsupported = Vec::new();
+    let mut state = conditions(&participants);
+    state.fans = None;
     let cards = &Data::get()?.card;
-    assert_eq!(cards.len(), 563);
+    assert!(cards.len() >= 563);
     for data in cards.values() {
         let id = data.card_id;
-        let card = SupportCard::new(id * 10 + 4)?;
-        if let Err(error) = resolve_card(&game.base.deck, &card, game.data.passive(id), false, &state, SPEED) {
-            assert!(error.to_string().contains("总训练等级固有公式待核"), "{id} {error}");
-            unsupported.push(id);
+        for rank in 0..=4 {
+            let card = SupportCard::new(id * 10 + rank)?;
+            resolve_card(&game.base.deck, &card, game.data.passive(id), false, &state, SPEED)?;
         }
     }
-    assert_eq!(unsupported, [30148]);
     Ok(())
 }
 
 #[test]
-fn unknown_island_level_or_friendship_does_not_spend_the_ticket() -> Result<()> {
+fn island_and_camp_skip_ordinary_levels_and_island_does_not_add_stacks() -> Result<()> {
     let mut rng = StdRng::seed_from_u64(111);
     for id in [301074, 301234] {
         let mut game = first_period_board([id, 301794, 302014, 302274, 302554, 302574], 100)?;
         game.base.distribution[0] = vec![0];
         assert!(game.training_preview(&Action::Train(0)).is_ok());
         let before = game.clone();
-        assert!(game.training_preview(&Action::IslandTrain).is_err());
+        let island = game.training_preview(&Action::IslandTrain)?;
         assert_eq!(game, before);
+        game.base.train_level_count[0] = 16;
+        assert_eq!(game.training_preview(&Action::IslandTrain)?, island);
 
         game.base.turn = 36;
-        let error = game
-            .calculate(&Action::Train(0))
-            .err()
-            .context("合宿不应套用普通等级")?;
-        assert!(error.to_string().contains("合宿等级"));
+        let camp = game.calculate(&Action::Train(0))?.preview;
+        game.base.train_level_count[0] = 0;
+        assert_eq!(game.calculate(&Action::Train(0))?.preview, camp);
+        let group = game.participants(&Action::Train(0))?;
+        let mut state = conditions(&group);
+        state.ordinary_level = None;
+        let card = &game.base.deck[0];
+        let actual = unique::resolve(card, &game.base.deck, &state, SPEED)?;
+        assert_eq!(actual, CardTrainingEffect::from(card.card_value()));
     }
     let mut game = first_period_facilities([300914, 301794, 302014, 302274, 302554, 302574], 100, [10510, 10210])?;
     game.base.distribution[4] = vec![0];
     game.persons[0].friendship = 80;
     game.base.deck[0].friendship = 80;
-    let before = game.clone();
-    assert!(game.settle_training(&Action::IslandTrain, true, &mut rng).is_err());
-    assert_eq!(game, before);
+    game.support_history.friend_counts[0] = 2;
+    assert_eq!(game.progress()?.view().tickets, 1);
+    game.settle_training(&Action::IslandTrain, true, &mut rng)?;
+    assert_eq!(game.support_history.friend_counts[0], 2);
+    assert_eq!(game.progress()?.view().tickets, 0);
     Ok(())
 }

@@ -47,10 +47,6 @@ impl RaceProgram {
         self.matches_day(day) && self.tier().is_some()
     }
 
-    pub(super) fn maiden_day(&self, day: u8) -> bool {
-        self.matches_day(day) && self.grade == 800
-    }
-
     fn matches_day(&self, day: u8) -> bool {
         matches!(
             (day, self.permission),
@@ -86,6 +82,7 @@ struct Rows {
 struct Calendar {
     aptitudes: BTreeMap<u32, Aptitude>,
     programs: Vec<RaceProgram>,
+    optional: [Vec<RaceProgram>; RACE_TABLE_LEN],
     grades: BTreeMap<String, Vec<i32>>,
 }
 
@@ -104,6 +101,7 @@ impl Calendar {
         programs.extend_from_slice(&shared.programs);
         programs.sort_unstable_by_key(|race| race.id);
         let mut grades = BTreeMap::<String, Vec<i32>>::new();
+        let mut optional: [Vec<RaceProgram>; RACE_TABLE_LEN] = std::array::from_fn(|_| Vec::new());
         let mut previous = 0;
         for race in &programs {
             ensure!(race.id > previous, "赛事编号 {} 无效或重复", race.id);
@@ -120,12 +118,20 @@ impl Calendar {
             };
             let table = grades.entry(key).or_insert_with(|| vec![0; RACE_TABLE_LEN]);
             for (turn, best) in table.iter_mut().enumerate() {
-                if race.eligible_day(u8::try_from(turn + 1)?) && (*best == 0 || i32::from(tier) < *best) {
-                    *best = i32::from(tier);
+                if race.eligible_day(u8::try_from(turn + 1)?) {
+                    optional[turn].push(*race);
+                    if *best == 0 || i32::from(tier) < *best {
+                        *best = i32::from(tier);
+                    }
                 }
             }
         }
-        Ok(Self { aptitudes, programs, grades })
+        Ok(Self {
+            aptitudes,
+            programs,
+            optional,
+            grades,
+        })
     }
 }
 
@@ -166,6 +172,11 @@ pub(super) fn program(taiwan: bool, id: u32) -> Result<RaceProgram> {
 /// 按编号升序返回当前服主表的全部单人育成比赛，含无法自选的比赛。
 pub(super) fn programs(taiwan: bool) -> Result<&'static [RaceProgram]> {
     Ok(&calendar(taiwan)?.programs)
+}
+
+pub(super) fn optional(taiwan: bool, day: u8) -> Result<&'static [RaceProgram]> {
+    let index = usize::from(day.checked_sub(1).context("赛历从 T1 开始")?);
+    Ok(calendar(taiwan)?.optional.get(index).context("自选赛日期越界")?)
 }
 
 /// 返回指定衣装的草地、泥地及短、英里、中、长适性，1 至 8 对应 G 至 S。

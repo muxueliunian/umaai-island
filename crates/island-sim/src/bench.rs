@@ -1,21 +1,17 @@
-//! 台服 12 月 17 日卡组的第二期建设对照。只比较 T24 评价会后的局面。
+//! 比较第二期建设计划，在 T24 评价会后统计实绩，并从各自局面续跑到终局。
 
 use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use island_core::data::Facilities;
-use island_core::{Action, ConstructionView, IslandConfig, IslandData, IslandGame, Stage, build_game};
+use island_core::{Action, BuildPlan, ConstructionView, IslandConfig, IslandData, IslandGame, Stage, build_game};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use umaai::Config;
 use umaai_core::Data;
 use umaai_core::gamedata::EventChoice;
 use umasim::game::{Game, Trainer};
-use umasim::search::FlatSearchGame;
-
-const UMA: u32 = 102902;
-const CARDS: [u32; 6] = [302604, 300624, 302634, 300194, 300440, 302574];
 
 struct FixedPlan {
     name: &'static str,
@@ -45,9 +41,15 @@ const SECOND: [FixedPlan; 3] = [
 impl Trainer<IslandGame> for FixedPlan {
     fn select_action(&self, game: &IslandGame, actions: &[Action], _: &mut StdRng) -> Result<usize> {
         if game.stage() == Stage::Plan.into() {
+            // 自 T24 评价会起，各组按同一规则选择后续计划。
+            if game.turn() + 1 >= 24 {
+                ensure!(!actions.is_empty(), "缺少可提交的后续建设计划");
+                return Ok(0);
+            }
+            let representative = game.representative_plan(&BuildPlan::ordered(self.targets)?)?;
             return actions
                 .iter()
-                .position(|action| matches!(action, Action::Plan(plan) if plan.targets() == self.targets))
+                .position(|action| *action == Action::Plan(representative))
                 .with_context(|| format!("T{} 无法提交计划 {}", game.turn() + 1, self.name));
         }
         if actions.len() == 1 {
@@ -67,7 +69,11 @@ impl Trainer<IslandGame> for FixedPlan {
             }
         }
         best.map(|(index, _)| index)
-            .or_else(|| actions.iter().position(|action| *action == Action::Rest))
+            .or_else(|| {
+                actions
+                    .iter()
+                    .position(|action| matches!(action, Action::Rest | Action::CampOuting))
+            })
             .context("缺少可选训练或休息")
     }
 
@@ -79,34 +85,25 @@ impl Trainer<IslandGame> for FixedPlan {
 fn initial_game(root: &Path) -> Result<IslandGame> {
     let dir = root.join("data");
     Data::init(&dir)?;
-    let mut cfg = Config::load_with_overlay_file(&dir, root)?;
-    cfg.sim.uma = UMA;
-    cfg.sim.cards = CARDS.to_vec();
+    let cfg = Config::load_with_overlay_file(&dir, root)?;
     let island_cfg = IslandConfig::load_with_overlay_file(&dir, root)?;
     let mut game = build_game(&cfg, IslandData::load(&dir)?.into())?;
     game.configure(&island_cfg);
-    game.use_taiwan_training()?;
     Ok(game)
 }
 
 // 保存预算切换及发展 Pt 清零前的建设实绩。局面停在评价会后的下一次计划决策点。
-fn run_period(
-    game: &mut IslandGame,
-    decision: &mut StdRng,
-    plan: &FixedPlan,
-    end: i32,
-    mut advance: impl FnMut(&mut IslandGame, &FixedPlan, &mut StdRng) -> Result<()>,
-) -> Result<ConstructionView> {
+fn run_period(game: &mut IslandGame, decision: &mut StdRng, plan: &FixedPlan, end: i32) -> Result<ConstructionView> {
     while game.stage() != Stage::CheckPoint.into() {
         ensure!(game.turn() < end, "错过 T{end} 评价会");
-        advance(game, plan, decision)?;
+        game.run_stage(plan, decision)?;
         ensure!(game.next(), "未到 T{end} 评价会就已终止");
     }
     ensure!(game.turn() + 1 == end, "评价会回合与 T{end} 不符");
     let progress = game.view().construction.context("缺少建设实绩")?;
     for stage in [Stage::CheckPoint, Stage::Review] {
         ensure!(game.stage() == stage.into(), "T{end} 缺少 {stage:?}");
-        advance(game, plan, decision)?;
+        game.run_stage(plan, decision)?;
         ensure!(game.next(), "T{end} 评价会提前结束");
     }
     ensure!(game.stage() == Stage::Plan.into(), "T{end} 未进入计划决策点");
@@ -163,45 +160,57 @@ impl Totals {
 ///
 /// 三组使用同一 T12 局面与后续共同随机数。首期未满额时整组跳过，第二期未满额仍计入。
 /// 写出实际建设比例、均值及相对海之家 Lv2 组的配对均差。样本为空或种子越界时报错。
-/// 缺少当前阶段的已知事件结果时中止，并报告种子和期次。
-pub fn compare_plans(root: &Path, seed: u64, runs: u32, out: impl Write) -> Result<()> {
-    compare_plans_with(root, seed, runs, out, IslandGame::run_stage::<FixedPlan>)
-}
-
-fn compare_plans_with(
-    root: &Path,
-    seed: u64,
-    runs: u32,
-    mut out: impl Write,
-    mut advance: impl FnMut(&mut IslandGame, &FixedPlan, &mut StdRng) -> Result<()>,
-) -> Result<()> {
+/// 每组续跑至 T78，并按种子输出终局五维、技能 Pt 和评分。
+pub fn compare_plans(root: &Path, seed: u64, runs: u32, mut out: impl Write) -> Result<()> {
     ensure!(runs > 0, "样本数必须为正整数");
     let last = seed.checked_add(u64::from(runs - 1)).context("样本种子超出 u64 范围")?;
     let initial = initial_game(root)?;
     let mut totals = [Totals::default(); SECOND.len()];
     let mut pairs = 0;
     for sample in seed..=last {
-        let mut shared = initial.fork_for_rollout(sample);
+        let mut shared = initial.clone();
+        shared.set_rule_master(sample);
         // 本实验的训练员不抽签。决策流随局面一起分支，规则流由引擎按回合派生。
         let mut decision = StdRng::seed_from_u64(0);
-        let first = run_period(&mut shared, &mut decision, &FIRST, 12, &mut advance)
-            .with_context(|| format!("种子 {sample} 首期"))?;
+        let first =
+            run_period(&mut shared, &mut decision, &FIRST, 12).with_context(|| format!("种子 {sample} 首期"))?;
         if first.settled != first.budget {
             writeln!(out, "跳过种子 {sample}，首期仅取得 {} 发展 Pt", first.points)?;
             continue;
         }
         for (plan, total) in SECOND.iter().zip(&mut totals) {
-            let mut branch = shared.fork_for_rollout(sample);
-            let second = run_period(&mut branch, &mut decision.clone(), plan, 24, &mut advance)
+            let mut branch = shared.clone();
+            let mut rng = decision.clone();
+            let second = run_period(&mut branch, &mut rng, plan, 24)
                 .with_context(|| format!("种子 {sample} 第二期 {}", plan.name))?;
             total.record(&second, &branch);
+            branch
+                .run_full_game(plan, &mut rng)
+                .with_context(|| format!("种子 {sample} 续跑 {}", plan.name))?;
+            let day = branch.turn() + 1;
+            ensure!(
+                day == 78 && branch.career_failure().is_none(),
+                "种子 {sample} {} 在 T{day} 终止，{:?}",
+                plan.name,
+                branch.career_failure()
+            );
+            let uma = branch.uma();
+            writeln!(
+                out,
+                "种子 {sample} {} T{day} 终局评分 {}  技能 Pt {}  五维原值 {:?}",
+                plan.name,
+                uma.calc_score()?,
+                uma.skill_pt,
+                uma.five_status
+            )?;
         }
         pairs += 1;
     }
     ensure!(pairs > 0, "首期均未满额，没有可配对的样本");
     writeln!(
         out,
-        "台服 {UMA} {CARDS:?}，首期海速耐，种子 {seed}–{last}，配对 {pairs}/{runs}"
+        "日服 {}，首期海速耐，种子 {seed}–{last}，配对 {pairs}/{runs}",
+        initial.uma().uma_id
     )?;
     writeln!(
         out,
@@ -219,81 +228,19 @@ fn compare_plans_with(
 
 #[cfg(test)]
 mod tests {
-    use island_core::{ActionOutcome, EventEffects, FixedEvent, KnownEvents, RaceGoal, RaceResult, testing};
+    use island_core::testing;
 
     use super::*;
 
-    // 三个分支共用台服 102902 的两场实录。只补事件输入，计划与行动仍由 FixedPlan 选择。
-    fn target_result(day: u8) -> Result<ActionOutcome> {
-        let (program_id, fans, stats, development) = match day {
-            12 => (1090, 1151, [0, 0, 3, 3, 3, 39], 60),
-            23 => (623, 11629, [3, 3, 3, 3, 3, 58], 61),
-            _ => anyhow::bail!("T{day} 缺少目标赛实录"),
-        };
-        Ok(ActionOutcome::Race {
-            result: RaceResult {
-                program_id,
-                rank: 1,
-                fans,
-                effects: EventEffects {
-                    stats,
-                    bonds: vec![(6, 4)],
-                    ..Default::default()
-                },
-                development,
-                goal: RaceGoal::Met,
-            },
-        })
-    }
-
-    fn fixture_stages() -> impl FnMut(&mut IslandGame, &FixedPlan, &mut StdRng) -> Result<()> {
-        let mut pending = None;
-        move |game, plan, decision| {
-            let day = u8::try_from(game.turn() + 1)?;
-            let events = Vec::new();
-            let input = if game.stage() == Stage::Begin.into() {
-                KnownEvents::Begin {
-                    fixed: (day == 1).then_some(FixedEvent::Debut),
-                    events,
-                }
-            } else if game.stage() == Stage::End.into() {
-                KnownEvents::End {
-                    outcome: pending.take(),
-                    events,
-                }
-            } else if game.stage() == Stage::Train.into() {
-                if day == 12 {
-                    game.set_fan_count(day, 1)?;
-                }
-                let actions = game.list_actions()?;
-                let index = plan.select_action(game, &actions, decision)?;
-                let action = actions.get(index).context("训练员返回的动作下标越界")?;
-                game.apply_root_action(action, decision)?;
-                pending = match action {
-                    Action::TargetRace => Some(target_result(day)?),
-                    Action::Rest => Some(ActionOutcome::Rest {
-                        effects: EventEffects {
-                            vital: 50,
-                            ..Default::default()
-                        },
-                    }),
-                    _ => None,
-                };
-                return Ok(());
-            } else {
-                return game.run_stage(plan, decision);
-            };
-            game.settle_events(day, input)
-        }
-    }
-
     #[test]
     fn all_plans_share_the_reviewed_root_and_stop_before_period_three() -> Result<()> {
-        let mut game = initial_game(&testing::repo_root())?.fork_for_rollout(42);
+        let mut game = initial_game(&testing::repo_root())?;
+        game.set_rule_master(42);
         let mut decision = StdRng::seed_from_u64(0);
-        let first = run_period(&mut game, &mut decision, &FIRST, 12, fixture_stages())?;
-        assert_eq!(first.plan, FIRST.targets);
-        assert_eq!((game.race_history().len(), game.view().fans), (1, Some(1151)));
+        let first = run_period(&mut game, &mut decision, &FIRST, 12)?;
+        let mut built = first.plan;
+        built.sort_unstable();
+        assert_eq!(built, [10110, 10210, 10610]);
         assert_eq!(first.facilities, [10110, 10210, 10300, 10400, 10500, 10610]);
         let reviewed = game.view().construction.context("缺少首期结果")?;
         assert_eq!(reviewed.last_result, Some((1, 2)));
@@ -307,15 +254,15 @@ mod tests {
             [10120, 10220, 10310, 10410, 10510, 10610],
         ];
         for (plan, facilities) in SECOND.iter().zip(expected) {
-            let mut branch = game.fork_for_rollout(42);
+            let mut branch = game.clone();
             assert_eq!(branch, root);
-            let progress = run_period(&mut branch, &mut decision.clone(), plan, 24, fixture_stages())?;
-            assert_eq!(progress.plan, plan.targets);
+            let progress = run_period(&mut branch, &mut decision.clone(), plan, 24)?;
+            let representative = game.representative_plan(&BuildPlan::ordered(plan.targets)?)?;
+            assert_eq!(progress.plan, representative.targets());
             assert_eq!(progress.facilities, facilities);
             assert_eq!(progress.settled, 500);
             assert!(progress.points >= 500);
             assert_eq!(branch.turn() + 1, 24);
-            assert_eq!((branch.race_history().len(), branch.view().fans), (2, Some(11629)));
             let after = branch.view().construction.context("缺少第二期结果")?;
             assert_eq!(after.last_result, Some((2, 2)));
             assert_eq!((after.budget, after.points), (600, 0));
@@ -327,24 +274,24 @@ mod tests {
 
     #[test]
     fn second_period_spends_available_tickets_and_keeps_distinct_halfway_prefixes() -> Result<()> {
-        let mut shared = initial_game(&testing::repo_root())?.fork_for_rollout(42);
+        let mut shared = initial_game(&testing::repo_root())?;
+        shared.set_rule_master(42);
         let mut decision = StdRng::seed_from_u64(0);
-        run_period(&mut shared, &mut decision, &FIRST, 12, fixture_stages())?;
+        run_period(&mut shared, &mut decision, &FIRST, 12)?;
         let halfway = [
             [10110, 10210, 10300, 10400, 10500, 10610],
             [10110, 10210, 10310, 10400, 10510, 10610],
             [10110, 10210, 10310, 10410, 10500, 10610],
         ];
         for (plan, expected) in SECOND.iter().zip(halfway) {
-            let mut game = shared.fork_for_rollout(42);
+            let mut game = shared.clone();
             let mut rng = decision.clone();
-            let mut advance = fixture_stages();
             let mut used = false;
             let mut reached = false;
             while game.stage() != Stage::CheckPoint.into() {
                 let available =
                     game.stage() == Stage::Train.into() && game.list_actions()?.contains(&Action::IslandTrain);
-                advance(&mut game, plan, &mut rng)?;
+                game.run_stage(plan, &mut rng)?;
                 let progress = game.view().construction.context("缺少建设状态")?;
                 if available {
                     assert_eq!(progress.tickets, 0);
@@ -366,24 +313,15 @@ mod tests {
         let root = testing::repo_root();
         let mut first = Vec::new();
         let mut repeated = Vec::new();
-        compare_plans_with(&root, 42, 1, &mut first, fixture_stages())?;
-        compare_plans_with(&root, 42, 1, &mut repeated, fixture_stages())?;
+        compare_plans(&root, 42, 1, &mut first)?;
+        compare_plans(&root, 42, 1, &mut repeated)?;
         assert_eq!(first, repeated);
         let text = String::from_utf8(first)?;
+        assert_eq!(text.matches("T78 终局评分").count(), SECOND.len());
         assert!(text.contains("海2速2耐2\t1/1\t0/1\t"));
         assert!(text.contains("力智速耐根\t1/1\t1/1\t"));
         assert!(text.contains("力根速耐智\t1/1\t1/1\t"));
         Ok(())
-    }
-
-    #[test]
-    fn missing_begin_record_stops_the_comparison_before_any_report() {
-        let mut output = Vec::new();
-        let error = compare_plans(&testing::repo_root(), 42, 1, &mut output).unwrap_err();
-        let message = format!("{error:#}");
-        assert!(message.contains("种子 42 首期"), "{message}");
-        assert!(message.contains("T1 缺少 Begin 事件实录"), "{message}");
-        assert!(output.is_empty());
     }
 
     #[test]

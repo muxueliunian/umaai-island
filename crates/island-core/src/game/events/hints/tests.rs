@@ -4,7 +4,7 @@ use rand::rngs::StdRng;
 use serde::Deserialize;
 use umasim::game::SupportCard;
 
-use crate::game::replay::game_for_replay;
+use crate::game::test_game;
 use crate::testing;
 
 // 801000003 前后的相邻有效响应。partner 是实录一基卡槽，hint_group 由该卡与奖励反查。
@@ -24,7 +24,7 @@ struct Receipt {
 fn replay_dec17_training_hint_rewards_without_bond_changes() -> Result<()> {
     let file = testing::repo_root().join("tests/fixtures/hints/dec17.json");
     let records: Vec<Receipt> = serde_json::from_slice(&std::fs::read(file)?)?;
-    let mut initial = game_for_replay()?;
+    let mut initial = test_game()?;
     initial.use_taiwan_training()?;
     let mut counts = [0; 2];
     for row in records {
@@ -64,7 +64,7 @@ fn replay_dec17_training_hint_rewards_without_bond_changes() -> Result<()> {
 
 #[test]
 fn different_sources_share_the_same_skill_cap_but_not_other_rarities() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut expected = game.base.uma.clone();
     assert_eq!(game.hints.level(20135, 1), 0);
     game.add_skill_hint(20135, 2, 3)?;
@@ -82,7 +82,7 @@ fn different_sources_share_the_same_skill_cap_but_not_other_rarities() -> Result
 
 #[test]
 fn capped_skills_leave_only_the_complete_stat_group() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     for group in [20050, 20076, 20118, 20135, 20153, 20237, 20276] {
         game.add_skill_hint(group, 1, 5)?;
     }
@@ -96,7 +96,7 @@ fn capped_skills_leave_only_the_complete_stat_group() -> Result<()> {
 
 #[test]
 fn japanese_card_30289_keeps_its_skill_and_wisdom_rewards_separate() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     game.base.deck[0] = SupportCard::new(302894)?;
     let mut start = game.base.uma.clone();
     // 日服首期大好评，skill_data.id=202952。
@@ -117,7 +117,7 @@ fn japanese_card_30289_keeps_its_skill_and_wisdom_rewards_separate() -> Result<(
 
 #[test]
 fn support_hint_selects_only_cards_with_a_regional_pool_and_never_adds_bonds() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     game.use_taiwan_training()?;
     // 只留槽 4 的台服根性卡。该卡仅有一组属性，友人和日服独有卡不能分到这次奖励。
     for (slot, card) in [(0, 302714), (1, 302724), (2, 302734), (4, 302744)] {
@@ -126,18 +126,18 @@ fn support_hint_selects_only_cards_with_a_regional_pool_and_never_adds_bonds() -
     let mut expected = game.clone();
     expected.award_hint_group(3, 1)?;
     let mut rng = StdRng::seed_from_u64(147);
-    game.award_support_hint(&mut rng, &mut super::HintInput::Sample)?;
+    game.award_support_hint(&mut rng)?;
     assert_eq!(game, expected);
     game.base.deck[3] = SupportCard::new(302894)?;
     let before = game.clone();
-    game.award_support_hint(&mut rng, &mut super::HintInput::Sample)?;
+    game.award_support_hint(&mut rng)?;
     assert_eq!(game, before);
     Ok(())
 }
 
 #[test]
 fn overflowing_score_leaves_the_ledger_unchanged() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     game.add_skill_hint(20135, 1, 4)?;
     game.base.uma.total_hints = i32::MAX;
     let before = game.clone();
@@ -148,7 +148,7 @@ fn overflowing_score_leaves_the_ledger_unchanged() -> Result<()> {
 
 #[test]
 fn friend_and_invalid_requests_do_not_change_the_game() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let before = game.clone();
     let mut rng = StdRng::seed_from_u64(87);
     game.award_hint(5, &mut rng)?;
@@ -162,7 +162,7 @@ fn friend_and_invalid_requests_do_not_change_the_game() -> Result<()> {
 
 #[test]
 fn double_hint_uses_one_card_and_adds_training_bond_only_once() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     // 日服的 30298 是唯一有池的普通卡。用完整人头映射检查加牵绊的时点。
     let mut cfg = umaai::Config::load_from_data_root(testing::data_dir(), None)?;
     cfg.sim.cards = vec![302984, 302574];
@@ -174,10 +174,10 @@ fn double_hint_uses_one_card_and_adds_training_bond_only_once() -> Result<()> {
         for seed in 0..32 {
             let mut rng = StdRng::seed_from_u64(seed);
             let mut construction = game.clone();
-            construction.award_support_hint(&mut rng, &mut super::HintInput::Sample)?;
+            construction.award_support_hint(&mut rng)?;
             assert_eq!(construction.base.deck[0].friendship, bond);
             let mut training = game.clone();
-            training.award_training_hint(0, &mut rng, &mut super::HintInput::Sample)?;
+            training.award_training_hint(0, &mut rng)?;
             assert_eq!(training.base.deck[0].friendship, (bond + 5).min(100));
             assert_eq!(training.persons[0].friendship, training.base.deck[0].friendship);
             for result in [construction, training] {

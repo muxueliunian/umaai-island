@@ -7,9 +7,30 @@ use umasim::search::FlatSearchGame;
 use umasim::trainer::RandomTrainer;
 
 use super::*;
-use crate::game::replay::{GAINS, SPENT, game_for_replay, plan};
+use crate::game::test_game;
 use crate::game::training::displayed;
 use crate::game::{BuildPlan, Stage};
+
+// 每行一期。含比赛与外出事件，期末取提交评价会前的实结。T61 起不再获得发展 Pt。
+const GAINS: [[u16; 12]; 5] = [
+    [0, 0, 78, 78, 0, 84, 75, 84, 0, 93, 72, 60],
+    [88, 81, 88, 88, 81, 116, 69, 88, 75, 105, 61, 82],
+    [85, 92, 117, 92, 128, 117, 62, 80, 109, 62, 109, 136],
+    [93, 62, 85, 117, 0, 85, 136, 62, 99, 80, 117, 117],
+    [113, 121, 153, 121, 96, 63, 0, 153, 63, 103, 89, 113],
+];
+const SPENT: [u8; 12] = [7, 15, 18, 22, 29, 36, 43, 51, 56, 65, 66, 71];
+
+fn plan(t: u8) -> &'static [u16] {
+    match t {
+        3..=12 => &[10610, 10110, 10210],
+        13..=24 => &[10620, 10120, 10220],
+        25..=36 => &[10630, 10410, 10310, 10132],
+        37..=48 => &[10142, 10231, 10320, 10420, 10510],
+        49..=60 => &[10152, 10241, 10331, 10431],
+        _ => &[],
+    }
+}
 
 pub(super) fn known_turn(game: &mut IslandGame, rng: &mut StdRng) -> Result<()> {
     let day = game.day()?;
@@ -18,15 +39,15 @@ pub(super) fn known_turn(game: &mut IslandGame, rng: &mut StdRng) -> Result<()> 
         Stage::Train if matches!(day, 74 | 76 | 78) => game.apply_root_action(&Action::FinalRace, rng),
         Stage::Train => {
             let gain = GAINS.iter().flatten().nth(usize::from(day - 1)).copied().unwrap_or(0);
-            game.record_turn(day, gain, SPENT.contains(&day))
+            game.record_action(day, gain, SPENT.contains(&day))
         }
-        _ => game.run_fixture_stage(&RandomTrainer, rng),
+        _ => game.run_stage(&RandomTrainer, rng),
     }
 }
 
 // 只有 30019 有灵感池，整组属性恒为速 1、力 1、根 6，无随机技能。
 fn stat_deck() -> Result<IslandGame> {
-    let base = game_for_replay()?;
+    let base = test_game()?;
     let mut game = IslandGame::newgame(
         102902,
         &[300194, 302574],
@@ -52,6 +73,7 @@ fn delta(game: &IslandGame, before: &IslandGame) -> [i32; 6] {
 fn ten_construction_rewards_five_reviews_and_scenario_ending_pay_once() -> Result<()> {
     let mut game = stat_deck()?;
     let mut rng = StdRng::seed_from_u64(7);
+    assert_eq!(game.uma().race_bonus, 10);
     let mut nodes = Vec::new();
     let mut reviews = 0;
     loop {
@@ -69,10 +91,10 @@ fn ten_construction_rewards_five_reviews_and_scenario_ending_pay_once() -> Resul
                 assert!(game.run_stage(&RandomTrainer, &mut rng).is_err());
                 assert_eq!(game, paid);
             }
-            Stage::End if day == 74 => assert_eq!(gain, [13, 13, 13, 13, 13, 52]),
-            Stage::End if day == 76 => assert_eq!(gain, [13, 13, 13, 13, 13, 78]),
+            Stage::End if day == 74 => assert_eq!(gain, [11, 11, 11, 11, 11, 44]),
+            Stage::End if day == 76 => assert_eq!(gain, [11, 11, 11, 11, 11, 66]),
             Stage::End if day == 78 => {
-                assert_eq!(gain, [68, 68, 68, 68, 68, 644]);
+                assert_eq!(gain, [71, 71, 71, 71, 71, 648]);
                 assert_eq!(game.hints().level(21036, 2), 1);
             }
             Stage::End if day == 65 => {
@@ -84,19 +106,22 @@ fn ten_construction_rewards_five_reviews_and_scenario_ending_pay_once() -> Resul
                 assert_eq!(game.progress()?.view().tickets, 3);
                 assert_eq!(game.hints().level(20046, 2), 0);
             }
-            Stage::Begin if matches!(day, 1 | 25 | 31 | 49 | 55) => {
-                let pt = match day {
-                    1 => 120,
-                    25 => 20,
-                    49 => 35,
-                    _ => 1,
+            Stage::Begin if day == 1 => assert_eq!(gain, [0, 0, 0, 0, 0, 120]),
+            _ if game.progress()?.view().settled > before.progress()?.view().settled => {
+                // T41 同时可能发生普通剧情，独立检查建设发放的属性。
+                let gain = if stage == Stage::Begin {
+                    let mut node = before.clone();
+                    assert!(node.progress_mut()?.begin(day)?);
+                    node.award_support_hint(&mut rng)?;
+                    delta(&node, &before)
+                } else {
+                    gain
                 };
-                assert_eq!(gain, [0, 0, 0, 0, 0, pt]);
-            }
-            _ if gain != [0; 6] => {
                 assert_eq!(gain, [1, 0, 1, 6, 0, 0]);
                 assert_eq!(stage, if day == 41 { Stage::Begin } else { Stage::End });
-                assert_eq!(game.persons[0].friendship, before.persons[0].friendship);
+                if stage == Stage::End {
+                    assert_eq!(game.persons[0].friendship, before.persons[0].friendship);
+                }
                 nodes.push(day);
             }
             _ => {}
@@ -127,10 +152,10 @@ fn five_lower_reviews_use_their_own_rewards_and_skip_pj_growth() -> Result<()> {
         if game.stage == Stage::Train && matches!(day, 74 | 76 | 78) {
             game.apply_root_action(&Action::FinalRace, &mut rng)?;
         } else if game.stage == Stage::Train {
-            game.record_turn(day, 0, false)?;
+            game.record_action(day, 0, false)?;
         } else {
             let before = game.clone();
-            game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+            game.run_stage(&RandomTrainer, &mut rng)?;
             if game.stage == Stage::Review {
                 let (s, pt) = [(5, 30), (10, 60), (15, 75), (20, 100), (25, 150)][reviews];
                 assert_eq!(delta(&game, &before), [s + 1, s, s + 1, s + 6, s, pt]);
@@ -138,7 +163,7 @@ fn five_lower_reviews_use_their_own_rewards_and_skip_pj_growth() -> Result<()> {
                 reviews += 1;
             }
             if game.stage == Stage::End && day == 78 {
-                assert_eq!(delta(&game, &before), [58, 58, 58, 58, 58, 524]);
+                assert_eq!(delta(&game, &before), [61, 61, 61, 61, 61, 528]);
                 assert_eq!(game.hints().level(21036, 1), 3);
                 assert_eq!(game.hints().level(21036, 2), 0);
             }
@@ -167,8 +192,8 @@ fn first_lower_review_cannot_be_erased_by_four_great_reviews() -> Result<()> {
         let day = game.day()?;
         match game.stage {
             Stage::Train if matches!(day, 74 | 76 | 78) => game.apply_root_action(&Action::FinalRace, &mut rng)?,
-            Stage::Train => game.record_turn(day, if (13..=60).contains(&day) { 100 } else { 0 }, false)?,
-            _ => game.run_fixture_stage(&RandomTrainer, &mut rng)?,
+            Stage::Train => game.record_action(day, if (13..=60).contains(&day) { 100 } else { 0 }, false)?,
+            _ => game.run_stage(&RandomTrainer, &mut rng)?,
         }
         if !game.next() {
             break;
@@ -182,7 +207,7 @@ fn first_lower_review_cannot_be_erased_by_four_great_reviews() -> Result<()> {
 
 #[test]
 fn t78_race_scenario_and_completed_friend_awards_do_not_repeat() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(78);
     while game.day()? != 78 || game.stage != Stage::Train {
         known_turn(&mut game, &mut rng)?;
@@ -196,21 +221,19 @@ fn t78_race_scenario_and_completed_friend_awards_do_not_repeat() -> Result<()> {
     game.apply_root_action(&Action::FinalRace, &mut rng)?;
     assert_eq!(delta(&game, &before), [0; 6]);
     assert!(game.next());
-    // 让第三笔奖励溢出，保证此前的赛后、结局和随机流均可重试。
-    game.base.uma.skill_pt = i32::MAX - 650;
-    let unpaid = game.clone();
-    let error = game.run_fixture_stage(&RandomTrainer, &mut rng).unwrap_err();
-    assert!(error.to_string().contains("技能 Pt 溢出"));
-    assert_eq!(game, unpaid);
-    game.base.uma.skill_pt = before.uma().skill_pt;
-    game.run_fixture_stage(&RandomTrainer, &mut rng)?;
-    // 只计已模拟的决赛 +104、剧本结局 +540、塔克 +65。记者及角色事件另算。
-    assert_eq!(delta(&game, &before), [42, 42, 33, 42, 68, 709]);
+    game.run_stage(&RandomTrainer, &mut rng)?;
+    // 决赛 +104、剧本结局 +540、塔克 +65、角色结局 +20。
+    // 已过 1200 的维度分别取决赛 6、剧本 27、塔克 9（速耐根）和角色结局 2。
+    assert_eq!(delta(&game, &before), [44, 44, 35, 44, 73, 729]);
     assert_eq!(game.hints().level(21036, 2), 1);
     let paid = game.clone();
     game.run_stage(&RandomTrainer, &mut rng)?;
     assert_eq!(game, paid);
     assert!(!game.next());
+    game.on_simulation_end(&RandomTrainer, &mut rng)?;
+    assert_eq!(game, paid);
+    assert!(!game.career_failed());
+    assert_eq!(game.base.events.get(&5011), Some(&1));
     Ok(())
 }
 
@@ -235,7 +258,7 @@ fn t15_spend_then_build_then_training_hint_then_tucker() -> Result<()> {
     assert_eq!(game.persons[0].friendship, 60);
     assert!(game.next());
     let before = game.clone();
-    game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+    game.run_stage(&RandomTrainer, &mut rng)?;
     assert_eq!(game.progress()?.built(), old);
     assert_eq!(game.progress()?.view().tickets, 1);
     assert_eq!(game.persons[0].friendship, 65);
@@ -250,8 +273,8 @@ fn t15_spend_then_build_then_training_hint_then_tucker() -> Result<()> {
 fn failure_penalty_uses_the_pre_action_rate_and_only_runs_at_end() -> Result<()> {
     let mut rng = StdRng::seed_from_u64(6);
     for (train, vital, rate, loss, mood, hp) in [(0, 35, 28, 5, 3, 35), (0, 34, 30, 30, 2, 44), (4, 10, 50, 0, 4, 15)] {
-        let mut game = game_for_replay()?;
-        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        let mut game = test_game()?;
+        game.run_stage(&RandomTrainer, &mut rng)?;
         assert!(game.next());
         game.reset_distribution();
         game.base.uma.vital = vital;
@@ -263,7 +286,7 @@ fn failure_penalty_uses_the_pre_action_rate_and_only_runs_at_end() -> Result<()>
         assert_eq!(delta(&game, &start), [0; 6]);
         assert_eq!(game.base.uma.motivation, 4);
         assert!(game.next());
-        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        game.run_stage(&RandomTrainer, &mut rng)?;
         let change = delta(&game, &start);
         assert_eq!(change.iter().sum::<i32>(), -loss);
         if rate == 30 {
@@ -273,6 +296,8 @@ fn failure_penalty_uses_the_pre_action_rate_and_only_runs_at_end() -> Result<()>
             assert_eq!(change[0], -loss);
         }
         assert_eq!((game.base.uma.vital, game.base.uma.motivation), (hp, mood));
+        assert_eq!(game.uma().flags.bad_trainer, rate == 30);
+        assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), rate == 30);
         assert_eq!(game.base.deck, start.base.deck);
         let paid = game.clone();
         game.run_stage(&RandomTrainer, &mut rng)?;
@@ -282,9 +307,42 @@ fn failure_penalty_uses_the_pre_action_rate_and_only_runs_at_end() -> Result<()>
 }
 
 #[test]
+fn injury_uses_one_lucky_charge_or_opens_the_clinic() -> Result<()> {
+    for (severe, lucky) in [(false, 1), (true, 2), (true, 0)] {
+        let mut game = test_game()?;
+        let mut rng = StdRng::seed_from_u64(91);
+        game.run_stage(&RandomTrainer, &mut rng)?;
+        assert!(game.next());
+        game.base.uma.five_status = [1210; 5];
+        game.base.uma.flags.lucky_count = lucky;
+        game.record_action(1, 0, false)?;
+        game.queue_training_failure(&Action::Train(0), if severe { 30 } else { 29 })?;
+        assert!(game.next());
+        game.run_stage(&RandomTrainer, &mut rng)?;
+        let ill = severe && lucky == 0;
+        assert_eq!(game.uma().flags.bad_trainer, ill);
+        assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), ill);
+        assert_eq!(game.uma().flags.lucky_count, if severe { lucky.min(1) } else { lucky });
+        if !severe {
+            assert_eq!(game.uma().five_status[0], 1204);
+        }
+        assert!(game.next());
+        game.run_stage(&RandomTrainer, &mut rng)?;
+        assert!(game.next());
+        assert_eq!(game.list_actions()?.contains(&Action::Clinic), ill);
+        if ill {
+            game.apply_root_action(&Action::Clinic, &mut rng)?;
+            assert!(!game.uma().flags.bad_trainer);
+            assert!(game.uma().flags.ill.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn camp_recovery_is_identical_in_summer_and_ura() -> Result<()> {
     let mut rng = StdRng::seed_from_u64(37);
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     loop {
         if game.stage == Stage::Train && matches!(game.day()?, 37 | 61 | 73) {
             let mut copy = game.clone();
@@ -293,7 +351,7 @@ fn camp_recovery_is_identical_in_summer_and_ura() -> Result<()> {
             let points = copy.progress()?.view().points;
             copy.apply_root_action(&Action::CampOuting, &mut rng)?;
             assert!(copy.next());
-            copy.run_fixture_stage(&RandomTrainer, &mut rng)?;
+            copy.run_stage(&RandomTrainer, &mut rng)?;
             assert_eq!((copy.base.uma.vital, copy.base.uma.motivation), (62, 4));
             assert_eq!(copy.progress()?.view().points, points);
         }
@@ -307,24 +365,24 @@ fn camp_recovery_is_identical_in_summer_and_ura() -> Result<()> {
 }
 
 #[test]
-fn replay_thirteen_wins_with_separate_development_and_chair_rewards() -> Result<()> {
-    let mut game = game_for_replay()?;
+fn thirteen_wins_with_separate_development_and_chair_rewards() -> Result<()> {
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(31);
     let chair = game.person_index_of_type(PersonType::Yayoi).context("理事长")?;
     assert_eq!(game.uma().race_bonus, 31);
     let mut count = 0;
     let mut total = 0;
     for (t, pt, attributes, gain) in [
-        (12, 39, 3, 60),
-        (23, 58, 5, 61),
-        (31, 58, 5, 62),
-        (34, 58, 5, 62),
-        (38, 45, 4, 62),
-        (44, 58, 5, 62),
-        (54, 58, 5, 63),
-        (57, 58, 5, 63),
-        (69, 58, 5, 0),
-        (70, 58, 5, 0),
+        (12, 87, 5, 60),
+        (23, 87, 5, 61),
+        (31, 87, 5, 62),
+        (34, 87, 5, 62),
+        (38, 87, 5, 62),
+        (44, 87, 5, 62),
+        (54, 87, 5, 63),
+        (57, 87, 5, 63),
+        (69, 87, 5, 0),
+        (70, 87, 5, 0),
         (74, 52, 5, 0),
         (76, 78, 5, 0),
         (78, 104, 5, 0),
@@ -345,26 +403,25 @@ fn replay_thirteen_wins_with_separate_development_and_chair_rewards() -> Result<
             assert_eq!(game, before);
         }
         game.apply_root_action(&action, &mut rng)?;
-        assert_eq!(game.view().fans, None);
+        assert_eq!(game.view().fans, before.view().fans);
         assert_eq!(game.progress()?.view().points, points);
         assert!(game.next());
         // 只检查赛后固定部分。T44 建设与 T78 结局由完整事件路径另行验证。
         let mut fixed = game.clone();
-        let outcome = fixed.fixture_outcome()?;
-        let pending = fixed.event_progress.action.context("待发赛后奖励")?;
-        fixed.after_action(pending, outcome)?;
-        fixed.credit_finish(t)?;
+        fixed.after_action(&mut rng)?;
+        let award = fixed.base.unresolved_events.pop().context("赛奖")?;
+        fixed.apply_event(&award, 0, &mut rng)?;
         let change = delta(&fixed, &before);
         assert_eq!(change[5], pt, "T{t}");
         assert_eq!(change[..5].iter().filter(|&&v| v != 0).count(), attributes);
         assert_eq!(
             change[..5].iter().sum::<i32>(),
-            attributes as i32 * if t < 73 { 3 } else { 13 }
+            attributes as i32 * if t < 73 { 9 } else { 13 }
         );
         let bond = fixed.persons[chair].friendship - before.persons[chair].friendship;
         assert_eq!(bond, if t < 73 { 4 } else { 0 });
         assert_eq!(fixed.progress()?.view().points, points + gain);
-        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        game.run_stage(&RandomTrainer, &mut rng)?;
         assert_eq!(game.persons[chair].friendship, fixed.persons[chair].friendship);
         if t != 78 {
             assert_eq!(delta(&game, &before)[5], pt, "T{t} 到 End 后的技能 Pt");
@@ -380,13 +437,13 @@ fn replay_thirteen_wins_with_separate_development_and_chair_rewards() -> Result<
         count += 1;
         total += pt;
     }
-    assert_eq!((count, total), (13, 782));
+    assert_eq!((count, total), (13, 1104));
     Ok(())
 }
 
 #[test]
 fn voluntary_races_use_the_active_house_and_charge_vital_once() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(29);
     let chair = game.person_index_of_type(PersonType::Yayoi).context("理事长")?;
     for (day, gain) in [(29, 62), (49, 63)] {
@@ -403,71 +460,65 @@ fn voluntary_races_use_the_active_house_and_charge_vital_once() -> Result<()> {
         race.apply_root_action(&Action::Race, &mut rng)?;
         assert_eq!(race.uma().vital, 72);
         assert!(race.next());
-        race.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        let trainer = crate::IslandTrainer::new(crate::IslandConfig::parse("sample_order = [0]", None)?);
+        race.run_stage(&trainer, &mut rng)?;
         let change = delta(&race, &game);
         assert_eq!(change[5], 45);
-        assert_eq!(change[..5].iter().sum::<i32>(), 10);
+        let stats = change[..5].iter().sum::<i32>();
+        if day == 49 {
+            assert!(matches!(stats, 10 | 35 | 60));
+        } else {
+            assert_eq!(stats, 10);
+        }
         assert_eq!(race.persons[chair].friendship, game.persons[chair].friendship);
         assert_eq!(race.progress()?.view().points, game.progress()?.view().points + gain);
-        assert_eq!(race.uma().vital, 57);
+        if day == 49 {
+            assert_eq!(race.base.events.get(&4011), Some(&1));
+        } else {
+            assert_eq!(race.uma().vital, 57);
+        }
         let paid = race.clone();
-        race.run_stage(&RandomTrainer, &mut rng)?;
+        race.run_stage(&trainer, &mut rng)?;
         assert_eq!(race, paid);
     }
     Ok(())
 }
 
 #[test]
-fn failed_debut_keeps_the_known_result_for_retry() -> Result<()> {
-    let mut game = game_for_replay()?;
+fn overflowing_race_fans_fail_before_recording_a_winner() -> Result<()> {
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(12);
     while game.day()? != 12 || game.stage != Stage::Train {
         known_turn(&mut game, &mut rng)?;
         assert!(game.next());
     }
+    game.set_fan_count(12, u32::MAX)?;
     game.apply_root_action(&Action::TargetRace, &mut rng)?;
     assert!(game.next());
-    let mut expected = game.clone();
-    expected.run_fixture_stage(&RandomTrainer, &mut rng)?;
-    let pt = game.uma().skill_pt;
-    // 已知奖励先处理五维，再使技能 Pt 溢出，验证整笔回滚。
-    game.base.uma.skill_pt = i32::MAX;
-    let pending = game.clone();
-    assert!(game.run_fixture_stage(&RandomTrainer, &mut rng).is_err());
-    assert_eq!(game, pending);
-    game.base.uma.skill_pt = pt;
-    game.run_fixture_stage(&RandomTrainer, &mut rng)?;
-    assert_eq!(game, expected);
-    assert_eq!(game.uma().skill_pt - pt, 39);
-    assert_eq!(game.progress()?.view().points, 624);
+    let before = game.clone();
+    assert!(game.run_stage(&RandomTrainer, &mut rng).is_err());
+    assert_eq!(game, before);
     Ok(())
 }
 
 #[test]
-fn failed_review_keeps_the_pending_result_and_random_stream() -> Result<()> {
-    let mut game = game_for_replay()?;
+fn review_rejects_skill_overflow_and_restores_stream_ownership() -> Result<()> {
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(12);
     while game.stage != Stage::Review {
         known_turn(&mut game, &mut rng)?;
         assert!(game.next());
     }
-    game.base.uma.vital = 40;
-    let mut expected = game.clone();
-    expected.run_stage(&RandomTrainer, &mut rng)?;
-    let skill_pt = game.uma().skill_pt;
     game.base.uma.skill_pt = i32::MAX;
-    let pending = game.clone();
-    assert!(game.run_stage(&RandomTrainer, &mut rng).is_err());
-    assert_eq!(game, pending);
-    game.base.uma.skill_pt = skill_pt;
-    game.run_stage(&RandomTrainer, &mut rng)?;
-    assert_eq!(game, expected);
+    let err = game.run_stage(&RandomTrainer, &mut rng).unwrap_err();
+    assert!(err.to_string().contains("技能 Pt 溢出"));
+    assert!(game.base.take_rule_streams().is_ok());
     Ok(())
 }
 
 #[test]
 fn t74_race_crosses_1200_after_scaling() -> Result<()> {
-    let mut game = game_for_replay()?;
+    let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(1);
     while game.day()? != 74 || game.stage != Stage::Train {
         known_turn(&mut game, &mut rng)?;
@@ -477,7 +528,8 @@ fn t74_race_crosses_1200_after_scaling() -> Result<()> {
     let before = game.clone();
     game.apply_root_action(&Action::FinalRace, &mut rng)?;
     assert!(game.next());
-    game.run_fixture_events(74)?;
+    game.run_stage(&RandomTrainer, &mut rng)?;
     assert_eq!(delta(&game, &before), [6, 6, 6, 12, 13, 52]);
+    assert_eq!(game.uma().five_status, [1660, 1442, 1270, 1202, 872]);
     Ok(())
 }

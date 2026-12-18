@@ -1,20 +1,261 @@
-//! 搜索接入示例：引擎 `FlatSearch` + 默认 `Race` 分配
-//!
-//! 剧本只提供两件事：`list_actions` 给出候选、`FlatSearchGame` 实现告诉内核怎么
-//! 建分支 / 执行根动作；采样次数、CRN 配对与显著性淘汰都在引擎。
-//!
-//! 搜索分支不能使用真实对局的未来结果。缺少所需事件或赛果时，示例直接返回错误。
-//!
-//! 纪律：不要把搜索塞进 `Game` 契约；`apply_root_action` 必须与 `run_stage` 内的
-//! 动作结算逐字一致（见仓根 `ARCHITECTURE.md` §5）。
+//! 无人岛全程搜索。建设计划先限宽，RACE 以共同随机数比较同一阶段的候选。
+//! D-ARC 仅读取本局已揭示的决策和当前候选的模拟终局统计。
 
-use anyhow::{Result, anyhow};
-use rand::SeedableRng;
+mod game;
+mod luck;
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result, ensure};
 use rand::rngs::StdRng;
-use umasim::game::Game;
-use umasim::search::{FlatSearch, NoTerminal, SearchConfig, SearchOutput};
+use rand::{RngCore, SeedableRng};
+use umaai_core::gamedata::{EventChoice, EventData};
+use umasim::game::{Game, Trainer};
+use umasim::search::{FlatSearch, RaceFinish, RiskConfig, SearchConfig, SearchScheme};
 
-use crate::game::{Action, IslandGame};
+use self::luck::History;
+use crate::{Action, IslandConfig, IslandGame, IslandSearchConfig, IslandTrainer, IslandValue, Stage};
+
+umasim::define_terminal_record!(
+    /// 一次推演的终局面板。官方评分独立于搜索偏好和失败罚分。
+    IslandTerminal,
+    /// 每个候选的终局观测统计。
+    IslandTerminalStats {
+        speed => { key: "speed", label: "速度", unit: "status" },
+        stamina => { key: "stamina", label: "耐力", unit: "status" },
+        power => { key: "power", label: "力量", unit: "status" },
+        guts => { key: "guts", label: "根性", unit: "status" },
+        wisdom => { key: "wisdom", label: "智力", unit: "status" },
+        pt => { key: "pt", label: "技能 Pt", unit: "pt" },
+        career_failed => { key: "career_failed", label: "育成失败", unit: "flag" },
+        official_score => { key: "official_score", label: "官方评分", unit: "score" },
+    }
+);
+
+impl IslandTerminal {
+    // 引擎的提取回调不可返回 Result，缺表时由采样闭包在归约前拒绝该次推演。
+    fn of(game: &IslandGame) -> Self {
+        let uma = game.uma();
+        let [speed, stamina, power, guts, wisdom] = uma.five_status.map(f64::from);
+        Self {
+            speed,
+            stamina,
+            power,
+            guts,
+            wisdom,
+            pt: uma.total_pt().map_or(f64::NAN, f64::from),
+            career_failed: f64::from(u8::from(game.career_failed())),
+            official_score: uma.calc_score().map_or(f64::NAN, f64::from),
+        }
+    }
+}
+
+/// 以手写基策推演至终局的单局训练员。克隆保留当前历史，后续各自独立推进。
+#[derive(Clone)]
+pub struct IslandSearchTrainer {
+    policy: Arc<Policy>,
+    history: History,
+}
+
+struct Policy {
+    search: FlatSearch<IslandGame>,
+    coarse: FlatSearch<IslandGame>,
+    recheck: Option<FlatSearch<IslandGame>>,
+    scope: IslandSearchConfig,
+    hand: IslandTrainer,
+    value: IslandValue,
+}
+
+struct RiskRequest<'a> {
+    history: &'a History,
+    config: &'a RiskConfig,
+    recheck: &'a FlatSearch<IslandGame>,
+    hand: usize,
+}
+
+impl IslandSearchTrainer {
+    /// 校验剧本参数并构造并行 RACE 搜索器。零预算应直接使用 [`IslandTrainer`]。
+    pub fn new(config: IslandConfig) -> Result<Self> {
+        config.validate()?;
+        let scope = &config.search;
+        let engine = SearchConfig {
+            scheme: SearchScheme::Race,
+            search_n: scope.search_n,
+            max_depth: 0,
+            radical_factor_max: 0.0,
+            pt_favor_rate: scope.pt_favor_rate.unwrap_or(config.trainer.pt_favor_rate),
+            ..SearchConfig::default()
+        };
+        let hand = IslandTrainer::new(config.clone());
+        let build = |settings: SearchConfig| -> Result<_> {
+            ensure!(settings.search_n > 0, "搜索预算必须为正数");
+            ensure!(settings.max_depth == 0, "无人岛搜索要求 max_depth = 0");
+            Ok(FlatSearch::<IslandGame>::new(settings)
+                .with_rollout_trainer(hand.clone())
+                .with_parallel(true)
+                .with_strict_rollout(true))
+        };
+        // 单动作均匀采样不会提前淘汰；复评预算独立于粗筛，关闭 D-ARC 时不创建。
+        let recheck = if scope.darc_enabled {
+            Some(build(SearchConfig {
+                scheme: SearchScheme::Ucb,
+                use_ucb: false,
+                search_n: scope.search_n.min(256),
+                ..engine.clone()
+            })?)
+        } else {
+            None
+        };
+        let policy = Policy {
+            coarse: build(engine.clone().with_search_n(scope.plan_coarse_n))?,
+            search: build(engine)?,
+            recheck,
+            scope: config.search,
+            hand,
+            value: IslandValue::new(config.trainer),
+        };
+        Ok(Self {
+            policy: Arc::new(policy),
+            history: History::new()?,
+        })
+    }
+
+    // 只对建设阶段限宽。纯估值取前 2K，再以每候选 plan_coarse_n 次 RACE 取前 K。
+    fn shortlist(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<Vec<usize>> {
+        let keep = self.policy.scope.plan_coarse_keep;
+        if game.stage() != Stage::Plan.into() || actions.len() <= keep {
+            return Ok((0..actions.len()).collect());
+        }
+        let mut ranked = Vec::with_capacity(actions.len());
+        for (index, action) in actions.iter().enumerate() {
+            ranked.push((index, self.policy.value.score_action(game, action)?));
+        }
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ranked.truncate(keep.saturating_mul(2));
+        let indices: Vec<_> = ranked.iter().map(|&(index, _)| index).collect();
+        let out = run_race(&self.policy.coarse, game, actions, &indices, rng, None)?.output;
+        ensure!(out.action_results.len() == ranked.len(), "粗筛候选与结果不匹配");
+        for ((_, score), result) in ranked.iter_mut().zip(out.action_results) {
+            *score = result.mean();
+        }
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut selected: Vec<_> = ranked.into_iter().take(keep).map(|(index, _)| index).collect();
+        selected.sort_unstable();
+        Ok(selected)
+    }
+
+    fn decide(
+        &self,
+        game: &IslandGame,
+        actions: &[Action],
+        rng: &mut StdRng,
+    ) -> Result<RaceFinish<IslandTerminalStats>> {
+        let indices = self.shortlist(game, actions, rng)?;
+        let policy = &self.policy;
+        let risk = if let Some(recheck) = &policy.recheck {
+            let subset = indices
+                .iter()
+                .map(|&i| actions.get(i).cloned().context("精搜候选下标越界"))
+                .collect::<Result<Vec<_>>>()?;
+            let hand = policy.hand.select_action(game, &subset, rng)?;
+            Some(RiskRequest {
+                history: &self.history,
+                config: &policy.scope.risk,
+                recheck,
+                hand,
+            })
+        } else {
+            None
+        };
+        let mut finished = run_race(&policy.search, game, actions, &indices, rng, risk)?;
+        // 引擎的结果下标属于精搜子集，actions 保留到原动作表的映射。
+        finished.output.actions = indices;
+        Ok(finished)
+    }
+}
+
+fn run_race(
+    search: &FlatSearch<IslandGame>,
+    game: &IslandGame,
+    actions: &[Action],
+    indices: &[usize],
+    rng: &mut StdRng,
+    risk: Option<RiskRequest<'_>>,
+) -> Result<RaceFinish<IslandTerminalStats>> {
+    let primed = search.sample_race_first(game, indices.len(), rng, move |g, i, seed| {
+        let index = *indices.get(i).context("搜索子集下标越界")?;
+        let action = actions.get(index).context("根动作下标越界")?;
+        let outcome = search.simulate_common_extract(g, action, seed, seed, IslandTerminal::of)?;
+        ensure!(
+            outcome.terminal.pt.is_finite() && outcome.terminal.official_score.is_finite(),
+            "无法提取终局评分"
+        );
+        Ok(outcome)
+    })?;
+    match risk {
+        Some(request) => request
+            .history
+            .finish(game, primed, request.hand, request.config, |pick| {
+                let chosen = *indices.get(pick).context("复评子集下标越界")?;
+                reestimate(request.recheck, game, actions, chosen, rng)
+            }),
+        None => primed.finish(None),
+    }
+}
+
+// 只从精搜后的决策流副本派生独立样本。按根动作原下标加盐，精搜子集顺序不影响复评。
+fn recheck_rng(rng: &StdRng, turn: i32, chosen: usize) -> StdRng {
+    let seed = rng.clone().next_u64()
+        ^ 0x9E37_79B9_7F4A_7C15
+        ^ (turn as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (chosen as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    StdRng::seed_from_u64(seed)
+}
+
+fn reestimate(
+    search: &FlatSearch<IslandGame>,
+    game: &IslandGame,
+    actions: &[Action],
+    chosen: usize,
+    rng: &StdRng,
+) -> Result<f64> {
+    let action = actions.get(chosen).context("复评根动作下标越界")?;
+    let mut independent = recheck_rng(rng, game.turn(), chosen);
+    let out = search.search(game, std::slice::from_ref(action), &mut independent, IslandTerminal::of)?;
+    let score = &out.terminal_results.first().context("复评没有终局统计")?.official_score;
+    ensure!(
+        score.count() as usize == search.config().search_n && score.mean().is_finite(),
+        "中选动作复评缺少有效官方评分"
+    );
+    Ok(score.mean())
+}
+
+impl Trainer<IslandGame> for IslandSearchTrainer {
+    fn select_action(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<usize> {
+        if actions.len() == 1 {
+            return Ok(0);
+        }
+        let out = self.decide(game, actions, rng)?.output;
+        out.actions
+            .get(out.best_action_idx)
+            .copied()
+            .context("搜索结果下标越界")
+    }
+
+    fn select_choice(&self, game: &IslandGame, choices: &[Vec<EventChoice>], rng: &mut StdRng) -> Result<usize> {
+        self.policy.hand.select_choice(game, choices, rng)
+    }
+
+    fn select_event_choice(
+        &self,
+        game: &IslandGame,
+        event: &EventData,
+        choices: &[Vec<EventChoice>],
+        rng: &mut StdRng,
+    ) -> Result<usize> {
+        self.policy.hand.select_event_choice(game, event, choices, rng)
+    }
+}
 
 /// 一次最小搜索的结果（示例只暴露决策所需的最小面）
 #[derive(Debug, Clone, PartialEq)]
@@ -29,91 +270,34 @@ pub struct SearchExample {
     pub candidate_means: Vec<f64>,
 }
 
-/// 在给定局面上跑一次搜索（[`SearchConfig::scheme`] 缺省即 `Race`）
+/// 以官方评分对当前决策点做一次 RACE 搜索。种子只初始化搜索决策流。
 ///
-/// seed 只初始化搜索决策流。分支缺少已知结算时向上返回错误，不计入样本。
-/// 调用不改变传入局面。
+/// 沿用传入的每候选预算，禁止截断。单次搜索没有同局运气历史，关闭 D-ARC。
+/// 建设计划使用默认粗筛，未进入精搜的候选样本数和均值记零。
 pub fn search_example(game: &IslandGame, config: SearchConfig, seed: u64) -> Result<SearchExample> {
+    ensure!(config.max_depth == 0, "无人岛搜索要求 max_depth = 0");
+    ensure!(config.scheme == SearchScheme::Race, "无人岛搜索仅支持 Race");
+    let mut settings = IslandConfig::default();
+    settings.search.search_n = config.search_n;
+    settings.search.darc_enabled = false;
+    let trainer = IslandSearchTrainer::new(settings)?;
     let actions = game.list_actions()?;
-    let mut rng = StdRng::seed_from_u64(seed);
-    let out =
-        FlatSearch::<IslandGame>::new(config)
-            .with_strict_rollout(true)
-            .search(game, &actions, &mut rng, |_| NoTerminal)?;
-    summarize(out)
-}
-
-fn summarize(out: SearchOutput<Action>) -> Result<SearchExample> {
-    let best_action = out
-        .actions
-        .get(out.best_action_idx)
-        .cloned()
-        .ok_or_else(|| anyhow!("搜索输出下标越界: {}", out.best_action_idx))?;
+    let out = trainer.decide(game, &actions, &mut StdRng::seed_from_u64(seed))?.output;
+    let best_idx = *out.actions.get(out.best_action_idx).context("搜索结果下标越界")?;
+    let best_action = actions.get(best_idx).cloned().context("根动作下标越界")?;
+    let mut candidate_n = vec![0; actions.len()];
+    let mut candidate_means = vec![0.0; actions.len()];
+    for (index, result) in out.actions.into_iter().zip(out.action_results) {
+        *candidate_n.get_mut(index).context("样本下标越界")? = result.count() as usize;
+        *candidate_means.get_mut(index).context("评分下标越界")? = result.mean();
+    }
     Ok(SearchExample {
         best_action,
-        best_idx: out.best_action_idx,
-        candidate_n: out.action_results.iter().map(|r| r.count() as usize).collect(),
-        candidate_means: out.action_results.iter().map(|r| r.mean()).collect(),
+        best_idx,
+        candidate_n,
+        candidate_means,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use umaai::Config;
-
-    use super::*;
-    use crate::testing;
-    use crate::{FixedEvent, IslandData, KnownEvents, build_game};
-
-    /// Race 搜索返回与候选对齐的统计
-    #[test]
-    fn race_search_returns_aligned_stats() -> Result<()> {
-        let dir = testing::data_dir();
-        umaai_core::Data::init(&dir)?;
-        let cfg = Config::load_from_data_root(&dir, None)?;
-        let data = Arc::new(IslandData::load(testing::data_dir())?);
-        let mut game = build_game(&cfg, data)?;
-        game.set_rule_master(cfg.sim.seed);
-        game.settle_events(
-            1,
-            KnownEvents::Begin {
-                fixed: Some(FixedEvent::Debut),
-                events: Vec::new(),
-            },
-        )?;
-        assert!(game.next());
-        let search_cfg = SearchConfig {
-            search_n: 8,
-            ..SearchConfig::default()
-        };
-        let before = game.clone();
-        // 只检验候选与统计的对应。分数是显式测试值，不运行缺少未来实录的完整对局。
-        let stats = |game: &IslandGame| -> Result<SearchExample> {
-            let actions = game.list_actions()?;
-            let out = FlatSearch::<IslandGame>::new(search_cfg.clone())
-                .with_strict_rollout(true)
-                .search_with(game, &actions, &mut StdRng::seed_from_u64(7), |_, action, _| {
-                    let index = actions
-                        .iter()
-                        .position(|a| a == action)
-                        .ok_or_else(|| anyhow!("候选缺失"))?;
-                    Ok(index as f64)
-                })?;
-            summarize(out)
-        };
-        let example = stats(&game)?;
-        assert_eq!(game, before);
-        game.set_rule_master(cfg.sim.seed.wrapping_add(1));
-        assert_eq!(example, stats(&game)?);
-        assert_eq!(
-            example.candidate_n.len(),
-            example.candidate_means.len(),
-            "候选统计逐项对齐"
-        );
-        assert!(example.candidate_n.iter().all(|n| *n <= 8), "每候选不超过 search_n");
-        assert!(example.best_idx < example.candidate_means.len(), "中选下标落在候选内");
-        Ok(())
-    }
-}
+mod tests;

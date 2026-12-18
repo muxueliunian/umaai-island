@@ -28,7 +28,7 @@ impl HomeCommands {
 }
 
 impl IslandGame {
-    /// 预览合法比赛行动的发展 Pt。预览不会计入建设，结算使用实际输入。
+    /// 预览合法比赛行动的发展 Pt。预览不会计入建设。
     pub fn race_development_preview(&self, action: &Action) -> Result<u16> {
         ensure!(
             matches!(action, Action::TargetRace | Action::FinalRace | Action::Race),
@@ -55,7 +55,6 @@ impl IslandGame {
 
     /// 为当前行动决策点安装可见主页约束。换回合后自动失效。
     pub fn set_home_commands(&mut self, turn: u8, home: HomeCommands) -> Result<()> {
-        self.require_observed()?;
         ensure!(turn == self.day()?, "主页回合不符");
         self.require_decision(turn)?;
         self.home = Some(home);
@@ -97,7 +96,7 @@ impl IslandGame {
         }
         Ok(match action {
             Action::Train(_) => true,
-            Action::Race => timing == Schedule::Optional && self.experiment.is_none(),
+            Action::Race => timing == Schedule::Optional,
             Action::CampOuting => camp(day),
             Action::Clinic => !self.base.is_xiahesu() && !self.base.uma.flags.ill.is_empty(),
             Action::Rest | Action::Outing => !camp(day),
@@ -114,7 +113,7 @@ impl IslandGame {
     fn decision_schedule(&self, day: u8) -> Result<Schedule> {
         let timing = self.race_schedule(day)?;
         if self.construction.is_some() && matches!(timing, Schedule::Target | Schedule::Final) {
-            ensure!(self.has_enough_fans()?, "粉丝数不足，需确认目标赛未报名结果");
+            ensure!(self.has_enough_fans()?, "当前粉丝数不足以参加目标赛");
         }
         Ok(timing)
     }
@@ -157,17 +156,17 @@ mod tests {
     use umasim::trainer::RandomTrainer;
 
     use super::*;
-    use crate::game::replay::game_for_replay;
+    use crate::game::test_game;
 
     #[test]
     fn restrictions_are_local_to_the_visible_turn() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(42);
         while game.day()? != 7 || game.stage != Stage::Train {
             if game.stage == Stage::Train {
-                game.record_turn(game.day()?, if game.day()? < 3 { 0 } else { 60 }, false)?;
+                game.record_action(game.day()?, if game.day()? < 3 { 0 } else { 60 }, false)?;
             } else {
-                game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+                game.run_stage(&RandomTrainer, &mut rng)?;
             }
             assert!(game.next());
         }
@@ -178,7 +177,7 @@ mod tests {
             assert_eq!(game.list_actions()?, [Action::Train(0)]);
             let before = game.clone();
             assert!(game.apply_root_action(&Action::IslandTrain, &mut rng).is_err());
-            assert!(game.record_turn(7, 0, true).is_err());
+            assert!(game.record_action(7, 0, true).is_err());
             assert_eq!(game, before);
         }
         game.set_home_commands(7, HomeCommands::new(&enabled, &[3101], None))?;
@@ -193,9 +192,9 @@ mod tests {
         assert!(game.uma().flags.ill.is_empty());
         assert!(game.list_actions().is_err());
         assert!(game.next());
-        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        game.run_stage(&RandomTrainer, &mut rng)?;
         assert!(game.next());
-        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        game.run_stage(&RandomTrainer, &mut rng)?;
         assert!(game.next());
         assert_eq!(game.day()?, 8);
         assert!(game.set_home_commands(7, HomeCommands::new(&[], &[], None)).is_err());
@@ -218,9 +217,9 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         while game.day()? < 20 || game.stage != Stage::Train {
             if game.stage == Stage::Train {
-                game.record_turn(game.day()?, 0, false)?;
+                game.record_action(game.day()?, 0, false)?;
             } else {
-                game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+                game.run_stage(&RandomTrainer, &mut rng)?;
             }
             assert!(game.next());
         }

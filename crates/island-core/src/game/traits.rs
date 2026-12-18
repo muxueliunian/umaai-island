@@ -1,8 +1,8 @@
-//! 契约 impl（`Game` / `TrainingValueSource` / `FlatSearchGame`）
+//! 游戏契约（`Game` / `TrainingValueSource`）
 //!
 //! 契约 trait 的 impl 必须整体落在同一文件；可拆的只有 inherent `impl`（见 AGENTS.md）。
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail, ensure};
 use rand::Rng;
 use rand::rngs::StdRng;
 use umaai_core::gamedata::{ActionValue, EventData};
@@ -10,10 +10,8 @@ use umasim::game::base::BasePerson;
 use umasim::game::{
     CardTrainingEffect, Game, StageId, SupportCard, Trainer, TrainingBasicTable, TrainingValueSource, Uma,
 };
-use umasim::search::FlatSearchGame;
-use umasim::trainer::RandomTrainer;
 
-use super::{Action, IslandGame, Stage};
+use super::{Action, IslandGame, Stage, TurnOutcome};
 use crate::MAX_TURN;
 
 impl TrainingValueSource for IslandGame {
@@ -50,9 +48,9 @@ impl Game for IslandGame {
 
     fn next(&mut self) -> bool {
         if self.construction.is_none()
-            || self.career_failure().is_some()
-            || (self.stage == Stage::Begin && !self.board_ready)
-            || (self.stage == Stage::End && !self.day().is_ok_and(|d| self.event_progress.end_complete(d)))
+            || self.career_failed()
+            || (self.stage == Stage::Begin && self.outcome == TurnOutcome::Pending)
+            || (self.stage == Stage::End && self.outcome != TurnOutcome::Settled)
         {
             return false;
         }
@@ -62,10 +60,7 @@ impl Game for IslandGame {
             self.turn += 1;
             self.home = None;
             self.races.next_day();
-            self.support_history.next_turn();
-            self.tucker.next_day();
-            self.event_progress.next_day();
-            self.board_ready = false;
+            self.outcome = TurnOutcome::Pending;
             self.stage = Stage::Begin;
             // 新回合：两条引擎流与自持的策略流一起按 `(master, 新回合)` 重新派生（CRN 配对来源）
             self.base.reset_rule_streams();
@@ -77,20 +72,16 @@ impl Game for IslandGame {
     }
 
     fn run_stage<T: Trainer<Self>>(&mut self, trainer: &T, decision: &mut StdRng) -> Result<()> {
-        let Some(mut strategy) = self.strategy else {
-            return Err(anyhow!(
-                "策略流缺失：主种子已注入但策略流未派生，应先调用 set_rule_master"
-            ));
-        };
-        self.stage_body(trainer, decision, &mut strategy)?;
-        self.strategy = Some(strategy);
-        Ok(())
+        ensure!(self.strategy.is_some(), "策略流缺失：应先调用 set_rule_master");
+        self.stage_body(trainer, decision)
     }
 
     fn list_actions(&self) -> Result<Vec<Self::Action>> {
         match self.stage {
             Stage::Plan => {
-                let plans = self.progress()?.plans(&self.data, self.day()?)?;
+                let plans = self
+                    .progress()?
+                    .plans(&self.data, self.day()?, self.rollout_fast_plan)?;
                 Ok(plans.into_iter().map(Action::Plan).collect())
             }
             Stage::Train => self.turn_actions(),
@@ -98,13 +89,22 @@ impl Game for IslandGame {
         }
     }
 
-    fn generate_events(&self, _rng: &mut impl Rng) -> Vec<EventData> {
-        // 岛上事件由对应阶段直接结算，通用事件列表不重复生成。
-        Vec::new()
+    fn generate_events(&self, rng: &mut impl Rng) -> Vec<EventData> {
+        self.begin_events(rng)
     }
 
-    fn apply_event(&mut self, _: &EventData, _: usize, _: &mut impl Rng) -> Result<()> {
-        bail!("通用事件必须通过 settle_events 提供阶段、实际选择与结算结果")
+    fn apply_event(&mut self, event: &EventData, choice: usize, rng: &mut impl Rng) -> Result<()> {
+        self.resolve_event(event, choice, rng)
+    }
+
+    fn on_simulation_end<T: Trainer<Self>>(&mut self, _: &T, _: &mut StdRng) -> Result<()> {
+        // T78 的奖励已在 End 完成。提前失败同样正常停局，但不得补发结局。
+        ensure!(
+            self.career_failed()
+                || (self.turn() == MAX_TURN && self.stage == Stage::End && self.outcome == TurnOutcome::Settled),
+            "模拟在育成结束前中断"
+        );
+        Ok(())
     }
 
     fn persons(&self) -> &[Self::Person] {
@@ -205,46 +205,34 @@ impl Game for IslandGame {
     }
 }
 
-impl FlatSearchGame for IslandGame {
-    /// rollout 基策（模板用契约参考实现；真实剧本换成自己的策略）
-    type RolloutTrainer = RandomTrainer;
-
-    /// 没有 leaf 估值器时声明 `false`：搜索入口会直接拒绝 `max_depth > 0`
-    const SUPPORTS_TRUNCATED_LEAF: bool = false;
-
-    fn default_rollout_trainer() -> Self::RolloutTrainer {
-        RandomTrainer
-    }
-
-    fn apply_root_action(&mut self, action: &Self::Action, _decision: &mut StdRng) -> Result<()> {
-        let mut strategy = self
-            .strategy
-            .ok_or_else(|| anyhow!("策略流缺失：应先调用 set_rule_master"))?;
-        self.apply_action(action, &mut strategy)?;
-        self.strategy = Some(strategy);
-        Ok(())
-    }
-
-    fn fork_for_rollout(&self, rollout_seed: u64) -> Self {
-        // 同种子续跑保留已揭示面板消耗的固定流位置。新种子只影响后续未揭示结果。
-        let mut game = self.clone();
-        if game.rule_master() != Some(rollout_seed) {
-            game.set_rule_master(rollout_seed);
-        }
-        game
-    }
-}
-
 #[cfg(test)]
 mod root_rng_tests {
+    use anyhow::Context;
     use rand::{RngCore, SeedableRng};
+    use umaai_core::gamedata::EventChoice;
+    use umasim::search::FlatSearchGame;
+    use umasim::trainer::RandomTrainer;
 
     use super::*;
-    use crate::{IslandConfig, IslandTrainer};
+
+    struct TrainSpeed;
+
+    impl Trainer<IslandGame> for TrainSpeed {
+        fn select_action(&self, _: &IslandGame, actions: &[Action], _: &mut StdRng) -> Result<usize> {
+            actions
+                .iter()
+                .position(|a| *a == Action::Train(0))
+                .context("缺少速度训练")
+        }
+
+        fn select_choice(&self, _: &IslandGame, _: &[Vec<EventChoice>], _: &mut StdRng) -> Result<usize> {
+            Ok(0)
+        }
+    }
 
     fn training_root() -> Result<IslandGame> {
-        let mut game = crate::game::replay::game_for_replay()?;
-        game.run_fixture_stage(&RandomTrainer, &mut StdRng::seed_from_u64(7))?;
+        let mut game = crate::game::test_game()?;
+        game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(7))?;
         assert!(game.next());
         for person in game.persons_mut() {
             person.is_hint = false;
@@ -270,7 +258,7 @@ mod root_rng_tests {
         let mut root = training_root()?;
         root.uma.max_vital = 100;
         root.uma.vital = 80;
-        let trainer = IslandTrainer::new(IslandConfig::parse("sample_order = [0]", None)?);
+        let trainer = TrainSpeed;
         let mut decision = StdRng::seed_from_u64(7);
         let untouched = decision.clone();
         for action in [Action::Train(0), Action::Rest] {
@@ -282,15 +270,15 @@ mod root_rng_tests {
             assert_eq!(missing, initial);
 
             let mut branch = root.fork_for_rollout(42);
-            branch.strategy.as_mut().unwrap().next_u64();
+            branch.strategy.as_mut().context("分支缺少策略流")?.next_u64();
             let before = branch.strategy;
             let mut live = branch.clone();
             branch.apply_root_action(&action, &mut decision)?;
             if action == Action::Rest {
-                // 普通休息在 End 按已知结果结算，行动本身没有随机消耗。
+                // 普通休息在 End 使用事件流结算，行动本身没有随机消耗。
                 assert_eq!(branch.uma.vital, 80);
                 assert!(branch.next());
-                branch.run_fixture_stage(&trainer, &mut decision)?;
+                branch.run_stage(&trainer, &mut decision)?;
                 assert_eq!(branch.uma.vital, 100);
             } else {
                 live.run_stage(&trainer, &mut decision)?;

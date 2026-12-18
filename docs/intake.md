@@ -72,4 +72,4 @@
 
 [S6 灵感池](../data/hints.json)按本仓普通卡筛选两服 `single_mode_hint_gain`、`skill_data` 和 `support_card_effect_table` 的必要数值。两服共有 466 张，日服另有 69 张。共 4,015 个技能组条目、535 个无条件属性组。卡片内的组号不重新编号。30098 只取无条件行。
 
-[目标赛奖励档](../data/target_races.json)用本仓赛历的角色与游戏回合，关联 `single_mode_route`、`single_mode_route_race`、`single_mode_race_group`、`single_mode_program`、`race_instance`、`race`。只收录可确定唯一奖励属性数的目标赛，出道与公开赛为 3，G2/G3 为 4，G1 为 5。日服覆盖 1,187 / 1,190 个角色与回合组合，台服可确定的 1,029 项与之相符。[缺档明细](stubs.md)按衣装列出。两份表均随本仓程序编译，不会在运行时访问数据库。
+历史目标赛奖励档（`target_races.json`，已移除）用本仓赛历的角色与游戏回合，关联 `single_mode_route`、`single_mode_route_race`、`single_mode_race_group`、`single_mode_program`、`race_instance`、`race`。只收录可确定唯一奖励属性数的目标赛，出道与公开赛为 3，G2/G3 为 4，G1 为 5。日服覆盖 1,187 / 1,190 个角色与回合组合，台服可确定的 1,029 项与之相符。当前报名与赛奖改用[通用前向规则](stubs.md)。

@@ -4,13 +4,18 @@ use anyhow::{Context, Result, ensure};
 
 use super::IslandGame;
 
-/// 按单层正增量换算跨 1200 的部分，返回封顶后的引擎原值。起点越界或增量为负时返回错误。
-pub(super) fn apply_layer(before: i32, limit: i32, gain: i32) -> Result<i32> {
-    ensure!((0..=limit).contains(&before) && gain >= 0, "属性或上限越界");
-    let below = gain.min((1200 - before).max(0));
-    let above = gain - below;
-    let over = if above > 0 { (above / 2).max(1) * 2 } else { 0 };
-    Ok(before.saturating_add(below).saturating_add(over).min(limit))
+/// 单层正增量跨 1200 后折半，负增量直接扣原值。封顶后超过 1200 的原值向下归偶。
+pub(crate) fn apply_layer(before: i32, limit: i32, gain: i32) -> Result<i32> {
+    ensure!((0..=limit).contains(&before), "属性或上限越界");
+    let after = if gain <= 0 {
+        before.saturating_add(gain).max(0)
+    } else {
+        let below = gain.min((1200 - before).max(0));
+        let above = gain - below;
+        let over = if above > 0 { (above / 2).max(1) * 2 } else { 0 };
+        before.saturating_add(below).saturating_add(over).min(limit)
+    };
+    Ok(if after > 1200 { after - after % 2 } else { after })
 }
 
 impl IslandGame {
@@ -25,6 +30,26 @@ impl IslandGame {
         ensure!(gain[5] >= 0, "事件奖励的技能 Pt 不能为负");
         uma.five_status = next;
         uma.skill_pt = pt;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn losses_and_odd_limits_keep_only_visible_points() -> Result<()> {
+        for (before, gain, expected) in [
+            (3, -5, 0),
+            (1199, 5, 1204),
+            (1200, 1, 1202),
+            (1202, -5, 1197),
+            (1210, -5, 1204),
+            (1210, 21, 1220),
+        ] {
+            assert_eq!(apply_layer(before, 1221, gain)?, expected);
+        }
         Ok(())
     }
 }

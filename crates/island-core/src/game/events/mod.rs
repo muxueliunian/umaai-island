@@ -1,249 +1,89 @@
-//! 合并行动后的各笔独立奖励。行动结果与事件结果分属策略流和事件流。
+//! 面板生成前、行动后和评价会的剧本奖励与待处理事件。
 
 mod effects;
-mod experiment;
-#[cfg(test)]
-mod fixture;
 mod hints;
-mod known;
 mod race;
 #[cfg(test)]
 mod tests;
 mod tucker;
 
-use std::collections::BTreeMap;
-use std::num::{NonZeroU8, NonZeroU32};
-
 use anyhow::{Context, Result, bail, ensure};
 use rand::Rng;
+use umaai_core::{Data, Ill};
+use umasim::game::{BaseAction, Game, PersonType};
 
 use super::racing::Entry;
-use super::{Action, IslandGame};
-pub use effects::EventEffects;
-pub(super) use experiment::Trial;
-pub use experiment::{Experiment, RaceComparison};
+use super::{Action, IslandGame, apply_layer};
+use crate::data::Assessment;
 pub use hints::HintLedger;
-pub(super) use hints::{HintDraw, HintInput};
-pub use known::{ActionOutcome, EventChoice, EventSource, FixedEvent, KnownEvent, KnownEvents, RaceResult};
 pub(super) use tucker::Tucker;
-pub use tucker::{TuckerCheck, TuckerRepeat, TuckerReport};
 
+/// 每回合只有一次行动，行动结果保留到 End 结算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AfterAction {
+pub(super) enum TurnOutcome {
+    Pending,
+    Ready,
     Training { ordinary: Option<u8> },
     Rest,
     CampOuting,
     Outing,
     Injury { train: usize, severe: bool },
     Race(Entry),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct EventProgress {
-    // 同一回合只有一种行动结果。保留至换日，结算完成单独由 last_end 判断。
-    action: Option<AfterAction>,
-    last_end: u8,
-    great_reviews: u8,
-    // 一项剧情的次数和上限绑定来源。不能靠换选项或省略上限绕过。
-    counts: BTreeMap<(u32, Option<usize>), (u8, Option<NonZeroU8>)>,
-    chains: BTreeMap<(usize, NonZeroU32), u8>,
-    unique: Option<(NonZeroU32, NonZeroU8)>,
-}
-
-impl EventProgress {
-    pub(super) fn end_complete(&self, day: u8) -> bool {
-        self.last_end == day
-    }
-
-    fn queue(&mut self, action: AfterAction) -> Result<()> {
-        ensure!(self.action.is_none(), "本回合已经登记了行动结果");
-        self.action = Some(action);
-        Ok(())
-    }
-
-    pub(super) fn complete_end(&mut self, day: u8) -> Result<()> {
-        ensure!(day > self.last_end, "T{day} 之前已经完成了本回合或更晚的结算");
-        self.last_end = day;
-        Ok(())
-    }
-
-    fn eligible_story(&self, id: u32, slot: Option<usize>, chain: Option<(NonZeroU32, NonZeroU8)>) -> bool {
-        if self.counts.contains_key(&(id, slot)) {
-            return false;
-        }
-        match chain {
-            Some((series, step)) => slot.is_some_and(|index| {
-                let previous = self.chains.get(&(index, series)).copied().unwrap_or(0);
-                previous == step.get() - 1
-            }),
-            None => true,
-        }
-    }
-
-    fn record_review(&mut self, period: u8, result: u8) -> bool {
-        if result != 2 {
-            return false;
-        }
-        self.great_reviews += 1;
-        matches!(period, 2 | 4)
-    }
-
-    pub(super) fn next_day(&mut self) {
-        self.action = None;
-    }
-
-    pub(super) fn great_reviews(&self) -> u8 {
-        self.great_reviews
-    }
+    Settled,
 }
 
 impl IslandGame {
-    pub(super) fn race_entered(&self) -> bool {
-        matches!(self.event_progress.action, Some(AfterAction::Race(_)))
-    }
-
-    pub(super) fn note_training(&mut self, action: &Action) -> Result<()> {
-        // last_train 会保留上一次普通训练，不能用来推断本回合能否加练。
-        let ordinary = match *action {
-            Action::Train(axis @ 0..=4) if !super::schedule::camp(self.day()?) => Some(axis),
-            Action::Train(0..=4) | Action::IslandTrain => None,
-            _ => bail!("成功训练来源无效"),
-        };
-        self.event_progress.queue(AfterAction::Training { ordinary })
-    }
-
-    pub(super) fn begin_stories(
-        &mut self,
-        day: u8,
-        batch: Option<KnownEvents>,
-        rng: &mut impl Rng,
-        hints: &mut HintInput<'_>,
-    ) -> Result<()> {
-        let (fixed, recorded) = match batch {
-            Some(KnownEvents::Begin { fixed, events }) => (fixed, Some(events)),
-            None if self.experiment.is_some() => (self.experiment_fixed(day)?, None),
-            _ => bail!("T{day} 缺少 Begin 事件实录，需用 settle_events 显式提供结果"),
-        };
-        if self.progress_mut()?.begin(day)? {
-            self.award_support_hint(rng, hints)?;
-        }
-        self.apply_fixed(day, fixed)?;
-        if matches!(day, 31 | 55) {
-            self.update_race_filter()?;
-        }
+    pub(super) fn before_panel(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
         self.begin_tucker(day, rng)?;
-        if let Some(events) = recorded {
-            self.apply_known_events(day, &events)?;
-        } else {
-            self.experiment_stories(day, rng)?;
+        if self.progress_mut()?.begin(day)? {
+            self.award_support_hint(rng)?;
         }
         Ok(())
     }
 
-    pub(super) fn end_events(
-        &mut self,
-        day: u8,
-        batch: Option<KnownEvents>,
-        rng: &mut impl Rng,
-        hints: &mut HintInput<'_>,
-    ) -> Result<()> {
-        let (outcome, events) = match batch {
-            Some(KnownEvents::End { outcome, events }) => (outcome, events),
-            None if self.experiment.is_some() => self.experiment_action(day, rng)?,
-            _ => bail!("T{day} 缺少 End 事件实录，需用 settle_events 显式提供结果"),
-        };
-        // 赛前角色剧情可以改变赛奖的起始属性，不能推迟到比赛入账后。
-        let mut pre = 0;
-        for (index, event) in events.iter().enumerate() {
-            if event.before_race()? {
-                ensure!(index == pre && self.race_entered(), "赛前剧情必须置于比赛奖励前");
-                pre += 1;
-            }
-        }
-        self.apply_known_events(day, &events[..pre])?;
-        let events = &events[pre..];
-        if let Some(event) = self.event_progress.action {
-            self.after_action(event, outcome)?;
-        } else {
-            ensure!(outcome.is_none(), "当前行动无待结算的结果");
-        }
-        // 赛后记者在建设或剧本结局之前。角色结局只在剧本和塔克之后。
-        let mut early = 0;
-        for (index, event) in events.iter().enumerate() {
-            if event.after_race()? {
-                ensure!(index == early && self.race_entered(), "赛后剧情顺序有误或缺少比赛");
-                early += 1;
-            }
-        }
-        let late = events
-            .iter()
-            .rev()
-            .take_while(|e| e.source == EventSource::Ending)
-            .count();
-        ensure!(late <= 1, "角色结局重复");
-        ensure!(late == 0 || (day == 78 && self.race_entered()), "尚未到育成马结局");
-        let middle = &events[early..events.len() - late];
-        ensure!(
-            middle
-                .iter()
-                .all(|e| !matches!(e.source, EventSource::Reporter | EventSource::Ending)),
-            "赛后记者或育成马结局顺序有误"
-        );
-        if self.career_failure().is_some() {
-            ensure!(
-                late == 0 && !events.iter().any(|e| e.source == EventSource::Reporter),
-                "失败不能发放结局奖励"
-            );
-        }
-        self.apply_known_events(day, &events[..early])?;
-        if self.race_entered() {
-            self.credit_finish(day)?;
-        }
-        if self.career_failure().is_some() {
-            self.apply_known_events(day, middle)?;
-            return Ok(());
-        }
+    pub(super) fn end_events(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
+        self.after_action(rng)?;
         if self.progress_mut()?.end(day)? {
-            // 即使本次节点不足以支付下一项建设，仍有建设事件。
-            self.award_support_hint(rng, hints)?;
+            self.award_support_hint(rng)?;
         }
         for slot in std::mem::take(&mut self.pending_hints) {
-            self.award_training_hint(slot, rng, hints)?;
+            self.award_training_hint(slot, rng)?;
         }
         self.finish_tucker_training(rng)?;
-        self.apply_known_events(day, middle)?;
-        if self.experiment.is_some() {
-            self.experiment_followups(day, rng)?;
-        }
-        self.check_race_deadline(day)?;
-        if self.career_failure().is_some() {
-            return Ok(());
-        }
         match day {
-            // 编入塔克的离线局选她的链接技能，赠券在本回合 Begin 已处理。
-            65 => self.add_skill_hint(20046, 2, 1)?,
-            78 if self.race_entered() => {
+            49 => self
+                .base
+                .unresolved_events
+                .push(Data::get()?.system_event("ticket")?.clone()),
+            65 if self.base.friend.card_id.is_some() => self.add_skill_hint(20046, 2, 1)?,
+            78 => {
+                ensure!(self.race_entered(), "T78 缺少决赛");
                 self.scenario_ending()?;
                 self.finish_tucker()?;
-                self.apply_known_events(day, &events[events.len() - late..])?;
+                self.base
+                    .unresolved_events
+                    .push(Data::get()?.system_event("ending")?.clone());
             }
             _ => {}
         }
-        Ok(())
+        self.check_race_deadline(day)
     }
 
-    pub(super) fn review_events(&mut self, rng: &mut impl Rng, hints: &mut HintInput<'_>) -> Result<(u8, u8)> {
+    pub(super) fn review_events(&mut self, rng: &mut impl Rng) -> Result<Assessment> {
         let assessment = self.progress_mut()?.review()?;
         let (period, result) = (assessment.period, assessment.result);
         let great = result == 2;
         let uma = &mut self.base.uma;
         uma.vital = (uma.vital + i32::from(assessment.recovery)).min(uma.max_vital);
         self.review_bonus(period, great)?;
-        self.award_support_hint(rng, hints)?;
-        if self.event_progress.record_review(period, result) {
-            self.review_levels += 1;
+        self.award_support_hint(rng)?;
+        if great {
+            self.great_reviews += 1;
+            if matches!(period, 2 | 4) {
+                self.review_levels += 1;
+            }
         }
-        Ok((period, result))
+        Ok(assessment)
     }
 
     // 只含固定部分。支援卡灵感和理事长牵绊各走自己的入口。
@@ -268,7 +108,7 @@ impl IslandGame {
             self.progress()?.last_result().is_some_and(|v| v.0 == 5),
             "缺少第五次评价"
         );
-        if self.event_progress.great_reviews == 5 {
+        if self.great_reviews == 5 {
             self.award_stats([55, 55, 55, 55, 55, 540])?;
             self.add_skill_hint(21036, 2, 1)
         } else {
@@ -277,28 +117,38 @@ impl IslandGame {
         }
     }
 
-    pub(super) fn queue_recovery(&mut self, action: &Action) -> Result<()> {
-        let pending = match action {
-            Action::Rest => AfterAction::Rest,
-            Action::CampOuting => AfterAction::CampOuting,
-            Action::Outing => AfterAction::Outing,
-            _ => bail!("不是休息或外出指令"),
-        };
-        self.record_action(self.day()?, 0, false)?;
-        self.event_progress.queue(pending)
+    pub(super) fn race_entered(&self) -> bool {
+        matches!(self.outcome, TurnOutcome::Race(_))
     }
 
     pub(super) fn enter_race(&mut self, action: &Action) -> Result<()> {
         let day = self.day()?;
         let entry = self.prepare_entry(day, action)?;
-        if self.experiment.is_some() {
-            self.check_experiment_entry(day, entry)?;
-        }
-        // 此时只登记参赛。收到实际名次后才更新获胜记录。
         self.record_action(day, 0, false)?;
-        // 赛前粉丝数不能充当赛后的实际人数。
-        self.fans = None;
-        self.event_progress.queue(AfterAction::Race(entry))
+        self.outcome = TurnOutcome::Race(entry);
+        Ok(())
+    }
+
+    pub(super) fn queue_recovery(&mut self, action: &Action) -> Result<()> {
+        let pending = match action {
+            Action::Rest => TurnOutcome::Rest,
+            Action::CampOuting => TurnOutcome::CampOuting,
+            Action::Outing => TurnOutcome::Outing,
+            _ => bail!("不是休息或外出指令"),
+        };
+        self.record_action(self.day()?, 0, false)?;
+        self.outcome = pending;
+        Ok(())
+    }
+
+    pub(super) fn note_training(&mut self, action: &Action) -> Result<()> {
+        let ordinary = match *action {
+            Action::Train(axis @ 0..=4) if !super::schedule::camp(self.day()?) => Some(axis),
+            Action::Train(0..=4) | Action::IslandTrain => None,
+            _ => bail!("成功训练来源无效"),
+        };
+        self.outcome = TurnOutcome::Training { ordinary };
+        Ok(())
     }
 
     /// 失败率以行动前面板为准。智力失败的体力收益已在行动本身处理。
@@ -307,52 +157,62 @@ impl IslandGame {
             bail!("失败训练格无效");
         };
         if *slot != 4 {
-            self.event_progress.queue(AfterAction::Injury {
+            self.outcome = TurnOutcome::Injury {
                 train: usize::from(*slot),
                 severe: rate >= 30,
-            })?;
+            };
         }
         Ok(())
     }
 
-    fn after_action(&mut self, event: AfterAction, outcome: Option<ActionOutcome>) -> Result<()> {
-        match (event, outcome) {
-            (AfterAction::Training { .. }, None) => Ok(()),
-            (AfterAction::Training { .. }, Some(_)) => bail!("成功训练没有待补录的行动结果"),
-            (AfterAction::Rest, Some(ActionOutcome::Rest { effects }))
-            | (AfterAction::Outing, Some(ActionOutcome::Outing { effects })) => self.apply_effects(&effects),
-            (AfterAction::CampOuting, None) => {
+    fn after_action(&mut self, rng: &mut impl Rng) -> Result<()> {
+        match self.outcome {
+            TurnOutcome::Rest => BaseAction::do_sleep(&mut self.base, rng)?,
+            TurnOutcome::Outing => BaseAction::do_normal_outing(&mut self.base, rng)?,
+            TurnOutcome::CampOuting => {
                 let uma = &mut self.base.uma;
                 uma.vital = (uma.vital + 40).min(uma.max_vital);
                 uma.add_motivation(1);
-                Ok(())
             }
-            (AfterAction::Race(entry), Some(ActionOutcome::Race { result })) => self.finish_race(entry, result),
-            (AfterAction::Race(_), _) => bail!("参赛后缺少真实赛果、奖励或粉丝数"),
-            (AfterAction::Injury { train, severe }, result) => {
+            TurnOutcome::Race(entry) => self.finish_race(entry)?,
+            TurnOutcome::Injury { train, severe } => {
                 let uma = &mut self.base.uma;
                 let mut losses = [0; 5];
-                losses[train] = if severe { 10 } else { 5 };
-                match (severe, result) {
-                    (true, Some(ActionOutcome::SevereInjury { extra: [a, b] })) => {
-                        ensure!(a < 5 && b < 5 && a != b, "重伤须提供不同的两项额外损失");
-                        losses[usize::from(a)] += 10;
-                        losses[usize::from(b)] += 10;
-                        uma.vital = (uma.vital + 10).min(uma.max_vital);
+                *losses.get_mut(train).context("失败训练格越界")? = if severe { 10 } else { 5 };
+                if severe {
+                    for index in rand::seq::index::sample(rng, 5, 2).iter() {
+                        losses[index] += 10;
                     }
-                    (false, None) => {}
-                    (true, _) => bail!("重伤缺少额外损失的两项属性"),
-                    (false, _) => bail!("轻伤不能附加其他结算结果"),
+                    uma.vital = (uma.vital + 10).min(uma.max_vital);
+                    if uma.flags.lucky_count > 0 {
+                        uma.flags.lucky_count -= 1;
+                    } else {
+                        uma.flags.bad_trainer = true;
+                        uma.flags.ill.insert(Ill::BAD_TRAINER);
+                    }
                 }
-                for (value, loss) in uma.five_status.iter_mut().zip(losses) {
-                    *value = (*value - loss).max(0);
+                for (i, loss) in losses.into_iter().enumerate() {
+                    uma.five_status[i] = apply_layer(uma.five_status[i], uma.five_status_limit[i], -loss)?;
                 }
                 uma.add_motivation(if severe { -2 } else { -1 });
-                Ok(())
             }
-            (AfterAction::Rest, _) => bail!("缺少本次休息的实际结果"),
-            (AfterAction::Outing, _) => bail!("缺少普通外出的实际结果"),
-            _ => bail!("已提供的行动结果与本次行动不符"),
+            TurnOutcome::Training { ordinary: Some(axis) } => {
+                let data = Data::get()?;
+                if rng.random_bool(data.event_prob("extra_train")?) {
+                    let mut event = data.system_event("extra_train")?.clone();
+                    event.person_index = self.person_index_of_type(PersonType::Yayoi).map(|slot| slot as i32);
+                    let choice = event
+                        .choices
+                        .first_mut()
+                        .and_then(|group| group.first_mut())
+                        .context("缺少加练选项")?;
+                    choice.value.status_pt[usize::from(axis)] = 5;
+                    self.base.unresolved_events.push(event);
+                }
+            }
+            TurnOutcome::Ready | TurnOutcome::Training { ordinary: None } => {}
+            _ => bail!("行动结果未就绪或已结算"),
         }
+        Ok(())
     }
 }

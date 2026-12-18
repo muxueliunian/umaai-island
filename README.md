@@ -2,37 +2,29 @@
 
 赛马娘「無人島へようこそ -DESIGN YOUR ISLAND-」的独立 Rust 剧本仓。游戏协议使用 `scenarioId = 11`，本仓标识为 `island`。通用模拟和搜索来自 [umaai-next](https://github.com/umaai-project/umaai-next)。
 
-**已用台服六卡实录从开局连续核对至 T78。** [P5 连续验算](docs/p5-validation.md)记录开局、每次行动、评价和终局的核对范围。 [P1–P4 分项验收](docs/simulator-validation.md)覆盖支援卡条件、塔克判定、通用剧情和实际赛果。缺少关键输入时会停在相应阶段。在线入口只能读取通用帧，尚不能给出实战建议。
-
-## 开发入口
-
-| 需要了解 | 文档 |
-|---|---|
-| 一期计划从提交到发券的过程 | [无人岛机制](docs/mechanism.md) |
-| 哪些结论已有实录，哪里需要补样本 | [证据与待确认项](docs/intake.md) |
-| 模拟、搜索与在线还原的分工 | [架构](ARCHITECTURE.md) · [引擎接入决策](docs/adr/已采纳/0001-已采纳-独立剧本仓与引擎边界.md) |
-| 录入事件、比赛与查看验收边界 | [模拟器分项验收](docs/simulator-validation.md) · [机制证据](docs/simulator-audit.md) |
-| 验算完整实录、复查下一阶段选型 | [P5 单独验收](docs/p5-validation.md) · [P6、P7 与 S8 调研](docs/next-research.md) |
-| 距离实机建议还有哪些工作 | [与午式骏大祭的进度对照](docs/matsuri-comparison.md) |
-| 当前任务与验收 | [开发计划](docs/dev_plan.md) · [验收说明](docs/tests_overview.md) · [S6 专项与二期对照](docs/s6-validation.md) |
-| 领域词汇 | [术语表](GLOSSARY.md) |
+默认使用日服规则，支持带塔克和无塔克卡组。离线局从 T1 自动生成事件、赛果和建设奖励。通过生涯目标后可跑到 T78，错过目标或未满足限期则提前结束。[98 局前向集成测试](docs/tests_overview.md)覆盖了卡表中的 563 张卡，未穷举组合。比赛按头名模拟，粉丝和部分支援效果采用[近似规则](docs/stubs.md)。目前没有实机准确率结论。
 
 ## 本地运行
 
 在仓根使用 PowerShell 7。首次从已有提交的仓库检出后，先运行 `git submodule update --init --recursive`。Rust 版本和组件由 [rust-toolchain.toml](rust-toolchain.toml) 指定。以下命令使用本机已有的依赖缓存。
 
 ```powershell
-cargo test --offline --locked --release -p island-core game::replay
-cargo run --offline --locked --release --bin island -- --help
-cargo run --offline --locked --release --bin island -- replay tests/fixtures/continuous/dec17.json
-cargo run --offline --locked --release --bin island -- manual
-cargo run --offline --locked --release --bin island -- online --root tests/fixtures/replay
+cargo test --workspace --offline --locked --release
+cargo build --release --offline --locked -p island-cli --bin island
+./target/release/island.exe island
+./target/release/island.exe random
+./target/release/island.exe search --seed 7
+./target/release/island.exe manual
+./target/release/island.exe online --root tests/fixtures/replay
+cargo run --release --offline --locked -p island-sim --bin compare-plans -- --seed 42 --runs 5
 ```
 
-`island replay` 默认验算到 T78，追加 `--through 12` 可只核对首期和二期计划。`island manual` 在 Begin 和 End 分别读取一行已知结果。T1 只有登场时输入 `{"phase":"begin","fixed":{"kind":"debut"},"events":[]}`。命令、例子和必填字段见[录入说明](docs/simulator-validation.md)。`island online --root <目录>` 仅验证通用帧。自动、随机、搜索和二期配对入口缺少通用事件源，会在 T1 停止。
+- `island` 使用启发式基策，`random` 随机选择，`search` 全程使用 RACE。三者的 `--seed` 同时初始化规则流和决策流。`search --search-n 32` 指定搜索预算，`--search-n 0` 使用基策，`--no-darc` 关闭风险重排。`manual` 在决策点交互，无需逐行录入事件。
+- `compare-plans` 用共同随机数比较三份二期建设计划，统计 T24 的建设结果，续跑到 T78 输出终局。
+- `online` 在指定根目录（默认当前目录）检测插件目录。有插件目录时实时监听，50 ms 超时后继续等待。否则读取文件流，读尽即退出。通用帧缺少完整建设状态，无法据此提供实战建议。本次未修改插件。
 
-[剧本配置](data/island_config.toml)控制塔克事件概率、选项、临时擅长率和已学技能数。静态资产、赛历与目标表的加载方式见[架构](ARCHITECTURE.md)。`island-ai` 发布入口目前只支持版本查询。
+## 开发入口
 
-## 下一步
+[架构](ARCHITECTURE.md)说明主循环和搜索如何共用状态。[剧本配置](data/island_config.toml)控制估值权重、搜索预算、风险参数、塔克事件概率、外出选择、临时擅长率和已学技能数。查规则见[机制](docs/mechanism.md)与[术语](GLOSSARY.md)，查验证范围见[验收说明](docs/tests_overview.md)。
 
-[后续工作](docs/dev_plan.md)先确定在不读取未来实录的条件下，如何处理未知剧情和赛果。S7、云端 GA 和搜索实验均未启动。保留 RACE + D-ARC 作为候选基线。
+[阶段二计划](docs/dev_plan.md)列出建设计划剪枝、基策、估值和搜索接口。历史实录验算保留在[文档索引](docs/README.md)，旧的 `replay`、`frames`、`experiment`、`race-check` 命令已移除。

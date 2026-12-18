@@ -7,10 +7,10 @@ use umasim::search::FlatSearchGame;
 use umasim::trainer::RandomTrainer;
 
 use super::*;
-use crate::game::replay::game_for_replay;
+use crate::game::test_game;
 
 fn start(deck: &[u32]) -> Result<IslandGame> {
-    let fixture = game_for_replay()?;
+    let fixture = test_game()?;
     let mut game = IslandGame::newgame(
         102902,
         deck,
@@ -24,7 +24,7 @@ fn start(deck: &[u32]) -> Result<IslandGame> {
 
 fn first_panel(deck: &[u32]) -> Result<IslandGame> {
     let mut game = start(deck)?;
-    game.run_fixture_stage(&RandomTrainer, &mut StdRng::seed_from_u64(1))?;
+    game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(1))?;
     assert!(game.next());
     game.reset_distribution();
     game.base.uma.vital = 15;
@@ -48,7 +48,7 @@ fn starting_bond_reaches_each_support_once_and_not_staff() -> Result<()> {
     assert_eq!(game.persons[4].friendship, 0);
     assert_eq!(game.persons[5].friendship, 0);
     game.use_taiwan_training()?;
-    game.run_fixture_stage(&RandomTrainer, &mut StdRng::seed_from_u64(2))?;
+    game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(2))?;
     assert_eq!(game.persons[0].friendship, 20);
     let no_bonus = start(&[302574, 300194])?;
     assert_eq!(no_bonus.persons[0].friendship, SupportCard::new(302574)?.friendship);
@@ -56,32 +56,21 @@ fn starting_bond_reaches_each_support_once_and_not_staff() -> Result<()> {
 }
 
 #[test]
-fn failure_card_requires_a_consistent_observed_rate_for_this_turn() -> Result<()> {
+fn failure_card_uses_the_calculated_rate_in_rollouts() -> Result<()> {
     let mut game = first_panel(&[301084, 302574])?;
     game.base.distribution[0] = vec![0];
     let train = Action::Train(0);
     let saved = game.clone();
-    assert!(game.training_preview(&train).unwrap_err().to_string().contains("30108"));
-    assert!(game.set_observed_failure_rate(2, 0, 0).is_err());
-    assert!(game.set_observed_failure_rate(1, 4, 0).is_err());
-    assert!(game.set_observed_failure_rate(1, 0, 101).is_err());
-    assert!(game.set_observed_failure_rate(1, 0, 1).is_err());
+    let rate = game.training_preview(&train)?.failure_rate;
+    assert!(rate > 0 && rate < 100);
+    assert_eq!(game.fork_for_rollout(7).training_preview(&train)?.failure_rate, rate);
     assert_eq!(game, saved);
-    game.set_observed_failure_rate(1, 0, 0)?;
-    game.set_observed_failure_rate(1, 0, 0)?;
-    let ready = game.clone();
-    assert!(game.set_observed_failure_rate(1, 0, 1).is_err());
-    assert!(
-        game.settle_training(&train, false, &mut StdRng::seed_from_u64(1))
-            .is_err()
-    );
+    game.base.uma.vital = 100;
     assert_eq!(game.training_preview(&train)?.failure_rate, 0);
-    assert_eq!(game.fork_for_rollout(7).training_preview(&train)?.failure_rate, 0);
-    assert_eq!(game, ready);
     game.apply_root_action(&train, &mut StdRng::seed_from_u64(3))?;
     assert_eq!(game.train_level_count[0], 1);
     assert!(game.next());
-    game.run_fixture_stage(&RandomTrainer, &mut StdRng::seed_from_u64(4))?;
+    game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(4))?;
     assert!(game.next());
     assert_eq!(game.day()?, 2);
     assert_eq!(game.support_history, SupportHistory::default());
@@ -89,35 +78,34 @@ fn failure_card_requires_a_consistent_observed_rate_for_this_turn() -> Result<()
 }
 
 #[test]
-fn observed_certain_failure_rejects_a_success_without_mutation() -> Result<()> {
+fn certain_failure_never_grants_success_rewards() -> Result<()> {
     let mut game = first_panel(&[301084, 302574])?;
     game.base.distribution[0] = vec![0];
     game.base.uma.vital = 0;
     game.base.uma.flags.bad_trainer = true;
-    game.set_observed_failure_rate(1, 0, 100)?;
     let train = Action::Train(0);
     assert_eq!(game.training_preview(&train)?.failure_rate, 100);
     let before = game.clone();
-    assert!(
-        game.settle_training(&train, true, &mut StdRng::seed_from_u64(1))
-            .is_err()
-    );
-    assert_eq!(game, before);
+    game.roll_training(&train, &mut StdRng::seed_from_u64(1))?;
+    assert_eq!(game.base.uma.five_status, before.base.uma.five_status);
+    assert_eq!(game.base.uma.skill_pt, before.base.uma.skill_pt);
+    assert_eq!(game.persons, before.persons);
+    assert_eq!(game.train_level_count, before.train_level_count);
     Ok(())
 }
 
 #[test]
-fn fan_card_requires_fans_and_respects_the_cap() -> Result<()> {
+fn fan_card_defaults_to_zero_and_respects_the_cap() -> Result<()> {
     let mut game = first_panel(&[300864, 302574])?;
     game.base.distribution[0] = vec![0];
     let train = Action::Train(0);
-    assert!(game.training_preview(&train).is_err());
     assert!(game.set_fan_count(2, 100).is_err());
-    assert_eq!(game.view().fans, None);
-    game.set_fan_count(1, 0)?;
+    game.fans = None;
     let initial = game.training_preview(&train)?;
-    game.set_fan_count(1, 9_999)?;
-    assert_eq!(initial, game.training_preview(&train)?);
+    for fans in [0, 9_999] {
+        game.set_fan_count(1, fans)?;
+        assert_eq!(initial, game.training_preview(&train)?);
+    }
     game.set_fan_count(1, 200_000)?;
     let high = game.training_preview(&train)?;
     assert!(high.lower[0] > initial.lower[0]);
@@ -126,6 +114,7 @@ fn fan_card_requires_fans_and_respects_the_cap() -> Result<()> {
     assert_eq!(high, game.training_preview(&train)?);
     game.settle_training(&train, true, &mut StdRng::seed_from_u64(8))?;
     assert!(game.set_fan_count(1, 0).is_err());
+    assert_eq!(game.fans, Some(999_999));
     Ok(())
 }
 
@@ -143,14 +132,14 @@ fn friendship_stack_is_per_card_and_changes_only_after_success() -> Result<()> {
     let action = Action::Train(4);
     assert_eq!(game.training_preview(&action)?, game.training_preview(&action)?);
     let mut failed = game.clone();
-    assert!(failed.settle_training(&action, false, &mut rng).is_err());
-    assert_eq!(failed, before);
+    failed.settle_training(&action, false, &mut rng)?;
+    assert_eq!(failed.support_history, before.support_history);
+    assert_eq!(failed.persons, before.persons);
     let mut shared = game.clone();
     shared.base.distribution[3] = vec![0, 1];
     shared.base.distribution[4].clear();
-    let snapshot = shared.clone();
-    assert!(shared.settle_training(&Action::Train(3), true, &mut rng).is_err());
-    assert_eq!(shared, snapshot);
+    shared.settle_training(&Action::Train(3), true, &mut rng)?;
+    assert_eq!(shared.support_history.friend_counts, [0, 1, 0, 0, 0, 0]);
     let mut branch = game.fork_for_rollout(14);
     branch.settle_training(&action, true, &mut rng)?;
     assert_eq!(branch.support_history.friend_counts, [1, 0, 0, 0, 0, 0]);

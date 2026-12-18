@@ -4,8 +4,7 @@ use umasim::game::Game;
 use umasim::trainer::RandomTrainer;
 
 use super::*;
-use crate::game::replay::game_for_replay;
-use crate::game::{ActionOutcome, EventEffects, FixedEvent, KnownEvents, RaceResult};
+use crate::game::test_game;
 
 // 跳过待测区间前的行动，只登记建设和已到期的粉丝数。待测比赛走报名及 End 实结。
 fn advance(game: &mut IslandGame, day: u8, stage: Stage) -> Result<()> {
@@ -17,9 +16,9 @@ fn advance(game: &mut IslandGame, day: u8, stage: Stage) -> Result<()> {
             if let Some(Deadline::Fans(fans)) = game.deadline(current)? {
                 game.set_fan_count(current, fans)?;
             }
-            game.record_turn(current, 0, false)?;
+            game.record_action(current, 0, false)?;
         } else {
-            game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+            game.run_stage(&RandomTrainer, &mut rng)?;
         }
         assert!(game.next(), "T{current} {:?}", game.stage);
     }
@@ -27,7 +26,7 @@ fn advance(game: &mut IslandGame, day: u8, stage: Stage) -> Result<()> {
 }
 
 fn panel(uma: u32, day: u8) -> Result<IslandGame> {
-    let template = game_for_replay()?;
+    let template = test_game()?;
     let mut game = IslandGame::newgame(
         uma,
         &[300194, 302574],
@@ -40,6 +39,27 @@ fn panel(uma: u32, day: u8) -> Result<IslandGame> {
     Ok(game)
 }
 
+/// 终盘分支测试面板。跳过其余训练，保留 T65 赠券，并满足区间场数和粉丝条件。
+pub(crate) fn test_race_panel(uma: u32, day: u8) -> Result<IslandGame> {
+    ensure!((65..=72).contains(&day), "需要 T65–72 的行动面板");
+    let mut game = match uma {
+        106201 => {
+            let mut game = panel(uma, 23)?;
+            game.set_fan_count(23, 1_000)?;
+            game.set_race_entries(23, &[623])?;
+            enter(&mut game, Action::Race)?;
+            finish(&mut game)?;
+            assert!(game.next());
+            advance(&mut game, day, Stage::Train)?;
+            game
+        }
+        108101 => panel(uma, day)?,
+        _ => bail!("缺少此衣装的终盘分支夹具"),
+    };
+    game.set_fan_count(day, 100_000)?;
+    Ok(game)
+}
+
 fn enter(game: &mut IslandGame, action: Action) -> Result<()> {
     game.ensure_action(&action)?;
     game.enter_race(&action)?;
@@ -48,19 +68,8 @@ fn enter(game: &mut IslandGame, action: Action) -> Result<()> {
     Ok(())
 }
 
-fn result(program_id: u32, rank: u16, goal: RaceGoal) -> KnownEvents {
-    let result = RaceResult {
-        program_id,
-        rank,
-        goal,
-        fans: 60_000,
-        effects: EventEffects::default(),
-        development: 0,
-    };
-    KnownEvents::End {
-        outcome: Some(ActionOutcome::Race { result }),
-        events: vec![],
-    }
+fn finish(game: &mut IslandGame) -> Result<()> {
+    game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(90))
 }
 
 fn optional_ids(game: &IslandGame) -> Result<Vec<u32>> {
@@ -68,11 +77,64 @@ fn optional_ids(game: &IslandGame) -> Result<Vec<u32>> {
 }
 
 #[test]
+fn projection_reserves_conditional_and_fixed_goals_then_ura_without_drawing() -> Result<()> {
+    let mut game = test_race_panel(106201, 69)?;
+    let before = game.clone();
+    assert_eq!(game.eval_state().tickets, 2);
+    for day in 69..=78 {
+        assert_eq!(game.projected_goal_race(day)?, matches!(day, 70 | 72 | 74 | 76 | 78));
+    }
+    for day in [0, 68, 79, usize::MAX] {
+        assert!(game.projected_goal_race(day).is_err());
+    }
+    assert_eq!(game, before);
+    advance(&mut game, 70, Stage::Train)?;
+    assert_eq!(game.list_actions()?, [Action::TargetRace]);
+    game.set_target_branch(70, None)?;
+    assert!(!game.projected_goal_race(70)?);
+    assert!(game.projected_goal_race(72)?);
+    Ok(())
+}
+
+#[test]
+fn projection_uses_only_the_first_unskipped_date_of_a_goal() -> Result<()> {
+    let mut game = test_race_panel(108101, 68)?;
+    let before = game.clone();
+    assert!(game.projected_goal_race(69)?);
+    assert!(!game.projected_goal_race(71)?);
+    assert_eq!(game, before);
+    advance(&mut game, 69, Stage::Train)?;
+    assert!(game.projected_goal_race(69)?);
+    assert!(!game.projected_goal_race(71)?);
+    let mut skipped = game.clone();
+    skipped.set_target_branch(69, None)?;
+    assert!(!skipped.projected_goal_race(69)?);
+    assert!(skipped.projected_goal_race(71)?);
+    advance(&mut skipped, 71, Stage::Train)?;
+    assert_eq!(skipped.list_actions()?, [Action::TargetRace]);
+
+    game.set_target_branch(69, Some(1114))?;
+    assert!(game.projected_goal_race(69)?);
+    assert!(!game.projected_goal_race(70)?);
+    assert!(!game.projected_goal_race(71)?);
+    enter(&mut game, Action::TargetRace)?;
+    finish(&mut game)?;
+    assert!(game.next());
+    assert!(!game.projected_goal_race(71)?);
+    Ok(())
+}
+
+#[test]
 fn same_day_targets_have_distinct_entry_and_placement_requirements() -> Result<()> {
     let mut game = panel(113501, 44)?;
     assert_eq!(game.target_branches()?, [168, 76]);
-    let before = game.clone();
+    // 夹具只补到 T29 粉丝限期，跳过了 T31 和 T34 的比赛。
+    assert_eq!(game.view().fans, Some(5000));
+    assert!(!game.has_enough_fans()?);
     assert!(game.list_actions().is_err());
+    game.set_fan_count(44, 7500)?;
+    let before = game.clone();
+    assert_eq!(game.list_actions()?, [Action::TargetRace]);
     assert!(game.set_target_branch(44, None).is_err());
     assert!(game.set_target_branch(45, Some(168)).is_err());
     assert!(game.set_target_branch(44, Some(167)).is_err());
@@ -91,14 +153,8 @@ fn same_day_targets_have_distinct_entry_and_placement_requirements() -> Result<(
         branch.set_fan_count(44, fans)?;
         assert_eq!(branch.list_actions()?, [Action::TargetRace]);
         enter(&mut branch, Action::TargetRace)?;
-        let pending = branch.clone();
-        assert!(branch.settle_events(44, result(other, 1, RaceGoal::Met)).is_err());
-        assert_eq!(branch, pending);
-        let missed = result(id, max_rank + 1, RaceGoal::Met);
-        assert!(branch.settle_events(44, missed).is_err());
-        assert_eq!(branch, pending);
-        branch.settle_events(44, result(id, max_rank, RaceGoal::Met))?;
-        assert_eq!(branch.last_race().map(|r| (r.program_id, r.rank)), Some((id, max_rank)));
+        finish(&mut branch)?;
+        assert_eq!(branch.last_race().map(|r| (r.program_id, r.rank)), Some((id, 1)));
         assert_eq!(branch.career_failure(), None);
     }
     Ok(())
@@ -141,7 +197,7 @@ fn alternate_dates_require_one_target_and_leave_the_intervening_day_free() -> Re
     assert_eq!(early, late);
     early.set_target_branch(69, Some(1114))?;
     enter(&mut early, Action::TargetRace)?;
-    early.settle_events(69, result(1114, 1, RaceGoal::Met))?;
+    finish(&mut early)?;
     assert!(early.next());
     advance(&mut early, 71, Stage::Train)?;
     let before = early.clone();
@@ -170,7 +226,7 @@ fn conditional_race_does_not_replace_the_next_fixed_target() -> Result<()> {
     game.set_fan_count(59, 20_000)?;
     assert_eq!(game.target_branches()?, [73]);
     let mut taken = game.clone();
-    assert!(game.list_actions().is_err());
+    assert_eq!(game.list_actions()?, [Action::TargetRace]);
     assert_eq!(game, taken);
     taken.set_target_branch(59, Some(73))?;
     assert_eq!(taken.target_programs()?, [(73, 3)]);
@@ -183,46 +239,44 @@ fn conditional_race_does_not_replace_the_next_fixed_target() -> Result<()> {
 }
 
 #[test]
-fn fan_deadline_can_retry_missing_end_total_and_stops_only_below_threshold() -> Result<()> {
-    let mut game = panel(109001, 23)?;
-    game.record_turn(23, 0, false)?;
-    assert!(game.next());
-    let before = game.clone();
-    assert!(game.run_fixture_events(23).is_err());
-    assert!(game.set_special_goal(23, true).is_err());
-    assert!(game.set_end_fan_count(22, 3000).is_err());
-    assert_eq!(game, before);
-    for (fans, failure) in [(2999, Some(CareerFailure::Fans)), (3000, None)] {
-        let mut branch = game.clone();
-        branch.set_end_fan_count(23, fans)?;
-        branch.run_fixture_events(23)?;
-        assert_eq!(branch.view().fans, Some(fans));
-        assert_eq!(branch.career_failure(), failure);
-        let finished = branch.clone();
-        assert!(branch.set_end_fan_count(23, fans).is_err());
-        assert_eq!(branch, finished);
-        assert_eq!(branch.next(), failure.is_none());
+fn fan_deadline_stops_only_below_threshold() -> Result<()> {
+    for (fans, failure) in [
+        (None, None),
+        (Some(2999), Some(CareerFailure::Fans)),
+        (Some(3000), None),
+    ] {
+        let mut game = panel(109001, 23)?;
+        if let Some(n) = fans {
+            game.set_fan_count(23, n)?;
+        } else {
+            game.fans = None;
+        }
+        game.record_action(23, 0, false)?;
+        assert!(game.next());
+        finish(&mut game)?;
+        assert_eq!(game.view().fans, fans);
+        assert_eq!(game.career_failure(), failure);
+        assert_eq!(game.next(), failure.is_none());
+        if failure.is_some() {
+            let stopped = game.clone();
+            game.on_simulation_end(&RandomTrainer, &mut StdRng::seed_from_u64(3))?;
+            assert_eq!(game, stopped);
+            assert!(!game.base.events.contains_key(&5011));
+        }
     }
     Ok(())
 }
 
 #[test]
-fn special_deadline_needs_an_explicit_result_even_with_enough_fans() -> Result<()> {
+fn special_deadline_without_a_numeric_requirement_does_not_block() -> Result<()> {
     let mut game = panel(109301, 42)?;
     game.set_target_branch(42, None)?;
     game.set_fan_count(42, 60_000)?;
-    game.record_turn(42, 0, false)?;
+    game.record_action(42, 0, false)?;
     assert!(game.next());
-    let before = game.clone();
-    assert!(game.run_fixture_events(42).is_err());
-    assert_eq!(game, before);
-    for (met, failure) in [(true, None), (false, Some(CareerFailure::Special))] {
-        let mut branch = game.clone();
-        branch.set_special_goal(42, met)?;
-        branch.run_fixture_events(42)?;
-        assert_eq!(branch.career_failure(), failure);
-        assert_eq!(branch.next(), met);
-    }
+    finish(&mut game)?;
+    assert_eq!(game.career_failure(), None);
+    assert!(game.next());
     Ok(())
 }
 
@@ -232,14 +286,15 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
     let mut game = panel(100601, 48)?;
     game.set_fan_count(48, 25_000)?;
     enter(&mut game, Action::TargetRace)?;
-    game.settle_events(48, result(81, 1, RaceGoal::Met))?;
+    finish(&mut game)?;
     assert!(game.next());
     for (day, id, rank) in [(57, 5, 4), (58, 17, 1)] {
         advance(&mut game, day, Stage::Train)?;
         assert_eq!(game.required_grade(day)?, None);
         game.set_race_entries(day, &[id])?;
         enter(&mut game, Action::Race)?;
-        game.settle_events(day, result(id, rank, RaceGoal::NotRequired))?;
+        finish(&mut game)?;
+        game.races.history.last_mut().context("测试赛果")?.rank = rank;
         assert!(game.next());
     }
     advance(&mut game, 59, Stage::Train)?;
@@ -248,10 +303,9 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
     assert_eq!(optional_ids(&game)?, [73]);
     assert_eq!(game.list_actions()?, [Action::Race]);
     enter(&mut game, Action::Race)?;
-    let pending = game.clone();
-    assert!(game.settle_events(59, result(93, 1, RaceGoal::NotRequired)).is_err());
-    assert_eq!(game, pending);
-    game.settle_events(59, result(73, 3, RaceGoal::NotRequired))?;
+    finish(&mut game)?;
+    assert_eq!(game.last_race().map(|r| r.program_id), Some(73));
+    game.races.history.last_mut().context("G1")?.rank = 3;
     assert!(game.next());
     advance(&mut game, 60, Stage::Train)?;
     assert_eq!(game.required_grade(60)?, Some(100));
@@ -259,7 +313,9 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
     enter(&mut game, Action::Race)?;
     for (rank, failure) in [(3, None), (4, Some(CareerFailure::Placements))] {
         let mut branch = game.clone();
-        branch.settle_events(60, result(74, rank, RaceGoal::NotRequired))?;
+        finish(&mut branch)?;
+        branch.races.history.last_mut().context("G1")?.rank = rank;
+        branch.check_race_deadline(60)?;
         assert_eq!(branch.race_history().len(), 5);
         assert_eq!(branch.career_failure(), failure);
         assert_eq!(branch.next(), failure.is_none());
@@ -270,10 +326,12 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
 #[test]
 fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
     let mut game = panel(104601, 20)?;
+    // 本例故意参加草地 E 的比赛，只核对名次与场数。
+    game.set_race_filter(20, 3)?;
     game.set_fan_count(20, 350)?;
     game.set_race_entries(20, &[1036])?;
     enter(&mut game, Action::Race)?;
-    game.settle_events(20, result(1036, 1, RaceGoal::NotRequired))?;
+    finish(&mut game)?;
     assert_eq!(game.last_race().map(|r| r.grade), Some(700));
     assert!(game.next());
     advance(&mut game, 24, Stage::Train)?;
@@ -281,7 +339,8 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
     enter(&mut game, Action::Race)?;
     for (rank, required) in [(1, None), (2, Some(700))] {
         let mut branch = game.clone();
-        branch.settle_events(24, result(625, rank, RaceGoal::NotRequired))?;
+        finish(&mut branch)?;
+        branch.races.history.last_mut().context("G1")?.rank = rank;
         assert!(branch.next());
         advance(&mut branch, 25, Stage::Train)?;
         assert_eq!(branch.required_grade(25)?, required);
@@ -289,7 +348,7 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
             branch.set_race_entries(25, &[178])?;
             assert_eq!(branch.list_actions()?, [Action::Race]);
             enter(&mut branch, Action::Race)?;
-            branch.settle_events(25, result(178, 1, RaceGoal::NotRequired))?;
+            finish(&mut branch)?;
             assert_eq!(branch.career_failure(), None);
         }
     }
@@ -297,20 +356,25 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
 }
 
 #[test]
-fn optional_entry_requires_an_offer_fans_and_the_selected_surface() -> Result<()> {
+fn optional_entry_accepts_missing_offers_and_fans_but_respects_known_constraints() -> Result<()> {
     let mut game = panel(109001, 20)?;
+    assert_eq!(game.view().fans, Some(0));
+    assert!(game.optional_races()?.is_empty());
     let mut missing_fans = game.clone();
+    missing_fans.fans = None;
     missing_fans.set_race_entries(20, &[633])?;
-    let before = missing_fans.clone();
-    assert!(missing_fans.enter_race(&Action::Race).is_err());
-    assert_eq!(missing_fans, before);
+    enter(&mut missing_fans, Action::Race)?;
+    finish(&mut missing_fans)?;
+    assert_eq!(missing_fans.last_race().map(|r| r.program_id), Some(633));
 
     game.set_fan_count(20, 349)?;
     assert!(optional_ids(&game)?.is_empty());
     game.set_fan_count(20, 350)?;
+    assert_eq!(optional_ids(&game)?, [633, 649, 650]);
+    game.set_race_filter(20, 1)?;
     assert_eq!(optional_ids(&game)?, [633, 649, 650, 1036]);
     let before = game.clone();
-    assert!(game.enter_race(&Action::Race).is_err());
+    assert!(game.list_actions()?.contains(&Action::Race));
     assert!(game.set_race_filter(20, 0).is_err());
     assert!(game.set_race_filter(20, 9).is_err());
     assert!(game.set_race_entries(20, &[633, 633]).is_err());
@@ -327,16 +391,47 @@ fn optional_entry_requires_an_offer_fans_and_the_selected_surface() -> Result<()
     game.set_race_entries(20, &[1036, 649])?;
     assert_eq!(optional_ids(&game)?, [649]);
     enter(&mut game, Action::Race)?;
-    let pending = game.clone();
-    for id in [633, 1036] {
-        assert!(game.settle_events(20, result(id, 1, RaceGoal::NotRequired)).is_err());
-        assert_eq!(game, pending);
-    }
-    game.settle_events(20, result(649, 1, RaceGoal::NotRequired))?;
+    finish(&mut game)?;
+    assert_eq!(game.last_race().map(|r| r.program_id), Some(649));
+    assert_eq!(game.base.events.get(&4104), Some(&1));
     assert_eq!(game.last_race().map(|r| r.grade), Some(400));
     assert!(game.next());
     advance(&mut game, 21, Stage::Train)?;
     assert!(!optional_ids(&game)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn default_d_filter_blocks_g_ground_and_g1_distance_before_entry() -> Result<()> {
+    for (day, id) in [(20, 1036), (56, 4)] {
+        let mut game = panel(109001, day)?;
+        game.set_fan_count(day, 100_000)?;
+        assert_eq!(game.race_aptitudes()?, ([7, 1], [4, 7, 7, 1]));
+        game.set_race_entries(day, &[id])?;
+        let before = game.clone();
+        assert!(game.optional_races()?.is_empty());
+        assert!(!game.list_actions()?.contains(&Action::Race));
+        assert!(game.race_development_preview(&Action::Race).is_err());
+        assert!(game.enter_race(&Action::Race).is_err());
+        assert_eq!(game, before);
+        game.set_race_filter(day, 1)?;
+        assert_eq!(optional_ids(&game)?, [id]);
+        assert!(game.list_actions()?.contains(&Action::Race));
+    }
+    Ok(())
+}
+
+#[test]
+fn fan_shortfall_checks_deadlines_and_the_next_fixed_target_without_drawing() -> Result<()> {
+    let mut game = panel(102902, 20)?;
+    let before = game.clone();
+    assert_eq!(game.fan_shortfall()?, 1_000);
+    assert_eq!(game, before);
+    game.set_fan_count(20, 1_001)?;
+    assert_eq!(game.fan_shortfall()?, 0);
+    game.fans = None;
+    assert_eq!(game.fan_shortfall()?, 0);
+    assert!(panel(109001, 20)?.fan_shortfall()? >= 3_000);
     Ok(())
 }
 
@@ -350,21 +445,16 @@ fn inheritance_rebuilds_the_grade_table_and_the_deadline_mask_together() -> Resu
     assert_eq!(game.base.race_grades[55], 2);
     assert!(!g1_at_56(&game));
     advance(&mut game, 55, Stage::Begin)?;
-    let inheritance = |long| KnownEvents::Begin {
-        fixed: Some(FixedEvent::Inheritance {
-            effects: EventEffects::default(),
-            aptitudes: Some(Aptitudes {
-                ground: [7, 6],
-                distance: [3, 7, 7, long],
-                style: [7; 4],
-            }),
-        }),
-        events: vec![],
+    let inheritance = |long| Aptitudes {
+        ground: [7, 6],
+        distance: [3, 7, 7, long],
+        style: [7; 4],
     };
     let before = game.clone();
-    assert!(game.settle_events(55, inheritance(9)).is_err());
+    assert!(game.set_race_aptitudes(inheritance(9)).is_err());
     assert_eq!(game, before);
-    game.settle_events(55, inheritance(7))?;
+    game.set_race_aptitudes(inheritance(7))?;
+    game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(7))?;
     assert_eq!(game.race_aptitudes()?, ([7, 6], [3, 7, 7, 7]));
     assert_eq!(game.base.race_grades[55], 1);
     assert!(g1_at_56(&game));

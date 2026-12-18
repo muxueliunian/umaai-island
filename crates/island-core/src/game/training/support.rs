@@ -95,7 +95,8 @@ impl SupportEffects {
                 continue;
             }
             let rate = growth.get(i).copied().unwrap_or(0);
-            let mood = 1000 + (motivation - 3) * (100 + bonuses.motivation);
+            // 绝不调时同训干劲加成可超过 400%。实机下限未确认，离线按零倍率封底。
+            let mood = (1000 + (motivation - 3) * (100 + bonuses.motivation)).max(0);
             let amount = base[i] + extras[i] + bonuses.flat;
             result[i] =
                 numeric::lower(amount, rate, &bonuses.friendship, bonuses.training, heads, house, mood)?.min(100);

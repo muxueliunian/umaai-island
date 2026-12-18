@@ -414,6 +414,28 @@ mod tests {
     }
 
     #[test]
+    fn specialty_uses_one_period_and_skilled_hints_only_apply_in_camp() -> Result<()> {
+        let data = IslandData::load(testing::data_dir())?;
+        for (level, normal, camp, skilled) in [(3, 20, 60, 20), (4, 50, 80, 30), (5, 80, 100, 50)] {
+            let mut states = Facilities::INITIAL;
+            states[0] = 10101 + 10 * level;
+            states[1] = 10202 + 10 * level;
+            for command in [101, 3101] {
+                let effects = data.effects(&states, command, 0)?;
+                assert_eq!(effects.specialty, [normal, 0, 0, 0, 0]);
+                assert!(!effects.all_hints && !effects.collect_all);
+            }
+            for command in 3601..=3605 {
+                let effects = data.effects(&states, command, 0)?;
+                assert_eq!(effects.specialty, [camp, skilled, 0, 0, 0]);
+                assert_eq!(effects.all_hints, command == 3602 && level >= 4);
+                assert_eq!(effects.collect_all, command == 3602 && level == 5);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn camp_replaces_base_and_only_reads_its_own_hint_effects() -> Result<()> {
         let data = IslandData::load(testing::data_dir())?;
         let table = &data;

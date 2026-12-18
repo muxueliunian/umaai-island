@@ -46,29 +46,24 @@ pub(super) fn resolve(
             return Ok(effect);
         }
         (3, &[102, threshold @ 0..=100, value @ 1..=100, 0, 0, 0]) => {
-            if card.friendship < threshold {
+            if position.island || card.friendship < threshold {
                 return Ok(CardTrainingEffect::from(card.card_value()));
             }
-            ensure!(!position.island, "卡 {} 的岛训练非擅长位判定待核", card.card_id);
             let train = position.location.context("非擅长位固有缺少训练格")?;
             ensure!(train < 5, "训练格越界");
             let on_specialty = i32::try_from(train)? == card.card_type;
             (8, if on_specialty { 0 } else { value })
         }
         (4, &[104, step, cap @ 1..=100, 0, 0, 0]) if step > 0 => {
-            let fans = state
-                .fans
-                .with_context(|| format!("卡 {} 的训练固有缺少粉丝数", card.card_id))?;
+            let fans = state.fans.unwrap_or_default();
             let steps = fans / u32::try_from(step)?;
             (8, i32::try_from(steps.min(u32::try_from(cap)?))?)
         }
         (6, &[106, limit, 1, per_training, 0, 0]) if limit > 0 && per_training > 0 => {
             let count = *state.friend_counts.get(position.slot).context("友情训练次数槽位越界")?;
-            ensure!(
-                !position.island || count == 0 || !state.participants.is_shining(position.slot),
-                "卡 {} 的岛训练友情层数加成待核",
-                card.card_id
-            );
+            if position.island {
+                return Ok(CardTrainingEffect::from(card.card_value()));
+            }
             let stacks = i32::from(count).min(limit);
             (1, stacks.checked_mul(per_training).context("友情训练固有溢出")?)
         }
@@ -77,11 +72,9 @@ pub(super) fn resolve(
                 return Ok(CardTrainingEffect::from(card.card_value()));
             }
             ensure!((0..=state.max_vital).contains(&state.vital), "当前体力越界");
-            ensure!(
-                state.vital <= 30,
-                "卡 {} 的体力高于 30 时友情加成曲线待核",
-                card.card_id
-            );
+            if state.vital > 30 {
+                return Ok(CardTrainingEffect::from(card.card_value()));
+            }
             (1, 15)
         }
         (8, &[108, 8, start, rate, base, cap]) if start >= 0 && rate >= 0 && cap >= base => {
@@ -106,7 +99,10 @@ pub(super) fn resolve(
             (8, count.checked_mul(per_card).context("参训人数固有溢出")?)
         }
         (11, &[111, 8, per_level, 0, 0, 0]) if per_level > 0 => {
-            let level = i32::try_from(state.level)?;
+            let Some(level) = state.ordinary_level else {
+                return Ok(CardTrainingEffect::from(card.card_value()));
+            };
+            let level = i32::try_from(level)?;
             (8, level.checked_mul(per_level).context("等级固有溢出")?)
         }
         (13, &[113, line @ (2 | 8 | 28), value, 0, 0, 0]) if value > 0 => {
@@ -123,8 +119,7 @@ pub(super) fn resolve(
             let count = state.learned_skills.count(category)?.min(limit);
             (line, count.checked_mul(per_skill).context("已学技能固有溢出")?)
         }
-        (17, &[117, 8, 25, 20, 0, 0]) => bail!("卡 {} 的总训练等级固有公式待核", card.card_id),
-        (24.., _) => bail!("卡 {} 的固有类型 {kind} 尚未接入训练", card.card_id),
+        (17, &[117, 8, 25, 20, 0, 0]) | (24.., _) => return Ok(CardTrainingEffect::from(card.card_value())),
         _ => bail!("卡 {} 的固有类型 {kind} 与训练参数 {params:?} 不匹配", card.card_id),
     };
     let mut effect = CardTrainingEffect::from(card.card_value());

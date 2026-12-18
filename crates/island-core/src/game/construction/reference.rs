@@ -5,7 +5,7 @@ use serde::Deserialize;
 use umasim::game::base::{BaseGame, BasePerson};
 use umasim::game::{Game, PersonType};
 
-use crate::game::replay::game_for_replay;
+use crate::game::test_game;
 use crate::game::{Action, IslandGame, LearnedSkills, Stage};
 use crate::testing;
 
@@ -115,7 +115,7 @@ fn external_umasim_training_layers() -> Result<()> {
     let cases: Vec<Suite> = serde_json::from_slice(&std::fs::read(path)?)?;
     assert_eq!(cases.len(), 12);
     let mut counts = [0; 3];
-    let start = game_for_replay()?;
+    let start = test_game()?;
     for suite in cases {
         let sample = suite.game(&start)?;
         for case in suite.cases {

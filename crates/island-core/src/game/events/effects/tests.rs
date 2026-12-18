@@ -1,214 +1,212 @@
-use serde_json::json;
-use umasim::game::{BasePerson, Game};
+//! 逐项核对通用事件、训练员选项与随机流。
+
+use anyhow::bail;
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+use umaai_core::UmaFlags;
+use umaai_core::gamedata::{ActionValue, EventChoice};
+use umasim::game::{FriendOutState, Trainer};
 
 use super::*;
-use crate::game::replay::game_for_replay;
+use crate::game::{Action, test_game};
+
+struct LastChoice;
+
+impl Trainer<IslandGame> for LastChoice {
+    fn select_action(&self, _: &IslandGame, _: &[Action], _: &mut StdRng) -> Result<usize> {
+        bail!("只测试事件阶段")
+    }
+
+    fn select_choice(&self, _: &IslandGame, _: &[Vec<EventChoice>], _: &mut StdRng) -> Result<usize> {
+        bail!("事件须携带完整元数据")
+    }
+
+    fn select_event_choice(
+        &self,
+        _: &IslandGame,
+        event: &EventData,
+        choices: &[Vec<EventChoice>],
+        _: &mut StdRng,
+    ) -> Result<usize> {
+        assert!(matches!(event.id, 4009 | 4010));
+        Ok(choices.len() - 1)
+    }
+}
 
 #[test]
-fn raw_limits_apply_before_gains_and_losses_keep_raw_units() -> Result<()> {
-    let mut game = game_for_replay()?;
-    let uma = &mut game.base.uma;
-    uma.five_status = [1199, 1200, 1304, 80, 1302];
-    uma.five_status_limit = [1200, 1300, 1500, 90, 1400];
-    uma.skill_pt = 17;
-    uma.max_vital = 100;
-    uma.vital = 99;
-    game.apply_effects(&EventEffects {
-        stats: [8, 1, -3, 18, -3, 7],
-        limits: [5, 0, 0, 0, -101],
-        vital: 12,
-        max_vital: 4,
-        ..Default::default()
-    })?;
-    let uma = &game.base.uma;
-    assert_eq!(uma.five_status_limit, [1205, 1300, 1500, 90, 1299]);
-    assert_eq!(uma.five_status, [1205, 1202, 1301, 90, 1299]);
-    assert_eq!((uma.skill_pt, uma.vital, uma.max_vital), (24, 104, 104));
-
-    game.apply_effects(&EventEffects {
-        stats: [0, 0, 0, 0, 0, -24],
-        vital: -8,
-        ..Default::default()
-    })?;
-    assert_eq!((game.base.uma.skill_pt, game.base.uma.vital), (0, 96));
+fn new_year_uses_event_choice_and_only_runs_once() -> Result<()> {
+    for (turn, pt) in [(24, 20), (48, 35)] {
+        let mut game = test_game()?;
+        game.base.turn = turn;
+        let before = game.uma().skill_pt;
+        let mut decision = StdRng::seed_from_u64(1);
+        game.run_stage(&LastChoice, &mut decision)?;
+        assert_eq!(game.uma().skill_pt, before + pt);
+        let paid = game.clone();
+        game.run_stage(&LastChoice, &mut decision)?;
+        assert_eq!(game, paid);
+    }
     Ok(())
 }
 
 #[test]
-fn actual_motivation_and_explicit_shield_consumption_are_independent() -> Result<()> {
-    let mut game = game_for_replay()?;
-    game.base.uma.motivation = 4;
-    game.base.uma.flags = UmaFlags {
-        aijiao: true,
-        positive_thinking_count: 2,
+fn inheritance_applies_engine_stats_and_limits_with_one_stream() -> Result<()> {
+    for (turn, id) in [(30, 4012), (54, 4013)] {
+        let mut game = test_game()?;
+        game.base.turn = turn;
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut expected_rng = rng.clone();
+        let mut expected = game.uma().clone();
+        let gain = game.base.inherit.inherit(&mut expected_rng);
+        expected.add_value(&ActionValue {
+            status_pt: gain,
+            ..Default::default()
+        });
+        expected
+            .five_status_limit
+            .add_eq(&game.base.inherit.inherit_limit(&mut expected_rng));
+        let events = game.generate_events(&mut rng);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, id);
+        game.apply_event(&events[0], 0, &mut rng)?;
+        assert_eq!(game.uma(), &expected);
+        assert_eq!(rng, expected_rng);
+    }
+    Ok(())
+}
+
+#[test]
+fn inheritance_and_extra_training_drop_odd_remainders_each_time() -> Result<()> {
+    for turn in [30, 54] {
+        let mut game = test_game()?;
+        game.base.turn = turn;
+        game.base.uma.five_status = [1199; 5];
+        game.base.inherit.blue_count.fill(1);
+        game.base.inherit.extra_count.fill(0);
+        let mut rng = StdRng::seed_from_u64(82);
+        let event = game.generate_events(&mut rng).pop().context("缺少继承事件")?;
+        game.apply_event(&event, 0, &mut rng)?;
+        assert_eq!(game.uma().five_status, [1204; 5]);
+        let mut extra = Data::get()?.system_event("extra_train")?.clone();
+        extra.choices[0][0].value.status_pt[0] = 5;
+        for expected in [1208, 1212] {
+            game.apply_event(&extra, 0, &mut rng)?;
+            assert_eq!(game.uma().five_status[0], expected);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn fixed_and_random_event_rewards_round_separately_without_extra_draws() -> Result<()> {
+    let mut game = test_game()?;
+    game.base.uma.five_status = [1200; 5];
+    game.base.uma.five_status_limit = [1207; 5];
+    let event = EventData {
+        id: 47,
+        choices: vec![vec![EventChoice {
+            value: ActionValue {
+                status_pt: [3, 3, 3, 3, 3, 13],
+                ..Default::default()
+            },
+            extra_status: Some(ExtraStatus::Random { count: 2, value: 5 }),
+            ..Default::default()
+        }]],
         ..Default::default()
     };
-    let mut expected = game.base.uma.flags.clone();
-    game.apply_effects(&EventEffects {
-        motivation: -1,
-        ..Default::default()
-    })?;
-    assert_eq!(game.base.uma.motivation, 3);
-    assert_eq!(game.base.uma.flags, expected);
-
-    expected.positive_thinking_count = 1;
-    expected.ill = Ill::HEADACHE;
-    let event = EventEffects {
-        flags: Some(expected.clone()),
-        ..Default::default()
-    };
-    let wire = serde_json::to_value(&event)?;
-    let decoded: EventEffects = serde_json::from_value(wire)?;
-    assert_eq!(decoded, event);
-    game.apply_effects(&decoded)?;
-    assert_eq!(game.base.uma.motivation, 3);
-    assert_eq!(game.base.uma.flags, expected);
+    let mut rng = StdRng::seed_from_u64(37);
+    let mut reference = rng.clone();
+    let mut expected = [1202; 5];
+    for axis in rand::seq::index::sample(&mut reference, 5, 2).iter() {
+        expected[axis] = 1206;
+    }
+    let pt = game.uma().skill_pt;
+    game.apply_event(&event, 0, &mut rng)?;
+    assert_eq!(game.uma().five_status, expected);
+    assert_eq!(game.uma().five_status_limit, [1207; 5]);
+    assert_eq!(game.uma().skill_pt, pt + 13);
+    assert_eq!(rng, reference);
     Ok(())
 }
 
 #[test]
-fn omitted_flags_preserve_state_and_incomplete_snapshots_fail() -> Result<()> {
-    let mut game = game_for_replay()?;
-    game.base.uma.flags.ill = Ill::SKIN;
-    let mut input = serde_json::to_value(EventEffects::default())?;
-    input.as_object_mut().context("事件对象")?.remove("flags");
-    game.apply_effects(&serde_json::from_value::<EventEffects>(input.clone())?)?;
-    assert_eq!(game.base.uma.flags.ill, Ill::SKIN);
-    input["flags"] = json!({ "positive_thinking_count": 1 });
-    assert!(serde_json::from_value::<EventEffects>(input.clone()).is_err());
-    input["flags"] = serde_json::to_value(UmaFlags::default())?;
-    input["flags"]["other"] = json!(true);
-    assert!(serde_json::from_value::<EventEffects>(input.clone()).is_err());
-    input["flags"] = json!(null);
-    input["other"] = json!(1);
-    assert!(serde_json::from_value::<EventEffects>(input).is_err());
+fn suppression_does_not_draw_even_with_guaranteed_unlock() -> Result<()> {
+    let mut game = test_game()?;
+    game.friend.out_state = FriendOutState::BeforeUnlock;
+    game.rules.unlock_low = 100;
+    game.rules.unlock_high = 100;
+    let mut rng = StdRng::seed_from_u64(0);
+    let before = rng.clone();
+    for turn in [34, 36, 37, 38, 39, 50, 58, 60, 61, 62, 63, 71, 72, 73, 74, 75, 76, 77] {
+        game.base.turn = turn;
+        assert!(game.generate_events(&mut rng).is_empty());
+        assert_eq!(rng, before);
+    }
     Ok(())
 }
 
 #[test]
-fn support_and_staff_receive_net_bonds_once_even_with_charm() -> Result<()> {
-    let mut game = game_for_replay()?;
+fn support_events_target_card_slots_and_update_chain_counts() -> Result<()> {
+    let mut game = test_game()?;
+    game.base.turn = 17;
+    let mut rng = StdRng::seed_from_u64(178);
+    let mut kinds = [false; 3];
+    for _ in 0..512 {
+        for event in game.generate_events(&mut rng) {
+            match event.id {
+                8001..=8003 => {
+                    kinds[0] = true;
+                    let slot = event.person_index.context("缺少事件卡槽")? as usize;
+                    assert!(slot < 5);
+                    let before = game.persons[slot].friendship;
+                    game.apply_event(&event, 0, &mut rng)?;
+                    assert_eq!(game.base.deck[slot].friendship, game.persons[slot].friendship);
+                    assert!(game.persons[slot].friendship >= before);
+                    let [a, b, c] = [8001, 8002, 8003].map(|id| game.base.events.get(&id).copied().unwrap_or(0));
+                    assert!(a <= 5 && b <= a && c <= b);
+                }
+                4002 => kinds[2] = true,
+                _ => kinds[1] = true,
+            }
+        }
+    }
+    assert_eq!(kinds, [true; 3]);
+    assert_eq!(game.base.events.get(&8003), Some(&5));
+    Ok(())
+}
+
+#[test]
+fn lucky_count_blocks_illness_once_and_charm_syncs_card_bonds() -> Result<()> {
+    let mut game = test_game()?;
+    game.base.uma.flags.lucky_count = 1;
     game.base.uma.flags.aijiao = true;
-    let chair = game.person_index_of_type(PersonType::Yayoi).context("理事长")?;
-    let reporter = game.person_index_of_type(PersonType::Reporter).context("记者")?;
-    let tucker = game.person_index_of_card(30257).context("塔克")?;
-    for slot in [0, tucker] {
-        game.persons[slot].friendship = 95;
-        game.base.deck[slot].friendship = 95;
-    }
-    game.apply_effects(&EventEffects {
-        bonds: vec![(0, 4), (tucker, -3), (chair, 7), (reporter, 1)],
-        ..Default::default()
-    })?;
-    for (slot, expected) in [(0, 99), (tucker, 92)] {
-        assert_eq!(game.persons[slot].friendship, expected);
-        assert_eq!(game.base.deck[slot].friendship, expected);
-    }
-    assert_eq!(
-        (game.persons[chair].friendship, game.persons[reporter].friendship),
-        (7, 1)
-    );
-    Ok(())
-}
-
-#[test]
-fn bonds_reject_duplicate_missing_pj_and_inconsistent_slots() -> Result<()> {
-    let mut game = game_for_replay()?;
-    let pj = game.persons.len();
-    game.add_person(BasePerson {
-        person_type: PersonType::Npc,
-        ..Default::default()
-    });
-    for bonds in [
-        vec![(0, 0), (0, 0)],
-        vec![(pj, 1)],
-        vec![(pj + 1, 1)],
-        vec![(0, 101)],
-        vec![(0, -101)],
-    ] {
-        let event = EventEffects { bonds, ..Default::default() };
-        assert!(game.clone().apply_effects(&event).is_err(), "{event:?}");
-    }
-    let event = EventEffects {
-        bonds: vec![(0, 1)],
+    let event = EventData {
+        id: 42,
+        person_index: Some(1),
+        choices: vec![vec![EventChoice {
+            value: ActionValue {
+                friendship: 5,
+                ..Default::default()
+            },
+            add_flags: Some(UmaFlags {
+                ill: Ill::FAT,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }]],
         ..Default::default()
     };
-    let mut wrong_type = game.clone();
-    wrong_type.persons[0].person_type = PersonType::Npc;
-    assert!(wrong_type.apply_effects(&event).is_err());
-    game.base.deck[0].friendship += 1;
-    assert!(game.apply_effects(&event).is_err());
-    Ok(())
-}
-
-#[test]
-fn hint_score_counts_only_new_levels_per_group_and_rarity() -> Result<()> {
-    let mut game = game_for_replay()?;
-    game.add_skill_hint(20135, 1, 4)?;
-    let before = game.base.uma.total_hints;
-    game.apply_effects(&EventEffects {
-        hints: vec![(20135, 1, 3), (20135, 2, 2)],
-        ..Default::default()
-    })?;
-    assert_eq!(game.hints.iter().collect::<Vec<_>>(), [(20135, 1, 5), (20135, 2, 2)]);
-    assert_eq!(game.base.uma.total_hints, before + 3);
-    for hints in [
-        vec![(20135, 1, 2), (20135, 1, 1)],
-        vec![(0, 1, 1)],
-        vec![(20135, 0, 1)],
-        vec![(20135, 1, 0)],
-        vec![(20135, 1, 6)],
-    ] {
-        let event = EventEffects { hints, ..Default::default() };
-        assert!(game.clone().apply_effects(&event).is_err(), "{event:?}");
-    }
-    Ok(())
-}
-
-#[test]
-fn invalid_counts_conflicting_flags_and_out_of_range_deltas_fail() -> Result<()> {
-    let mut game = game_for_replay()?;
-    game.base.uma.five_status[0] = 1;
-    game.base.uma.skill_pt = 1;
-    game.base.uma.vital = 1;
-    let mut input = serde_json::to_value(EventEffects {
-        flags: Some(UmaFlags::default()),
-        ..Default::default()
-    })?;
-    for (field, value) in [
-        ("positive_thinking_count", -1),
-        ("lucky_count", -1),
-        ("refresh_mind", -1),
-        ("ill", i32::from(Ill::ANY.bits())),
-        ("ill", i32::from(Ill::BAD_TRAINER.bits())),
-    ] {
-        let mut invalid = input.clone();
-        invalid["flags"][field] = json!(value);
-        let event: EventEffects = serde_json::from_value(invalid)?;
-        assert!(game.clone().apply_effects(&event).is_err(), "{field}");
-    }
-    input["flags"]["qiezhe"] = json!(true);
-    input["flags"]["xiaoqie"] = json!(true);
-    let event: EventEffects = serde_json::from_value(input)?;
-    assert!(game.clone().apply_effects(&event).is_err());
-
-    for (field, delta) in [
-        ("stats", json!([i32::MAX, 0, 0, 0, 0, 0])),
-        ("stats", json!([i32::MIN, 0, 0, 0, 0, 0])),
-        ("stats", json!([0, 0, 0, 0, 0, i32::MAX])),
-        ("stats", json!([0, 0, 0, 0, 0, -2])),
-        ("limits", json!([0, 0, 0, 0, i32::MAX])),
-        ("limits", json!([0, 0, 0, 0, i32::MIN])),
-        ("max_vital", json!(i32::MAX)),
-        ("max_vital", json!(i32::MIN)),
-        ("vital", json!(i32::MAX)),
-        ("motivation", json!(-5)),
-        ("motivation", json!(5)),
-    ] {
-        let mut invalid = serde_json::to_value(EventEffects::default())?;
-        invalid[field] = delta;
-        let event: EventEffects = serde_json::from_value(invalid)?;
-        assert!(game.clone().apply_effects(&event).is_err(), "{event:?}");
-    }
+    let mut rng = StdRng::seed_from_u64(7);
+    let before = game.clone();
+    assert!(game.apply_event(&event, 1, &mut rng).is_err());
+    assert_eq!(game, before);
+    game.apply_event(&event, 0, &mut rng)?;
+    assert_eq!(game.uma().flags.lucky_count, 0);
+    assert!(game.uma().flags.ill.is_empty());
+    assert_eq!(game.persons[1].friendship, before.persons[1].friendship + 7);
+    assert_eq!(game.base.deck[1].friendship, game.persons[1].friendship);
+    assert_eq!(game.persons[0], before.persons[0]);
+    game.apply_event(&event, 0, &mut rng)?;
+    assert!(game.uma().flags.ill.contains(Ill::FAT));
     Ok(())
 }

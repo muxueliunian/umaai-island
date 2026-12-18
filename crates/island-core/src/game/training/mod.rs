@@ -28,6 +28,10 @@ pub struct TrainingPreview {
     pub vitality: i32,
     /// 面板显示的失败百分比。
     pub failure_rate: u8,
+    /// 失败时行动本身的体力变化，不含行动后重伤回复。
+    pub(crate) failure_vitality: i32,
+    /// 实际同训支援卡的位集，最低位为第一个卡槽，包含塔克。
+    pub(crate) partner_mask: u8,
     /// 成功时获得的发展 Pt。
     pub development: u16,
     /// 可领取灵感的卡组槽位，从零开始。
@@ -51,13 +55,12 @@ impl TrainingPreview {
 struct Training {
     preview: TrainingPreview,
     participants: Participants,
-    failure_vitality: i32,
 }
 
 // 只读行动前的支援固有条件。技能 Pt 和灵感等级均不代表已经学会的技能数。
 struct TrainingConditions<'a> {
     participants: &'a Participants,
-    level: usize,
+    ordinary_level: Option<usize>,
     vital: i32,
     max_vital: i32,
     learned_skills: LearnedSkills,
@@ -78,16 +81,6 @@ impl IslandGame {
         let participants = self.participants(action)?;
         let island = *action == Action::IslandTrain;
         let ordinary = !island && !schedule::camp(day);
-        if !ordinary {
-            for (slot, _) in participants.supports() {
-                let card = self.base.deck.get(slot).context("训练卡槽越界")?;
-                ensure!(
-                    card.data.unique_effect_type != 11 || !self.card_unlocked(card),
-                    "卡 {} 的岛训或合宿等级判定待核",
-                    card.card_id
-                );
-            }
-        }
         let slots = usize::from(participants.shining_facilities());
         let facility = self.data.effects(&self.built()?, command, slots)?;
         let evaluation = self.bonuses()?;
@@ -98,15 +91,9 @@ impl IslandGame {
             Action::Train(index) => Some(usize::from(*index)),
             _ => None,
         };
-        let level = match training {
-            Some(slot) => self.effective_level(slot),
-            None => (0..5)
-                .map(|i| self.ordinary_level(i))
-                .max()
-                .context("缺少普通训练等级")?,
-        };
-        if ordinary {
-            let slot = training.context("缺少训练位置")?;
+        let level = training.map(|slot| self.effective_level(slot));
+        let ordinary_level = level.filter(|_| ordinary);
+        if let (Some(slot), Some(level)) = (training, ordinary_level) {
             basis = self.data.ordinary_row(slot, level)?;
             percent.fill(evaluation.map_or(0, |b| i32::from(b.training())));
             if slot == 4 {
@@ -116,7 +103,7 @@ impl IslandGame {
         let uma = &self.base.uma;
         let conditions = TrainingConditions {
             participants: &participants,
-            level,
+            ordinary_level,
             vital: uma.vital,
             max_vital: uma.max_vital,
             learned_skills: self.learned_skills,
@@ -161,7 +148,7 @@ impl IslandGame {
             }
         }
 
-        let failure_rate = if let Some(train) = training {
+        let failure_rate = if let (Some(train), Some(level)) = (training, level) {
             let threshold = Data::get()?
                 .consts
                 .training_vital_threshold
@@ -175,8 +162,7 @@ impl IslandGame {
             } else {
                 0
             };
-            let rate = effects.failure(uma.vital, (threshold * 10.0).round() as i32, bias)?;
-            self.known_failure_rate(&participants, train, rate)?
+            effects.failure(uma.vital, (threshold * 10.0).round() as i32, bias)?
         } else {
             0
         };
@@ -193,16 +179,14 @@ impl IslandGame {
             upper,
             vitality: effects.vitality(basis[6])?,
             failure_rate,
+            failure_vitality,
+            partner_mask: participants.supports().fold(0, |mask, (slot, _)| mask | (1 << slot)),
             development,
             hint_candidates: participants.hints().to_vec(),
             collect_all: participants.all_hints(),
             raw_gain,
         };
-        Ok(Training {
-            preview,
-            participants,
-            failure_vitality,
-        })
+        Ok(Training { preview, participants })
     }
 
     pub(super) fn roll_training(&mut self, action: &Action, rng: &mut impl Rng) -> Result<()> {
@@ -212,28 +196,10 @@ impl IslandGame {
         self.apply_training(action, training, success, rng)
     }
 
-    /// 按已知结果结算，供回放核对成功和失败分支。
-    pub fn settle_training(&mut self, action: &Action, success: bool, rng: &mut impl Rng) -> Result<()> {
-        self.require_observed()?;
+    #[cfg(test)]
+    pub(super) fn settle_training(&mut self, action: &Action, success: bool, rng: &mut impl Rng) -> Result<()> {
         self.ensure_action(action)?;
         let training = self.calculate(action)?;
-        self.apply_training(action, training, success, rng)
-    }
-
-    pub(super) fn settle_recorded_training(
-        &mut self,
-        action: &Action,
-        success: bool,
-        slots: &[usize],
-        rng: &mut impl Rng,
-    ) -> Result<()> {
-        self.ensure_action(action)?;
-        let mut training = self.calculate(action)?;
-        if success {
-            training.participants.select_observed(slots)?;
-        } else {
-            ensure!(slots.is_empty(), "失败训练不能领取灵感");
-        }
         self.apply_training(action, training, success, rng)
     }
 
@@ -241,12 +207,6 @@ impl IslandGame {
         let day = self.day()?;
         let island = *action == Action::IslandTrain;
         ensure!(success || !island, "岛训练不能失败");
-        if let Action::Train(i) = action
-            && let Some(Some(rate)) = self.support_history.observed_failure.get(usize::from(*i))
-        {
-            ensure!(success || *rate > 0, "实测失败率为零的训练不能按失败结算");
-            ensure!(!success || *rate < 100, "实测失败率为 100% 的训练不能按成功结算");
-        }
         if success {
             self.validate_training_bonds(&train.participants)?;
         }
@@ -267,7 +227,7 @@ impl IslandGame {
             self.pending_hints = self.reward_participants(&train.participants, rng)?;
         } else {
             let uma = &mut self.base.uma;
-            uma.vital = (uma.vital + train.failure_vitality).clamp(0, uma.max_vital);
+            uma.vital = (uma.vital + train.preview.failure_vitality).clamp(0, uma.max_vital);
             self.queue_training_failure(action, train.preview.failure_rate)?;
         }
         Ok(())
@@ -286,7 +246,7 @@ mod tests {
     use umasim::trainer::RandomTrainer;
 
     use super::*;
-    use crate::game::replay::game_for_replay;
+    use crate::game::test_game;
 
     #[test]
     fn layers_round_separately_and_stop_at_the_raw_limit() -> Result<()> {
@@ -305,10 +265,10 @@ mod tests {
 
     #[test]
     fn failed_training_grants_neither_points_nor_bond_or_success() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(3);
         while game.day()? != 5 || game.stage != crate::Stage::Train {
-            game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+            game.run_stage(&RandomTrainer, &mut rng)?;
             assert!(game.next());
         }
         game.uma_mut().vital = 20;
@@ -333,9 +293,9 @@ mod tests {
 
     #[test]
     fn engine_and_manual_preview_share_one_training_calculation() -> Result<()> {
-        let mut game = game_for_replay()?;
+        let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(9);
-        game.run_fixture_stage(&RandomTrainer, &mut rng)?;
+        game.run_stage(&RandomTrainer, &mut rng)?;
         assert!(game.next());
         game.uma_mut().vital = 29;
         for i in 0..5 {

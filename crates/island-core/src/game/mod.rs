@@ -1,14 +1,13 @@
 //! 剧本局面（`IslandGame`）、资源快照与装配
 //!
 //! 状态底座复用引擎 [`BaseGame`]（回合 / 马娘 / 卡组 / 继承 / 规则流），剧本只加自己的
-//! 阶段机、人头与剧本资产。契约 impl 集中在 [`traits`]，本文件只放 inherent 方法。
+//! 阶段机、人头与剧本资产。游戏契约集中在 [`traits`]，搜索适配由搜索模块负责。
 
 pub mod action;
 mod commands;
 mod construction;
 mod events;
 mod racing;
-pub mod replay;
 pub mod restore;
 mod rewards;
 mod roster;
@@ -34,21 +33,39 @@ use umasim::game::{Game, InheritInfo, SupportCard, Trainer};
 pub use action::Action;
 pub use commands::HomeCommands;
 use construction::Construction;
+pub(crate) use construction::PlanPreview;
 pub use construction::{BuildPlan, ConstructionView};
-pub use events::{
-    ActionOutcome, EventChoice, EventEffects, EventSource, Experiment, FixedEvent, HintLedger, KnownEvent, KnownEvents,
-    RaceComparison, RaceResult, TuckerCheck, TuckerRepeat, TuckerReport,
-};
-use events::{EventProgress, HintInput};
+pub use events::HintLedger;
+use events::TurnOutcome;
+#[cfg(test)]
+pub(crate) use racing::test_race_panel;
 pub use racing::{Aptitudes, CareerFailure, RaceGoal, RaceProgram, RaceRecord};
-use roster::{Participants, Placement};
+pub(crate) use rewards::apply_layer;
+use roster::Participants;
 pub use stage::Stage;
 pub use training::TrainingPreview;
 
 use crate::IslandConfig;
 use crate::config::EventRules;
 pub use crate::config::{LearnedSkills, TuckerChoices};
-use crate::data::IslandData;
+use crate::data::{Facilities, IslandData, PlanWindow};
+
+/// 当前建设窗口和估值资源的值快照，不复制计划与灵感账本。
+#[derive(Clone, Copy)]
+pub(crate) struct EvalState {
+    /// 本期规划窗口，末期评价后或缺失剧本状态时为空。
+    pub(crate) window: Option<PlanWindow>,
+    /// 速、耐、力、根、智、海之家的完整状态编号。
+    pub(crate) facilities: [u16; 6],
+    /// 本期累计发展 Pt。
+    pub(crate) points: u32,
+    /// 已实际结算的最高建设节点。
+    pub(crate) settled: u16,
+    /// 当前岛训券库存。
+    pub(crate) tickets: u8,
+    /// 已知的累计粉丝数。
+    pub(crate) fans: Option<u32>,
+}
 
 /// 当前无人岛专属资源的只读快照。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,7 +80,7 @@ pub struct IslandView {
     /// 本局已结算的大好评次数。
     #[serde(default)]
     pub great_reviews: u8,
-    /// 已核对的粉丝总数。缺少输入时为 None。
+    /// 累计粉丝数。通用帧未提供时为 None。
     #[serde(default)]
     pub fans: Option<u32>,
 }
@@ -85,7 +102,6 @@ pub struct IslandGame {
     races: racing::Races,
     fans: Option<u32>,
     support_history: training::SupportHistory,
-    board_ready: bool,
     house: Vec<usize>,
     specialty: [i32; 5],
     review_levels: u8,
@@ -96,8 +112,10 @@ pub struct IslandGame {
     rules: EventRules,
     tucker: events::Tucker,
     tucker_choices: TuckerChoices,
-    event_progress: EventProgress,
-    experiment: Option<events::Trial>,
+    outcome: TurnOutcome,
+    great_reviews: u8,
+    /// 仅搜索分支的后续规划使用快速单候选。
+    rollout_fast_plan: bool,
     /// 剧本自持策略流（动作结算与剧本机制随机；从规则主种子派生）
     strategy: Option<StrategyRng>,
     /// 剧本自持资产（宿主载入后注入；训练表等数值都取自它）
@@ -119,7 +137,7 @@ impl DerefMut for IslandGame {
 }
 
 impl IslandGame {
-    /// 使用编入塔克的卡组建局。宿主须先调用 `umaai_core::Data::init`。
+    /// 按日服规则建局。宿主须先调用 `umaai_core::Data::init`。
     ///
     /// `data` 是剧本自持资产（宿主载入后注入）：训练基础值表等数值都取自它。
     pub fn newgame(
@@ -133,17 +151,16 @@ impl IslandGame {
         let mut base = BaseGame::new(uma_id, deck_ids, inherit, data.initial_limits(), race_grades)?;
         let (construction, tucker) = Construction::from_deck(&data, &base.deck)?;
         // 通用底座默认选最后一张友人或团体卡。岛上只按塔克的实际卡片登记外出进度。
-        base.friend = umasim::game::FriendState::new(Some(tucker))?;
+        base.friend = umasim::game::FriendState::new(tucker)?;
         let mut game = Self {
             base,
             persons: Vec::new(),
             stage: Stage::Begin,
             construction: Some(construction),
             home: None,
-            races: Default::default(),
-            fans: None,
+            races: racing::Races::new_career(),
+            fans: Some(0),
             support_history: Default::default(),
-            board_ready: false,
             house: Vec::new(),
             specialty: [0; 5],
             review_levels: 0,
@@ -154,11 +171,13 @@ impl IslandGame {
             rules: Default::default(),
             tucker: Default::default(),
             tucker_choices: Default::default(),
-            event_progress: Default::default(),
-            experiment: None,
+            outcome: TurnOutcome::Pending,
+            great_reviews: 0,
+            rollout_fast_plan: false,
             strategy: None,
             data,
         };
+        game.update_race_filter()?;
         game.init_persons()?;
         game.grant_starting_bonds()?;
         Ok(game)
@@ -171,7 +190,6 @@ impl IslandGame {
 
     /// 登记当前行动前已知的粉丝总数。只接受未执行的行动面板。
     pub fn set_fan_count(&mut self, day: u8, fans: u32) -> Result<()> {
-        self.require_observed()?;
         ensure!(
             self.stage == Stage::Train
                 && self.day()? == day
@@ -221,7 +239,7 @@ impl IslandGame {
         IslandView {
             construction: self.construction.as_ref().map(Construction::view),
             hints: self.hints.iter().collect(),
-            great_reviews: self.event_progress.great_reviews(),
+            great_reviews: self.great_reviews,
             fans: self.fans,
         }
     }
@@ -231,27 +249,43 @@ impl IslandGame {
         Ok((self.base.turn + 1) as u8)
     }
 
+    /// 返回只读估值快照。只有通用帧时没有建设窗口，设施按未建设、资源按零处理。
+    pub(crate) fn eval_state(&self) -> EvalState {
+        let state = self.construction.as_ref();
+        let resources = state.map(Construction::resources).unwrap_or_default();
+        EvalState {
+            window: state.and_then(Construction::window),
+            facilities: state.map_or(Facilities::INITIAL, Construction::built),
+            points: resources.points,
+            settled: resources.settled,
+            tickets: resources.tickets,
+            fans: self.fans,
+        }
+    }
+
+    /// 只读预览当前规划阶段一份合法计划的两个建设节点和剩余预算。
+    pub(crate) fn plan_preview(&self, plan: &BuildPlan) -> Result<PlanPreview> {
+        ensure!(self.stage == Stage::Plan, "当前不是建设计划决策点");
+        self.progress()?.preview(&self.data, self.day()?, plan)
+    }
+
+    /// 按本期评价规则预览指定累计发展 Pt 的溢出回复量，尚未按当前体力截断。
+    pub(crate) fn review_recovery(&self, points: u32) -> Result<u16> {
+        Ok(self.progress()?.assessment(&self.data, points)?.recovery)
+    }
+
+    /// 校验当前规划阶段的有序计划，返回两个节点建成状态相同且字典序最小的候选。
+    pub fn representative_plan(&self, plan: &BuildPlan) -> Result<BuildPlan> {
+        ensure!(self.stage == Stage::Plan, "当前不是建设计划决策点");
+        self.progress()?.representative(&self.data, self.day()?, plan)
+    }
+
     fn progress(&self) -> Result<&Construction> {
         self.construction.as_ref().context("缺少无人岛建设状态，通用帧不能续跑")
     }
 
     fn progress_mut(&mut self) -> Result<&mut Construction> {
         self.construction.as_mut().context("缺少无人岛建设状态，通用帧不能续跑")
-    }
-
-    fn require_observed(&self) -> Result<()> {
-        ensure!(self.experiment.is_none(), "实验局不接受实录输入");
-        Ok(())
-    }
-
-    /// 在行动决策点记入一次已知结算，只推进发展 Pt 与券库存。
-    ///
-    /// `turn` 使用游戏回合 T1–78。传入本回合含事件的发展 Pt 总增量及是否耗券。
-    /// 用于只核对建设的资源回放，不代表已经参赛或通过限期，不能据此领取赛奖与结局。
-    /// 结算不选择行动、不改五维和体力。后续阶段仍由引擎按正常次序执行。
-    pub fn record_turn(&mut self, turn: u8, development: u16, spent_ticket: bool) -> Result<()> {
-        self.require_observed()?;
-        self.record_action(turn, development, spent_ticket)
     }
 
     fn record_action(&mut self, turn: u8, development: u16, spent_ticket: bool) -> Result<()> {
@@ -290,16 +324,6 @@ impl IslandGame {
         self.home.as_ref().is_none_or(|home| home.allows(401))
     }
 
-    fn ensure_end_input(&self, day: u8, allow_race: bool) -> Result<()> {
-        self.require_observed()?;
-        ensure!(
-            self.day()? == day && self.stage == Stage::End && !self.event_progress.end_complete(day),
-            "当前不是 T{day} 未结算的 End"
-        );
-        ensure!(allow_race || !self.race_entered(), "比赛回合的粉丝数请随赛果登记");
-        Ok(())
-    }
-
     fn built(&self) -> Result<[u16; 6]> {
         Ok(self.progress()?.built())
     }
@@ -321,7 +345,7 @@ impl IslandGame {
         (1 + count as usize / 4 + usize::from(self.review_levels)).min(5)
     }
 
-    // 实验建局和引擎入口都从同一主种子派生规则流及策略流。
+    // 引擎与剧本从同一主种子派生规则流及策略流。
     fn init_streams(&mut self, master: u64) {
         self.base.init_rule_streams(master);
         self.reset_strategy_stream();
@@ -332,83 +356,23 @@ impl IslandGame {
         self.strategy = StrategyRng::for_turn(self.base.master(), self.base.turn as u64);
     }
 
-    /// 按当前回合的实录执行 Begin 或 End。必须提供所有已发生的通用事件，明确没有时传空列表。
-    ///
-    /// 成功后由宿主调用一次 Game::next。缺项、冲突或结算失败时保留局面及随机流，可修正输入后重试。
-    pub fn settle_events(&mut self, day: u8, events: KnownEvents) -> Result<()> {
-        self.settle_with_inputs(day, events, None, HintInput::Sample)
-    }
-
-    fn settle_with_inputs(
-        &mut self,
-        day: u8,
-        events: KnownEvents,
-        placement: Option<&Placement>,
-        hints: HintInput<'_>,
-    ) -> Result<()> {
-        self.require_observed()?;
-        ensure!(day == self.day()?, "当前不是 T{day}");
-        let ready = match (&events, self.stage) {
-            (KnownEvents::Begin { .. }, Stage::Begin) => !self.board_ready,
-            (KnownEvents::End { .. }, Stage::End) => !self.event_progress.end_complete(day),
-            _ => false,
-        };
-        ensure!(ready, "T{day} 事件阶段不符或已结算");
-        events.check_groups()?;
-        self.event_transaction(day, Some(events), placement, hints)
-    }
-
-    fn run_event_stage(&mut self, day: u8) -> Result<()> {
-        // 宿主可重复调用已完成的阶段。显式实录的重复提交仍由 settle_with_inputs 拒绝。
-        if self.stage == Stage::End && self.event_progress.end_complete(day) {
-            return Ok(());
-        }
-        self.event_transaction(day, None, None, HintInput::Sample)
-    }
-
-    fn event_transaction(
-        &mut self,
-        day: u8,
-        batch: Option<KnownEvents>,
-        placement: Option<&Placement>,
-        mut hints: HintInput<'_>,
-    ) -> Result<()> {
-        // 同一阶段可能先发奖励再抽灵感。全部成功才连同随机流一起提交，失败可从原局重试。
-        let mut next = self.clone();
-        let mut streams = next.base.take_rule_streams()?;
-        match self.stage {
-            Stage::Begin => next.begin_events(day, batch, &mut streams, placement, &mut hints)?,
-            Stage::End => {
-                next.end_events(day, batch, &mut streams.event, &mut hints)?;
-                next.event_progress.complete_end(day)?;
-            }
-            Stage::Review => {
-                let (period, result) = next.review_events(&mut streams.event, &mut hints)?;
-                next.review_roster(period, result)?;
-            }
-            _ => anyhow::bail!("当前阶段不处理事件"),
-        }
-        hints.finish()?;
-        next.base.put_rule_streams(streams);
-        *self = next;
+    /// 在当前决策点执行给定动作，成功后保存策略流的位置。
+    pub(crate) fn apply_decision(&mut self, action: &Action) -> Result<()> {
+        let mut strategy = self.strategy.context("策略流缺失：应先调用 set_rule_master")?;
+        self.apply_action(action, &mut strategy)?;
+        self.strategy = Some(strategy);
         Ok(())
     }
 
-    fn begin_events(
-        &mut self,
-        day: u8,
-        batch: Option<KnownEvents>,
-        streams: &mut RuleStreams,
-        placement: Option<&Placement>,
-        hints: &mut HintInput<'_>,
-    ) -> Result<()> {
-        if self.board_ready {
-            return Ok(());
+    /// 克隆搜索分支，仅后续规划阶段改为直接构造一份计划。
+    pub(crate) fn rollout_branch(&self, rollout_seed: u64) -> Self {
+        // 同种子续跑保留已揭示面板消耗的固定流位置。新种子只影响后续未揭示结果。
+        let mut game = self.clone();
+        game.rollout_fast_plan = true;
+        if game.rule_master() != Some(rollout_seed) {
+            game.set_rule_master(rollout_seed);
         }
-        self.begin_stories(day, batch, &mut streams.event, hints)?;
-        self.prepare_panel(&mut streams.turn_fixed, placement)?;
-        self.board_ready = true;
-        Ok(())
+        game
     }
 
     fn checkpoint(&mut self, day: u8) -> Result<()> {
@@ -416,24 +380,52 @@ impl IslandGame {
         progress.checkpoint(&self.data, day)
     }
 
+    // 阶段内引擎回调需要可变访问整个局面，即使回调报错也要归还已消费的规则流。
+    fn with_rule_streams(&mut self, run: impl FnOnce(&mut Self, &mut RuleStreams) -> Result<()>) -> Result<()> {
+        let mut streams = self.base.take_rule_streams()?;
+        let result = run(self, &mut streams);
+        self.base.put_rule_streams(streams);
+        result
+    }
+
     /// 主循环与搜索分支共用同一套阶段结算。
-    pub(crate) fn stage_body<T: Trainer<Self>>(
-        &mut self,
-        trainer: &T,
-        decision: &mut StdRng,
-        strategy: &mut StrategyRng,
-    ) -> Result<()> {
+    fn stage_body<T: Trainer<Self>>(&mut self, trainer: &T, decision: &mut StdRng) -> Result<()> {
         let day = self.day()?;
         match self.stage {
-            Stage::Begin | Stage::End | Stage::Review => self.run_event_stage(day),
+            Stage::Begin if self.outcome == TurnOutcome::Pending => self.with_rule_streams(|game, streams| {
+                game.before_panel(day, &mut streams.event)?;
+                game.prepare_roster(&mut streams.turn_fixed)?;
+                for event in game.generate_events(&mut streams.event) {
+                    game.run_event(&event, trainer, decision, &mut streams.event)?;
+                }
+                game.outcome = TurnOutcome::Ready;
+                Ok(())
+            }),
+            Stage::End if self.outcome != TurnOutcome::Settled => self.with_rule_streams(|game, streams| {
+                game.end_events(day, &mut streams.event)?;
+                for event in std::mem::take(&mut game.base.unresolved_events) {
+                    game.run_event(&event, trainer, decision, &mut streams.event)?;
+                }
+                game.outcome = TurnOutcome::Settled;
+                Ok(())
+            }),
+            Stage::Begin | Stage::End => Ok(()),
+            Stage::Review => self.with_rule_streams(|game, streams| {
+                let assessment = game.review_events(&mut streams.event)?;
+                game.review_roster(assessment.period, assessment.result)
+            }),
             Stage::Plan | Stage::Train => {
-                if self.experiment.is_some() && self.stage == Stage::Train && !self.has_enough_fans()? {
+                if self.stage == Stage::Train
+                    && self.construction.is_some()
+                    && self.target_today(day)?
+                    && (!self.race_command_enabled() || !self.has_enough_fans()?)
+                {
                     return self.record_missed_target(day);
                 }
                 let actions = self.list_actions()?;
                 let selection = trainer.select_action(self, &actions, decision)?;
                 let action = actions.get(selection).context("训练员返回的动作下标越界")?;
-                self.apply_action(action, strategy)
+                self.apply_decision(action)
             }
             Stage::CheckPoint => self.checkpoint(day),
         }
@@ -445,4 +437,16 @@ impl IslandGame {
 /// 数据根与配置由宿主注入：本函数只读宿主给的 [`Config`] 与 [`IslandData`]，不碰任何路径。
 pub fn build_game(cfg: &Config, data: Arc<IslandData>) -> Result<IslandGame> {
     IslandGame::newgame(cfg.sim.uma, &cfg.sim.cards, cfg.inherit(), cfg.race_grades()?, data)
+}
+
+#[cfg(test)]
+pub(crate) fn test_game() -> Result<IslandGame> {
+    let dir = crate::testing::data_dir();
+    umaai_core::Data::init(&dir)?;
+    let mut cfg = Config::load_from_data_root(&dir, None)?;
+    cfg.sim.uma = 102902;
+    cfg.sim.cards = vec![302604, 300624, 302634, 300194, 300440, 302574];
+    let mut game = build_game(&cfg, IslandData::load(&dir)?.into())?;
+    game.set_rule_master(cfg.sim.seed);
+    Ok(game)
 }

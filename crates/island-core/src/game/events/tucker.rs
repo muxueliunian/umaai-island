@@ -2,20 +2,34 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use rand::Rng;
+use umaai_core::gamedata::{ActionValue, EventChoice, EventData};
 use umasim::game::{FriendOutState, Game, PersonType, SupportCard};
 
 use super::IslandGame;
 use crate::config::TuckerChoices;
 
 #[cfg(test)]
-mod checks;
-mod observation;
-#[cfg(test)]
-mod samples;
-#[cfg(test)]
 mod tests;
 
-pub use observation::{TuckerCheck, TuckerRepeat, TuckerReport};
+const UNLOCK: u32 = 809049004;
+const NEW_YEAR: u32 = 809049021;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TuckerRepeat {
+    Miss,
+    Raised,
+    Steady,
+}
+
+fn event(id: u32, name: &str) -> EventData {
+    // 塔克使用本剧本的奖励与已配置选项，通用友人表属于其他剧本。
+    EventData {
+        id,
+        name: name.into(),
+        choices: vec![vec![EventChoice::default()]],
+        ..Default::default()
+    }
+}
 
 fn draw_repeat(repeat: u8, great: u8, mut draw: impl FnMut() -> u8) -> TuckerRepeat {
     if draw() >= repeat {
@@ -40,15 +54,23 @@ pub(in crate::game) struct Tucker {
     queued: Option<usize>,
     active: Specialty,
     next: Specialty,
-    started: u8,
     finished: bool,
-    checks: observation::Observations,
 }
 
 struct Outing {
     step: usize,
     reward: Reward,
     development: Option<u16>,
+}
+
+impl Outing {
+    fn hint(&self) -> Option<(u8, u8)> {
+        match self.step {
+            1 => Some((1, 2)),
+            4 => Some((2, 3)),
+            _ => None,
+        }
+    }
 }
 
 impl Tucker {
@@ -67,10 +89,6 @@ impl Tucker {
         let reward = Reward::outing(step, choices.recover_on_third)?;
         let development = outing_extra(day, level(card), choices.gain_development[step]);
         Ok(Outing { step, reward, development })
-    }
-
-    pub(in crate::game) fn next_day(&mut self) {
-        self.checks = Default::default();
     }
 }
 
@@ -161,31 +179,37 @@ impl IslandGame {
         Ok(slot)
     }
 
-    fn reward_tucker(&mut self, slot: usize, reward: Reward) -> Result<()> {
+    fn scaled_tucker_reward(&self, reward: &Reward) -> ActionValue {
         let effect = 100 + self.base.friend.event_bonus;
         let recovery = 100 + self.base.friend.vital_bonus;
-        self.award_stats(reward.stats.map(|value| value * effect / 100))?;
+        ActionValue {
+            status_pt: reward.stats.map(|value| value * effect / 100),
+            vital: reward.vital * recovery / 100,
+            max_vital: reward.max_vital,
+            motivation: reward.motivation,
+            friendship: reward.friendship,
+            hint_level: 0,
+        }
+    }
+
+    fn reward_tucker(&mut self, slot: usize, reward: Reward) -> Result<()> {
+        let value = self.scaled_tucker_reward(&reward);
+        self.award_stats(value.status_pt)?;
         let uma = &mut self.base.uma;
-        uma.max_vital = uma
-            .max_vital
-            .checked_add(reward.max_vital)
-            .context("塔克体力上限溢出")?;
-        uma.vital = uma
-            .vital
-            .saturating_add(reward.vital * recovery / 100)
-            .min(uma.max_vital);
-        uma.add_motivation(reward.motivation);
-        self.base.add_friendship(&mut self.persons, slot, reward.friendship);
+        uma.max_vital = uma.max_vital.checked_add(value.max_vital).context("塔克体力上限溢出")?;
+        uma.vital = uma.vital.saturating_add(value.vital).min(uma.max_vital);
+        uma.add_motivation(value.motivation);
+        self.base.add_friendship(&mut self.persons, slot, value.friendship);
         self.tucker.next.event = reward.specialty;
         Ok(())
     }
 
     /// 成功训练时记录实际同训者。训练后事件延至建设与灵感结算之后。
     pub(in crate::game) fn queue_tucker_training(&mut self, partners: impl Iterator<Item = usize>) -> Result<()> {
-        let slot = self.tucker_slot()?;
-        if self.base.friend.out_state == FriendOutState::Away {
+        if self.base.friend.card_id.is_none() || self.base.friend.out_state == FriendOutState::Away {
             return Ok(());
         }
+        let slot = self.tucker_slot()?;
         let mut present = false;
         let mut shared = vec![0; self.base.deck.len()];
         let bonus = Tucker::shared_bonus(&self.base.deck[slot], self.taiwan_training)?;
@@ -218,10 +242,7 @@ impl IslandGame {
             self.reward_tucker(slot, reward)?;
             self.base.friend.out_state = FriendOutState::BeforeUnlock;
         } else {
-            let bond = self.persons.get(slot).context("塔克槽位越界")?.friendship;
-            let outcome = self
-                .tucker
-                .check_repeat(self.day()?, bond, self.base.uma.motivation, &self.rules, rng)?;
+            let outcome = draw_repeat(self.rules.repeat, self.rules.great, || rng.random_range(0..100u8));
             if outcome == TuckerRepeat::Miss {
                 return Ok(());
             }
@@ -257,34 +278,65 @@ impl IslandGame {
         Ok(())
     }
 
-    /// 每个游戏回合开始时切换一次临时效果，并在生成面板前处理解锁和经典年新年。
-    pub(in crate::game) fn begin_tucker(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
-        if self.tucker.started == day {
+    /// 上回合的临时效果仅用于今天的普通面板。目标赛和合宿直接消耗。
+    pub(in crate::game) fn begin_tucker(&mut self, day: u8, _: &mut impl Rng) -> Result<()> {
+        if self.base.friend.card_id.is_none() {
             return Ok(());
         }
-        self.tucker.active = std::mem::take(&mut self.tucker.next);
-        self.tucker.started = day;
-        if self.base.friend.out_state == FriendOutState::BeforeUnlock {
-            let slot = self.tucker_slot()?;
-            let bond = self.persons[slot].friendship;
-            if self
-                .tucker
-                .check_unlock(day, bond, self.base.uma.motivation, &self.rules, rng)?
-            {
-                self.unlock_tucker(slot)?;
-            }
-        }
-        if day == 25 && self.base.friend.out_state == FriendOutState::AfterUnlock {
-            let slot = self.tucker_slot()?;
-            let reward = Reward {
-                stats: [10, 0, 0, 0, 0, 0],
-                vital: 15,
-                ..Reward::BASE
-            };
-            self.reward_tucker(slot, reward)?;
-            self.add_skill_hint(20324, 1, 3)?;
-        }
+        let bonus = std::mem::take(&mut self.tucker.next);
+        self.tucker.active = if crate::game::schedule::camp(day) || self.target_today(day)? {
+            Specialty::default()
+        } else {
+            bonus
+        };
         Ok(())
+    }
+
+    pub(super) fn tucker_new_year(&self) -> Option<EventData> {
+        (self.base.turn == 24
+            && self.base.friend.card_id.is_some()
+            && self.base.friend.out_state == FriendOutState::AfterUnlock
+            && !self.base.events.contains_key(&NEW_YEAR))
+        .then(|| event(NEW_YEAR, "塔克新年"))
+    }
+
+    pub(super) fn tucker_unlock(&self, rng: &mut impl Rng) -> Option<EventData> {
+        if self.base.friend.out_state != FriendOutState::BeforeUnlock {
+            return None;
+        }
+        let slot = self.person_index_of_card(self.base.friend.card_id?)?;
+        let bond = self.persons.get(slot)?.friendship;
+        let rate = if bond >= 60 {
+            self.rules.unlock_high
+        } else {
+            self.rules.unlock_low
+        };
+        (rng.random_range(0..100u8) < rate).then(|| event(UNLOCK, "塔克外出解锁"))
+    }
+
+    pub(super) fn apply_tucker_event(&mut self, id: u32) -> Result<()> {
+        if self.base.friend.card_id.is_none() {
+            return Ok(());
+        }
+        match id {
+            UNLOCK if self.base.friend.out_state == FriendOutState::BeforeUnlock => {
+                self.unlock_tucker(self.tucker_slot()?)
+            }
+            NEW_YEAR
+                if self.base.friend.out_state == FriendOutState::AfterUnlock
+                    && self.base.turn == 24
+                    && self.base.events.get(&NEW_YEAR) == Some(&1) =>
+            {
+                let reward = Reward {
+                    stats: [10, 0, 0, 0, 0, 0],
+                    vital: 15,
+                    ..Reward::BASE
+                };
+                self.reward_tucker(self.tucker_slot()?, reward)?;
+                self.add_skill_hint(20324, 1, 3)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// 本回合擅长位权重的万分比。先合并整数分子，落位前只换算一次。
@@ -302,9 +354,7 @@ impl IslandGame {
         }
     }
 
-    /// 消耗一个外出段和一个行动。追加事件有单独的时窗，技能 Pt 固定为 3。
-    pub(in crate::game) fn tucker_outing(&mut self) -> Result<()> {
-        let day = self.day()?;
+    fn next_outing(&self, day: u8) -> Result<(usize, Outing)> {
         let slot = self.tucker_slot()?;
         ensure!(self.base.can_friend_outing(), "塔克外出未解锁或已经用完");
         let outing = Tucker::outing(
@@ -313,14 +363,34 @@ impl IslandGame {
             &self.base.friend.out_used,
             &self.tucker_choices,
         )?;
+        Ok((slot, outing))
+    }
+
+    /// 只读预览合法外出的卡面倍率后奖励和发展 Pt，含追加事件与净增灵感，五维尚未折半。
+    pub(crate) fn tucker_outing_preview(&self) -> Result<(ActionValue, u16)> {
+        self.ensure_action(&crate::game::Action::TuckerOuting)?;
+        let (_, outing) = self.next_outing(self.day()?)?;
+        let mut value = self.scaled_tucker_reward(&outing.reward);
+        if let Some((rarity, levels)) = outing.hint() {
+            value.hint_level = i32::from(super::hints::capped_gain(self.hints.level(20365, rarity), levels));
+        }
+        if outing.development.is_some() {
+            value.status_pt[5] += 3;
+        }
+        Ok((value, outing.development.unwrap_or_default()))
+    }
+
+    /// 消耗一个外出段和一个行动。追加事件有单独的时窗，技能 Pt 固定为 3。
+    pub(in crate::game) fn tucker_outing(&mut self) -> Result<()> {
+        let day = self.day()?;
+        let (slot, outing) = self.next_outing(day)?;
         // 本体、追加奖励和已使用段数须同时生效，后续一笔领取失败时保留行动机会。
         let mut next = self.clone();
         next.record_action(day, outing.development.unwrap_or_default(), false)?;
+        let hint = outing.hint();
         next.reward_tucker(slot, outing.reward)?;
-        match outing.step {
-            1 => next.add_skill_hint(20365, 1, 2)?,
-            4 => next.add_skill_hint(20365, 2, 3)?,
-            _ => {}
+        if let Some((rarity, levels)) = hint {
+            next.add_skill_hint(20365, rarity, levels)?;
         }
         if outing.development.is_some() {
             next.award_stats([0, 0, 0, 0, 0, 3])?;
@@ -333,7 +403,10 @@ impl IslandGame {
     /// 剧本结局之后，仅对已首遇的塔克结算一次。两档均用折半前终值，不再应用卡面倍率。
     pub(super) fn finish_tucker(&mut self) -> Result<()> {
         let state = self.base.friend.out_state;
-        if self.tucker.finished || !matches!(state, FriendOutState::BeforeUnlock | FriendOutState::AfterUnlock) {
+        if self.base.friend.card_id.is_none()
+            || self.tucker.finished
+            || !matches!(state, FriendOutState::BeforeUnlock | FriendOutState::AfterUnlock)
+        {
             return Ok(());
         }
         let used = &self.base.friend.out_used;

@@ -1,5 +1,7 @@
 # 无人岛模拟器机制核对
 
+> 历史记录。以下接口、命令与结果对应当时版本。当前请查[前向验收](tests_overview.md)与[近似清单](stubs.md)。
+
 2026-12-18。P1 至 P4 依次验收。此处集中记录实录与未核实部分，输入格式、验收结果和复查命令见[分项验收](simulator-validation.md)。首版仍要求编入塔克。
 
 ## 1. 支援卡固有
@@ -29,7 +31,7 @@
 
 **本轮采用的可调模型。** 首遇后，塔克实际参加且成功的训练先以 40% 触发重复事件。已经触发时，额外干劲 +1 的条件概率取 10%。在这套模型下，每次符合条件的同训有 `0.40 × 0.10 = 4%` 的机会抽到升干劲，达到干劲上限时实际增量可为零。首遇、解锁、新年、外出均另算。参数见 [island_config.toml](../data/island_config.toml) 和[事件实现](../crates/island-core/src/game/events/tucker.rs)。
 
-[观测接口](../crates/island-core/src/game/events/tucker/observation.rs)分别用 `set_observed_tucker_unlock` 与 `set_observed_tucker_repeat` 代替本次抽签。`tucker_report()` 只返回本回合已处理判定及来源。实录封顶单列 `Capped`，没有升档证据时不填作未命中。
+观测接口分别用 `set_observed_tucker_unlock` 与 `set_observed_tucker_repeat` 代替本次抽签。`tucker_report()` 只返回本回合已处理判定及来源。实录封顶单列 `Capped`，没有升档证据时不填作未命中。
 
 | 可比对象 | 训练后事件取样键 | 参考模拟器对重复事件的处理 |
 |---|---|---|
@@ -60,7 +62,7 @@
 
 ## 3. 通用事件
 
-[阶段入口](../crates/island-core/src/game/mod.rs)通过 `settle_events` 接收[当前阶段的已知事件](../crates/island-core/src/game/events/known.rs)。`generate_events` 不另生成剧情，旧 `apply_event` 拒绝无阶段的输入。缺记录、阶段不符或前后矛盾会报错。空列表表示调用者确认没有其他事件，不能自动发现漏报的随机剧情。
+[阶段入口](../crates/island-core/src/game/mod.rs)通过 `settle_events` 接收当前阶段的已知事件。`generate_events` 不另生成剧情，旧 `apply_event` 拒绝无阶段的输入。缺记录、阶段不符或前后矛盾会报错。空列表表示调用者确认没有其他事件，不能自动发现漏报的随机剧情。
 
 | 事件 | 已核对行为 |
 |---|---|

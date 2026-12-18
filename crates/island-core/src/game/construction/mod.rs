@@ -12,6 +12,18 @@ use crate::IslandData;
 use crate::data::{Assessment, Bonuses, Facilities, PlanWindow};
 pub use plan::BuildPlan;
 use plan::CommittedPlan;
+pub(crate) use plan::PlanPreview;
+
+/// 本期进度与实际库存，不包含待建设的目标清单。
+#[derive(Clone, Copy, Default)]
+pub(super) struct Resources {
+    /// 本期累计发展 Pt。
+    pub(super) points: u32,
+    /// 已实际结算的最高建设节点。
+    pub(super) settled: u16,
+    /// 当前岛训券库存。
+    pub(super) tickets: u8,
+}
 
 /// 建设与评价的只读快照。回合按游戏内 T1–T78 计。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,10 +88,12 @@ pub(super) struct Construction {
 }
 
 impl Construction {
-    /// 用同一张塔克初始化预算档和友人进度，返回带突破档的卡号。
-    pub(super) fn from_deck(data: &IslandData, deck: &[SupportCard]) -> Result<(Self, u32)> {
+    /// 按塔克卡号和突破档初始化预算，未编入时使用零档。
+    pub(super) fn from_deck(data: &IslandData, deck: &[SupportCard]) -> Result<(Self, Option<u32>)> {
         let mut matches = deck.iter().filter(|card| card.data.chara_id == 9049);
-        let card = matches.next().context("无人岛离线跑局需要编入塔克")?;
+        let Some(card) = matches.next() else {
+            return Ok((Self::new(data, 0)?, None));
+        };
         ensure!(matches.next().is_none(), "卡组中重复编入塔克");
         // 离线卡表使用该突破档的满级面板。实机续跑须以帧内档位为准。
         let deck_id = match (card.card_id, card.rank) {
@@ -88,7 +102,7 @@ impl Construction {
             (30257, 3..=4) => 3,
             _ => bail!("未知塔克卡片或突破档位 {}/{}", card.card_id, card.rank),
         };
-        Ok((Self::new(data, deck_id)?, card.card_id * 10 + card.rank))
+        Ok((Self::new(data, deck_id)?, Some(card.card_id * 10 + card.rank)))
     }
 
     pub(super) fn new(data: &IslandData, deck_id: u8) -> Result<Self> {
@@ -106,23 +120,33 @@ impl Construction {
     }
 
     pub(super) fn view(&self) -> ConstructionView {
+        let resources = self.resources();
         ConstructionView {
             deck_id: self.deck_id,
             budget: self.current.map_or(0, |p| p.window.target()),
-            points: self.points,
-            tickets: self.tickets,
+            points: resources.points,
+            tickets: resources.tickets,
             facilities: self.facilities,
             plan: self
                 .current
                 .and_then(|p| p.plan)
                 .map_or_else(Vec::new, |p| p.targets().to_vec()),
-            settled: self.current.map_or(0, |p| p.settled),
+            settled: resources.settled,
             last_result: self.last_result(),
         }
     }
 
     pub(super) fn built(&self) -> [u16; 6] {
         self.facilities
+    }
+
+    /// 提取当前进度和库存，不展开已提交的建设计划。
+    pub(super) fn resources(&self) -> Resources {
+        Resources {
+            points: self.points,
+            settled: self.current.map_or(0, |p| p.settled),
+            tickets: self.tickets,
+        }
     }
 
     pub(super) fn last_result(&self) -> Option<(u8, u8)> {
@@ -145,11 +169,29 @@ impl Construction {
         Ok(period)
     }
 
-    pub(super) fn plans(&self, data: &IslandData, turn: u8) -> Result<Vec<BuildPlan>> {
-        let period = self.planning(turn)?;
-        let plans = BuildPlan::enumerate(data, &self.facilities, period.window.target())?;
+    /// 当前规划点的合法等价代表。快速模式只构造一份。
+    pub(super) fn plans(&self, data: &IslandData, turn: u8, fast: bool) -> Result<Vec<BuildPlan>> {
+        let window = self.planning(turn)?.window;
+        let (half, target) = (window.half(), window.target());
+        if fast {
+            return Ok(vec![BuildPlan::greedy(data, &self.facilities, half, target)?]);
+        }
+        let plans = BuildPlan::enumerate_unique(data, &self.facilities, half, target)?;
         ensure!(!plans.is_empty(), "本期没有可提交的计划");
         Ok(plans)
+    }
+
+    /// 将一份可提交的计划映射到本窗口的等价代表。
+    pub(super) fn representative(&self, data: &IslandData, turn: u8, plan: &BuildPlan) -> Result<BuildPlan> {
+        let window = self.planning(turn)?.window;
+        plan.compile(data, &self.facilities, window.target())?
+            .representative(window.half())
+    }
+
+    /// 按当前规划窗口的实际进度线计算两次建设结果。
+    pub(super) fn preview(&self, data: &IslandData, turn: u8, plan: &BuildPlan) -> Result<PlanPreview> {
+        let window = self.planning(turn)?.window;
+        plan.preview(data, &self.facilities, window)
     }
 
     pub(super) fn has_ticket(&self) -> bool {
@@ -239,12 +281,18 @@ impl Construction {
         Ok(false)
     }
 
+    /// 计算本期指定进度的评价结果，不切换窗口或发放奖励。
+    pub(super) fn assessment(&self, data: &IslandData, points: u32) -> Result<Assessment> {
+        let period = self.current.context("评价会已经全部结束")?;
+        data.assessment(period.number, period.window.target(), points)
+    }
+
     pub(super) fn checkpoint(&mut self, data: &IslandData, turn: u8) -> Result<()> {
         let p = self.current.context("不存在下一期评价")?;
         ensure!(turn == p.window.check_point_turn(), "T{turn} 不是本期评价回合");
         ensure!(self.last_action == turn && p.plan.is_some(), "缺少当期行动或计划");
         ensure!(p.settled == p.reached(self.points), "建设事件尚未处理");
-        let evaluation = data.assessment(p.number, p.window.target(), self.points)?;
+        let evaluation = self.assessment(data, self.points)?;
         self.current = if p.number < 5 {
             Some(Period::new(data, self.deck_id, p.number + 1)?)
         } else {
@@ -273,13 +321,16 @@ mod tests {
         umaai_core::Data::init(&dir)?;
         let data = IslandData::load(&dir)?;
         let speed = SupportCard::new(302604)?;
-        assert!(Construction::from_deck(&data, std::slice::from_ref(&speed)).is_err());
+        let plain = Construction::from_deck(&data, std::slice::from_ref(&speed))?;
+        assert_eq!(plain, (Construction::new(&data, 0)?, None));
+        let duplicate = [SupportCard::new(101284)?, SupportCard::new(302574)?];
+        assert!(Construction::from_deck(&data, &duplicate).is_err());
         for (card, band) in [(101284, 1), (302572, 2), (302573, 3), (302574, 3)] {
             let tucker = SupportCard::new(card)?;
             let mut deck = [tucker, speed.clone()];
             let first = Construction::from_deck(&data, &deck)?;
             assert_eq!(first.0.deck_id, band);
-            assert_eq!(first.1, card);
+            assert_eq!(first.1, Some(card));
             deck.reverse();
             assert_eq!(first, Construction::from_deck(&data, &deck)?);
         }

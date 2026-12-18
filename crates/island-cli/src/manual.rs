@@ -1,44 +1,14 @@
-//! 手动核对。计划和行动按编号选择，通用事件按当前阶段逐行输入。
-
-mod experiment;
-mod race;
-
-pub(super) use experiment::{experiment, race_check};
+//! 手动选择建设计划、行动和事件选项。
 
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use island_core::{Action, CareerFailure, IslandGame, KnownEvents, Stage, TuckerRepeat};
-use rand::SeedableRng;
+use island_core::{Action, IslandGame, Stage};
 use rand::rngs::StdRng;
 use umaai_core::Data;
 use umaai_core::gamedata::{EventChoice, EventData};
 use umasim::game::{Game, Trainer};
-
-/// 手动模式的逐阶段输入示例。
-pub(super) const EVENT_HELP: &str = r#"每次 Begin 和 End 各输入一行 JSON。仅在确认没有其他剧情时填写空数组。
-T1 仅角色登场    {"phase":"begin","fixed":{"kind":"debut"},"events":[]}
-普通回合无事件   {"phase":"begin","events":[]}
-行动后无需补录   {"phase":"end","events":[]}
-休息回复 50 的记录   {"phase":"end","outcome":{"kind":"rest","effects":{"stats":[0,0,0,0,0,0],"limits":[0,0,0,0,0],"vital":50,"max_vital":0,"motivation":0,"bonds":[],"hints":[]}},"events":[]}
-新年、继承需填写 fixed，休息、普通外出、重伤和比赛需填写 outcome。
-塔克实录在该阶段 JSON 前单独输入。Begin 用 unlock=hit 或 unlock=miss，End 用 repeat=miss、steady、raised 或 capped。
-中山庆典实际参训时，在行动菜单用 failure=训练格,失败率 记录面板值，例如 failure=0,0。训练格从 0 开始。
-Train 按编号选行动。可先单独输入 fans=赛前粉丝数 或 filter=最低适性（1 至 8 对应 G 至 S），再选编号。
-已核实本回合可报清单时，先输入 entries=298,946 这样的编号列表，确认无可报赛事时输入 entries=none。
-目标分支日按提示输入真实 program_id，无目标输入 none。粉丝不足且确认未报名时输入 missed。
-选中自选赛后输入实际可报的 program_id 和赛前粉丝数，以空格分隔。已有粉丝数时可省略第二项。
-End 的特殊限期先输入 goal=met 或 goal=failed。非比赛日可先输入 fans=回合末粉丝数，再输入 JSON。
-比赛用最终名次和含首笔奖励的粉丝总数。目标赛及 URA 的 goal 填 met 或 failed，自选赛填 not_required。
-T12 出道赛示例（台服 102902，六张支援卡）。请使用当前角色的实际编号与赛果。
-{"phase":"end","outcome":{"kind":"race","result":{"program_id":1090,"rank":1,"fans":1151,"effects":{"stats":[0,0,3,3,3,39],"limits":[0,0,0,0,0],"vital":0,"max_vital":0,"motivation":0,"bonds":[[6,4]],"hints":[]},"development":60,"goal":"met"}},"events":[]}
-五维正增量填折半前数值，负增量和上限填原值。干劲、牵绊填净变化。卡槽从 0 开始，事件选择从 1 开始。"#;
-
-fn parse_events(line: &str) -> Result<KnownEvents> {
-    ensure!(!line.trim().is_empty(), "空行不能确认本阶段的事件结果");
-    serde_json::from_str(line).context("事件 JSON 无效")
-}
 
 fn prompt<T>(label: &str, mut accept: impl FnMut(&str) -> Result<T>) -> Result<T> {
     let stdin = io::stdin();
@@ -57,90 +27,14 @@ fn prompt<T>(label: &str, mut accept: impl FnMut(&str) -> Result<T>) -> Result<T
     }
 }
 
-fn repeat_observation(value: &str) -> Result<TuckerRepeat> {
-    match value {
-        "miss" => Ok(TuckerRepeat::Miss),
-        "steady" => Ok(TuckerRepeat::Steady),
-        "raised" => Ok(TuckerRepeat::Raised),
-        "capped" => Ok(TuckerRepeat::Capped),
-        _ => bail!("重复事件结果须为 miss、steady、raised 或 capped"),
-    }
-}
-
-fn read_events(game: &mut IslandGame, stage: Stage) -> Result<()> {
-    let day = u8::try_from(game.turn() + 1)?;
-    let label = format!("T{day} {stage:?} 事件 JSON");
-    loop {
-        let settled = prompt(&label, |line| {
-            if let Some(value) = line.strip_prefix("unlock=") {
-                ensure!(matches!(value, "hit" | "miss"), "塔克解锁结果须为 hit 或 miss");
-                game.set_observed_tucker_unlock(day, value == "hit")?;
-                return Ok(false);
-            }
-            if let Some(value) = line.strip_prefix("repeat=") {
-                game.set_observed_tucker_repeat(day, repeat_observation(value)?)?;
-                return Ok(false);
-            }
-            if stage == Stage::End && race::update_end(game, day, line)? {
-                return Ok(false);
-            }
-            game.settle_events(day, parse_events(line)?)?;
-            Ok(true)
-        })?;
-        if settled {
-            return Ok(());
-        }
-    }
-}
-
-/// 只在当前阶段结算成功后推进，沿用引擎的种子和终局钩子。
-pub(super) fn run(mut game: IslandGame, seed: u64) -> Result<()> {
-    println!("{EVENT_HELP}");
-    game.set_rule_master(seed);
-    let mut decision = StdRng::seed_from_u64(seed);
-    loop {
-        if game.stage() == Stage::Begin.into() {
-            read_events(&mut game, Stage::Begin)?;
-        } else if game.stage() == Stage::End.into() {
-            read_events(&mut game, Stage::End)?;
-        } else if game.stage() == Stage::Train.into() {
-            race::train(&mut game, &mut decision)?;
-        } else {
-            game.run_stage(&ManualTrainer, &mut decision)?;
-        }
-        if !game.next() {
-            break;
-        }
-    }
-    if let Some(failure) = game.career_failure() {
-        let reason = match failure {
-            CareerFailure::Target => "比赛名次未达标",
-            CareerFailure::NotEntered => "未能报名目标赛",
-            CareerFailure::Fans => "限期粉丝数不足",
-            CareerFailure::Placements => "限期内达标场次不足",
-            CareerFailure::Special => "特殊限期目标未达成",
-        };
-        println!("T{} 育成结束，{reason}", game.turn() + 1);
-        return Ok(());
-    }
-    game.on_simulation_end(&ManualTrainer, &mut decision)?;
-    let uma = game.uma();
-    let score = uma.calc_score()?;
-    let rank = Data::get()?.consts.get_rank_name(score);
-    println!(
-        "终局评分 {score}（{rank}）  技能 Pt {}  五维原值 {:?}",
-        uma.skill_pt, uma.five_status
-    );
-    Ok(())
-}
-
 fn parse_index(line: &str, len: usize) -> Result<usize> {
     let index = line.parse::<usize>().context("请输入行动或选项编号")?;
     ensure!(index < len, "请输入 0..{} 之间的编号", len.saturating_sub(1));
     Ok(index)
 }
 
-struct ManualTrainer;
+/// 通过终端选择当前阶段的合法动作与事件分支。
+pub(super) struct ManualTrainer;
 
 fn display_status(raw: i32) -> i32 {
     if raw > 1200 { 1200 + (raw - 1200) / 2 } else { raw }
@@ -347,74 +241,6 @@ impl Trainer<IslandGame> for ManualTrainer {
 mod tests {
     use super::*;
     use island_core::BuildPlan;
-
-    #[test]
-    fn explicit_phase_records_accept_empty_event_lists() -> Result<()> {
-        let debut = parse_events(r#"{"phase":"begin","fixed":{"kind":"debut"},"events":[]}"#)?;
-        assert!(matches!(debut, KnownEvents::Begin { fixed: Some(_), .. }));
-        let end = parse_events(r#"{"phase":"end","events":[]}"#)?;
-        assert!(matches!(end, KnownEvents::End { outcome: None, events } if events.is_empty()));
-        Ok(())
-    }
-
-    #[test]
-    fn all_manual_examples_are_complete_records() -> Result<()> {
-        let mut count = 0;
-        for line in EVENT_HELP.lines() {
-            if let Some(start) = line.find('{') {
-                parse_events(&line[start..])?;
-                count += 1;
-            }
-        }
-        assert_eq!(count, 5);
-        Ok(())
-    }
-
-    #[test]
-    fn debut_example_uses_the_taiwan_receipt() -> Result<()> {
-        use island_core::{ActionOutcome, RaceGoal, testing};
-
-        let line = EVENT_HELP
-            .lines()
-            .find(|line| line.contains(r#""kind":"race""#))
-            .context("缺少出道赛示例")?;
-        let KnownEvents::End {
-            outcome: Some(ActionOutcome::Race { result }),
-            events,
-        } = parse_events(line)?
-        else {
-            bail!("出道赛示例需要 End 赛果");
-        };
-        let path = testing::repo_root().join("tests/fixtures/race_results.json");
-        let receipts: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        let debut = &receipts["taiwan"][0];
-        assert_eq!(debut["day"], 12);
-        assert_eq!(debut["program_id"], result.program_id);
-        assert_eq!(debut["rank"], result.rank);
-        assert_eq!(debut["fans_after"], result.fans);
-        assert_eq!(debut["gain"], serde_json::to_value(result.effects.stats)?);
-        assert_eq!(debut["development"], result.development);
-        assert_eq!(result.effects.bonds, [(6, 4)]);
-        assert_eq!(result.goal, RaceGoal::Met);
-        assert!(events.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn missing_or_ambiguous_events_are_rejected() {
-        assert_eq!(repeat_observation("capped").ok(), Some(TuckerRepeat::Capped));
-        assert!(repeat_observation("unknown").is_err());
-        for line in [
-            "",
-            "  ",
-            r#"{"phase":"begin"}"#,
-            r#"{"events":[]}"#,
-            r#"{"phase":"end","events":null}"#,
-            r#"{"phase":"end","events":[]} {"phase":"begin","events":[]}"#,
-        ] {
-            assert!(parse_events(line).is_err(), "{line}");
-        }
-    }
 
     #[test]
     fn plan_menu_preserves_order_early_submission_and_original_indices() -> Result<()> {

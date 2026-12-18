@@ -146,8 +146,8 @@ impl IslandData {
 
 fn passive_effects<'de, D: Deserializer<'de>>(source: D) -> Result<BTreeMap<u32, Passive>, D::Error> {
     let rows = BTreeMap::<u32, Passive>::deserialize(source)?;
-    if rows.len() != 178 {
-        return Err(D::Error::custom("当前卡表应有 178 条固有拆分与解锁记录"));
+    if rows.is_empty() {
+        return Err(D::Error::custom("固有拆分与解锁记录不能为空"));
     }
     for (&id, row) in &rows {
         if !(10000..40000).contains(&id)
@@ -287,12 +287,21 @@ mod tests {
     }
 
     #[test]
-    fn missing_card_rule_is_not_treated_as_zero() -> Result<()> {
+    fn passive_rules_accept_new_cards_and_validate_each_row() -> Result<()> {
+        let mut source = assets()?;
+        let row = source["passive_effects"]["30019"].clone();
+        source["passive_effects"]["39999"] = row;
+        let data = IslandData::parse(&source.to_string())?;
+        assert_eq!(data.passive(39999), data.passive(30019));
         for card in ["30019", "30044"] {
-            let mut source = assets()?;
             source["passive_effects"].as_object_mut().expect("卡表").remove(card);
-            assert!(IslandData::parse(&source.to_string()).is_err());
+            let data = IslandData::parse(&source.to_string())?;
+            assert_eq!(data.passive(card.parse()?), Passive::default());
         }
+        source["passive_effects"]["39999"]["training"] = json!(101);
+        assert!(IslandData::parse(&source.to_string()).is_err());
+        source["passive_effects"] = json!({});
+        assert!(IslandData::parse(&source.to_string()).is_err());
         Ok(())
     }
 

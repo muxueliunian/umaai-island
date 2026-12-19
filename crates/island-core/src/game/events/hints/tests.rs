@@ -1,9 +1,11 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rand::seq::IndexedRandom;
 use serde::Deserialize;
 use umasim::game::SupportCard;
 
+use super::{HintChoices, HintReward, IslandGame};
 use crate::game::test_game;
 use crate::testing;
 
@@ -72,7 +74,10 @@ fn different_sources_share_the_same_skill_cap_but_not_other_rarities() -> Result
     game.award_hint_group(4, 8)?;
     assert_eq!(game.hints.level(20135, 1), 3);
     assert_eq!(game.base.uma.total_hints, expected.total_hints + 6);
+    assert_eq!(game.hints.gain(20135, 1, u8::MAX), 2);
     game.add_skill_hint(20135, 1, u8::MAX)?;
+    assert_eq!(game.hints.gain(20135, 1, 3), 0);
+    assert_eq!(game.hints.gain(20135, 2, 3), 2);
     game.award_hint_group(0, 4)?;
     assert_eq!(game.hints.iter().collect::<Vec<_>>(), [(20135, 1, 5), (20135, 2, 3)]);
     expected.total_hints += 8;
@@ -160,12 +165,100 @@ fn friend_and_invalid_requests_do_not_change_the_game() -> Result<()> {
 }
 
 #[test]
-fn double_hint_uses_one_card_and_adds_training_bond_only_once() -> Result<()> {
-    let mut game = test_game()?;
+fn group_storage_keeps_order_at_and_beyond_the_inline_limit() -> Result<()> {
+    for size in [0, 1, 25, 32, 33, 65] {
+        let groups = (1..=size).map(|id| 2 * id);
+        let mut expected: Vec<u32> = groups.clone().collect();
+        let mut choices = HintChoices::new(groups)?;
+        let mut rng = StdRng::seed_from_u64(17);
+        let mut reference = rng.clone();
+        while let Some(&group) = expected.choose(&mut reference) {
+            assert_eq!(choices.choose(&mut rng), Some(group));
+            expected.retain(|&id| id != group);
+            choices.remove(group)?;
+        }
+        assert_eq!(choices.choose(&mut rng), None);
+        assert_eq!(rng, reference);
+    }
+    let mut ids = [1, 3, 9].into_iter();
+    let unknown = std::iter::from_fn(|| ids.next());
+    assert_eq!(HintChoices::new(unknown)?.remaining(), [1, 3, 9]);
+    Ok(())
+}
+
+fn double_hint_game() -> Result<IslandGame> {
+    let game = test_game()?;
     // 日服的 30298 是唯一有池的普通卡。用完整人头映射检查加牵绊的时点。
     let mut cfg = umaai::Config::load_from_data_root(testing::data_dir(), None)?;
     cfg.sim.cards = vec![302984, 302574];
-    game = crate::build_game(&cfg, game.data.clone())?;
+    crate::build_game(&cfg, game.data.clone())
+}
+
+fn award_with_vec(game: &mut IslandGame, draws: usize, rng: &mut StdRng) -> Result<()> {
+    let (pool, rank) = game.card_hints(0)?.context("缺少灵感池")?;
+    let mut candidates: Vec<_> = game.available_groups(pool).collect();
+    for _ in 0..draws {
+        let Some(&group) = candidates.choose(rng) else {
+            break;
+        };
+        game.award_hint_group(0, group)?;
+        if draws > 1 && matches!(pool.reward(group, rank)?, HintReward::Skill { .. }) {
+            candidates.retain(|&id| id != group);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn hint_draws_match_vec_rewards_first_error_and_rng() -> Result<()> {
+    let mut game = double_hint_game()?;
+    for (bond, draws) in [(79, 1), (80, 2)] {
+        game.base.deck[0].friendship = bond;
+        game.persons[0].friendship = bond;
+        for seed in 0..64 {
+            for total in [0, i32::MAX - 3, i32::MAX] {
+                let mut actual = game.clone();
+                actual.base.uma.total_hints = total;
+                let mut expected = actual.clone();
+                let mut rng = StdRng::seed_from_u64(seed);
+                let mut reference = rng.clone();
+                let result = actual.award_hint(0, &mut rng);
+                let original = award_with_vec(&mut expected, draws, &mut reference);
+                assert_eq!(result.map_err(|e| e.to_string()), original.map_err(|e| e.to_string()));
+                assert_eq!(actual, expected, "牵绊 {bond} 种子 {seed}");
+                assert_eq!(rng, reference);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn double_hint_can_collect_the_only_remaining_stat_group_twice() -> Result<()> {
+    let mut game = double_hint_game()?;
+    game.base.deck[0].friendship = 80;
+    game.persons[0].friendship = 80;
+    let (pool, rank) = game.card_hints(0)?.context("缺少灵感池")?;
+    for id in pool.candidates(|_, _| true) {
+        if let HintReward::Skill { group, rarity, .. } = pool.reward(id, rank)? {
+            game.add_skill_hint(group, rarity, 5)?;
+        }
+    }
+    let speed = game.base.uma.five_status[0];
+    let mut expected = game.clone();
+    let mut rng = StdRng::seed_from_u64(17);
+    let mut reference = rng.clone();
+    game.award_hint(0, &mut rng)?;
+    award_with_vec(&mut expected, 2, &mut reference)?;
+    assert_eq!(game.base.uma.five_status[0], speed + 12);
+    assert_eq!(game, expected);
+    assert_eq!(rng, reference);
+    Ok(())
+}
+
+#[test]
+fn double_hint_uses_one_card_and_adds_training_bond_only_once() -> Result<()> {
+    let mut game = double_hint_game()?;
     let initial = game.base.uma.clone();
     for (bond, expected) in [(79, 1), (80, 2), (81, 2), (96, 2)] {
         game.base.deck[0].friendship = bond;

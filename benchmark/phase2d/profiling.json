@@ -1,0 +1,6651 @@
+{
+  "phase": "2D",
+  "date": "2026-12-19",
+  "cpu": "Intel Core i7-12800HX",
+  "build": "Release",
+  "server": "jp",
+  "rayon_threads": 24,
+  "inter_game_threads": 1,
+  "darc_enabled": false,
+  "darc_exception": "轨迹回归另有 4 局显式开启 D-ARC，未混入耗时或分数曲线。",
+  "builds": {
+    "original": "8c7273d 的普通 Release，整局交替对照。",
+    "base": "先增加诊断命令，游戏和估值仍为优化前版本。用于固定根和分配对照。",
+    "verified": "通过独立审查的阶段 2D 版本。分配测量另以 profile-allocs 特性构建。"
+  },
+  "checks": {
+    "equivalence": {
+      "island": 400,
+      "search32": 80,
+      "changed_non_timing_fields": 0
+    },
+    "decision_traces": {
+      "island": {
+        "games": 400,
+        "actions": 33200,
+        "events": 5274,
+        "bytes": 13293656,
+        "bytes_identical": true
+      },
+      "search": {
+        "games": 80,
+        "actions": 6640,
+        "events": 1083,
+        "bytes": 2835819,
+        "bytes_identical": true
+      },
+      "darc": {
+        "games": 4,
+        "actions": 332,
+        "events": 55,
+        "bytes": 147911,
+        "bytes_identical": true
+      }
+    },
+    "score_and_preview_trace": {
+      "games": 400,
+      "walks": 33200,
+      "actions": 366485,
+      "previews": 140424,
+      "events": 5274,
+      "choices": 11348,
+      "byte_differences": 0,
+      "prepared_check": true
+    },
+    "tw_panel_checks": {
+      "batch1": {
+        "panels": 745,
+        "skipped_frames": 26,
+        "mismatched_panels": 0,
+        "card_levels_supplied": true,
+        "errors": {
+          "speed": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "stamina": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "power": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "guts": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "wisdom": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "skill_pt": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "vital": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "failure_rate": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "development": {
+            "mae": 0.0,
+            "max": 0
+          }
+        },
+        "fans_gained_separate": {
+          "n": 34,
+          "mae": 3516.529411764706,
+          "max": 24645
+        }
+      },
+      "batch2": {
+        "panels": 1042,
+        "skipped_frames": 41,
+        "mismatched_panels": 0,
+        "card_levels_supplied": true,
+        "errors": {
+          "speed": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "stamina": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "power": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "guts": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "wisdom": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "skill_pt": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "vital": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "failure_rate": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "development": {
+            "mae": 0.0,
+            "max": 0
+          }
+        },
+        "fans_gained_separate": {
+          "n": 48,
+          "mae": 1059.0625,
+          "max": 15463
+        }
+      },
+      "all": {
+        "panels": 1787,
+        "skipped_frames": 67,
+        "mismatched_panels": 0,
+        "card_levels_supplied": true,
+        "errors": {
+          "speed": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "stamina": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "power": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "guts": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "wisdom": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "skill_pt": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "vital": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "failure_rate": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "development": {
+            "mae": 0.0,
+            "max": 0
+          }
+        },
+        "fans_gained_separate": {
+          "n": 82,
+          "mae": 2078.012195121951,
+          "max": 24645
+        }
+      },
+      "negative": {
+        "panels": 1042,
+        "skipped_frames": 41,
+        "mismatched_panels": 85,
+        "card_levels_supplied": false,
+        "errors": {
+          "speed": {
+            "mae": 0.05950095969289827,
+            "max": 6
+          },
+          "stamina": {
+            "mae": 0.029750479846449136,
+            "max": 3
+          },
+          "power": {
+            "mae": 0.16794625719769674,
+            "max": 6
+          },
+          "guts": {
+            "mae": 0.03262955854126679,
+            "max": 3
+          },
+          "wisdom": {
+            "mae": 0.02399232245681382,
+            "max": 2
+          },
+          "skill_pt": {
+            "mae": 0.09980806142034548,
+            "max": 4
+          },
+          "vital": {
+            "mae": 0.007677543186180422,
+            "max": 1
+          },
+          "failure_rate": {
+            "mae": 0.0,
+            "max": 0
+          },
+          "development": {
+            "mae": 0.0,
+            "max": 0
+          }
+        },
+        "fans_gained_separate": {
+          "n": 48,
+          "mae": 1092.3541666666667,
+          "max": 15463
+        }
+      }
+    },
+    "negative_control": "Batch 2 without explicit card levels",
+    "tests": {
+      "ordinary": {
+        "passed": 287,
+        "failed": 0,
+        "ignored": 3
+      },
+      "include_ignored": {
+        "passed": 290,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "parallel_roots": [
+      {
+        "turn": 3,
+        "n": 32,
+        "stage": "plan",
+        "workers": [
+          1,
+          24
+        ],
+        "matched": true
+      },
+      {
+        "turn": 24,
+        "n": 128,
+        "stage": "plan",
+        "workers": [
+          1,
+          24
+        ],
+        "matched": true
+      },
+      {
+        "turn": 32,
+        "n": 256,
+        "stage": "train",
+        "workers": [
+          1,
+          24
+        ],
+        "matched": true
+      },
+      {
+        "turn": 65,
+        "n": 128,
+        "stage": "train",
+        "workers": [
+          1,
+          24
+        ],
+        "matched": true
+      }
+    ]
+  },
+  "whole_game_ab": {
+    "threads": 24,
+    "inter_game_threads": 1,
+    "budgets": [
+      {
+        "old_med_ms": 1602.50775,
+        "new_med_ms": 1016.84825,
+        "med_pair_saved": 0.36953831525230924,
+        "n": 32,
+        "pairs": 32,
+        "orders": {
+          "AB": 16,
+          "BA": 16
+        },
+        "old_mean_ms": 1872.834496875,
+        "new_mean_ms": 1193.0283375,
+        "median_saved": 0.36546437918942976,
+        "mean_saved": 0.3629825062007991,
+        "wins": 32,
+        "decks": {
+          "default_tucker": {
+            "old_med_ms": 1607.2284,
+            "new_med_ms": 1020.89545,
+            "med_pair_saved": 0.37234425098725304
+          },
+          "no_tucker": {
+            "old_med_ms": 1431.07305,
+            "new_med_ms": 897.7109,
+            "med_pair_saved": 0.36098023976379284
+          },
+          "low_lb": {
+            "old_med_ms": 1547.3404500000001,
+            "new_med_ms": 972.7291,
+            "med_pair_saved": 0.3696458102330925
+          },
+          "tight_race": {
+            "old_med_ms": 1686.9861999999998,
+            "new_med_ms": 1045.6795,
+            "med_pair_saved": 0.3740890476781292
+          }
+        }
+      },
+      {
+        "old_med_ms": 2800.5601,
+        "new_med_ms": 1742.13565,
+        "med_pair_saved": 0.37500213520498044,
+        "n": 64,
+        "pairs": 32,
+        "orders": {
+          "BA": 16,
+          "AB": 16
+        },
+        "old_mean_ms": 3049.294525,
+        "new_mean_ms": 2025.97908125,
+        "median_saved": 0.3779331320188416,
+        "mean_saved": 0.33559088351755717,
+        "wins": 31,
+        "decks": {
+          "default_tucker": {
+            "old_med_ms": 2793.0293,
+            "new_med_ms": 1716.70315,
+            "med_pair_saved": 0.3755914510930152
+          },
+          "no_tucker": {
+            "old_med_ms": 2443.2131,
+            "new_med_ms": 1589.75245,
+            "med_pair_saved": 0.3609182410906446
+          },
+          "low_lb": {
+            "old_med_ms": 2803.8121,
+            "new_med_ms": 1754.05495,
+            "med_pair_saved": 0.37335029151345767
+          },
+          "tight_race": {
+            "old_med_ms": 2988.8086000000003,
+            "new_med_ms": 1793.30505,
+            "med_pair_saved": 0.3987399068499471
+          }
+        }
+      },
+      {
+        "old_med_ms": 4830.366550000001,
+        "new_med_ms": 2944.2429,
+        "med_pair_saved": 0.3847589244432087,
+        "n": 128,
+        "pairs": 32,
+        "orders": {
+          "BA": 16,
+          "AB": 16
+        },
+        "old_mean_ms": 5395.1049625000005,
+        "new_mean_ms": 3223.5096125,
+        "median_saved": 0.39047215785311373,
+        "mean_saved": 0.40251215965105525,
+        "wins": 32,
+        "decks": {
+          "default_tucker": {
+            "old_med_ms": 4825.48235,
+            "new_med_ms": 3066.06135,
+            "med_pair_saved": 0.3676466050477631
+          },
+          "no_tucker": {
+            "old_med_ms": 4675.92765,
+            "new_med_ms": 2729.49635,
+            "med_pair_saved": 0.3901647918518556
+          },
+          "low_lb": {
+            "old_med_ms": 4465.34105,
+            "new_med_ms": 2829.8596,
+            "med_pair_saved": 0.3861637342169919
+          },
+          "tight_race": {
+            "old_med_ms": 5138.5316,
+            "new_med_ms": 3203.3255,
+            "med_pair_saved": 0.37906363531702647
+          }
+        }
+      },
+      {
+        "old_med_ms": 8092.00045,
+        "new_med_ms": 5057.89425,
+        "med_pair_saved": 0.38311753636024914,
+        "n": 256,
+        "pairs": 32,
+        "orders": {
+          "AB": 16,
+          "BA": 16
+        },
+        "old_mean_ms": 8491.78675,
+        "new_mean_ms": 5199.291625,
+        "median_saved": 0.37495131380028524,
+        "mean_saved": 0.3877270145767614,
+        "wins": 32,
+        "decks": {
+          "default_tucker": {
+            "old_med_ms": 8170.7369,
+            "new_med_ms": 5151.83735,
+            "med_pair_saved": 0.37873238887096206
+          },
+          "no_tucker": {
+            "old_med_ms": 7644.50215,
+            "new_med_ms": 4809.487950000001,
+            "med_pair_saved": 0.3802301312993297
+          },
+          "low_lb": {
+            "old_med_ms": 7239.8976,
+            "new_med_ms": 4471.75465,
+            "med_pair_saved": 0.3788595427264928
+          },
+          "tight_race": {
+            "old_med_ms": 8799.0996,
+            "new_med_ms": 5221.079900000001,
+            "med_pair_saved": 0.39711595836557456
+          }
+        }
+      }
+    ],
+    "rows": [
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 1,
+        "order": "AB",
+        "A": 1456.6881999999998,
+        "B": 907.1725,
+        "score": 54350
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 1,
+        "order": "BA",
+        "A": 1279.9819000000002,
+        "B": 813.6473,
+        "score": 46083
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 1,
+        "order": "AB",
+        "A": 1409.2266,
+        "B": 883.0677000000001,
+        "score": 41681
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 1,
+        "order": "BA",
+        "A": 1495.6165,
+        "B": 932.2171000000001,
+        "score": 53102
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 1,
+        "order": "BA",
+        "A": 2388.0566,
+        "B": 1477.6537,
+        "score": 47905
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 1,
+        "order": "AB",
+        "A": 2634.1872999999996,
+        "B": 1609.0835000000002,
+        "score": 41625
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 1,
+        "order": "BA",
+        "A": 2766.7628999999997,
+        "B": 1650.9612,
+        "score": 56193
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 1,
+        "order": "AB",
+        "A": 2589.1742999999997,
+        "B": 1666.6999,
+        "score": 51490
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 1,
+        "order": "AB",
+        "A": 6835.0443,
+        "B": 4421.379800000001,
+        "score": 43330
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 1,
+        "order": "BA",
+        "A": 8797.6441,
+        "B": 5072.6756000000005,
+        "score": 56997
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 1,
+        "order": "AB",
+        "A": 9091.9137,
+        "B": 6201.4346,
+        "score": 54701
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 1,
+        "order": "BA",
+        "A": 8145.3539,
+        "B": 5029.0388,
+        "score": 49110
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 1,
+        "order": "BA",
+        "A": 5030.7936,
+        "B": 3588.2507,
+        "score": 56326
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 1,
+        "order": "AB",
+        "A": 4583.4914,
+        "B": 2762.8907,
+        "score": 52895
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 1,
+        "order": "BA",
+        "A": 4466.2141,
+        "B": 2701.8963,
+        "score": 47627
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 1,
+        "order": "AB",
+        "A": 4348.6697,
+        "B": 2922.1558,
+        "score": 43866
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 2,
+        "order": "AB",
+        "A": 2438.5393,
+        "B": 1472.594,
+        "score": 50182
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 2,
+        "order": "BA",
+        "A": 2681.0231,
+        "B": 1636.4277,
+        "score": 43351
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 2,
+        "order": "AB",
+        "A": 2998.2213,
+        "B": 1783.1409,
+        "score": 54049
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 2,
+        "order": "BA",
+        "A": 2668.7165999999997,
+        "B": 1671.2673,
+        "score": 53195
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 2,
+        "order": "BA",
+        "A": 4699.8771,
+        "B": 2894.0677,
+        "score": 43047
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 2,
+        "order": "AB",
+        "A": 4826.9058,
+        "B": 2960.7917,
+        "score": 53954
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 2,
+        "order": "BA",
+        "A": 4760.840800000001,
+        "B": 2897.3361999999997,
+        "score": 53836
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 2,
+        "order": "AB",
+        "A": 4061.1965000000005,
+        "B": 2622.9779999999996,
+        "score": 52441
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 2,
+        "order": "AB",
+        "A": 1610.4950000000001,
+        "B": 1034.0967,
+        "score": 54304
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 2,
+        "order": "BA",
+        "A": 1606.0479,
+        "B": 970.9297,
+        "score": 51953
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 2,
+        "order": "AB",
+        "A": 1395.0961,
+        "B": 875.0107,
+        "score": 49964
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 2,
+        "order": "BA",
+        "A": 1488.2473,
+        "B": 952.2185,
+        "score": 43197
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 2,
+        "order": "BA",
+        "A": 8588.915200000001,
+        "B": 5174.6376,
+        "score": 54951
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 2,
+        "order": "AB",
+        "A": 8070.343899999999,
+        "B": 4917.9974,
+        "score": 51791
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 2,
+        "order": "BA",
+        "A": 8156.276699999999,
+        "B": 4945.174,
+        "score": 44669
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 2,
+        "order": "AB",
+        "A": 9100.5121,
+        "B": 5350.2024,
+        "score": 54887
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 3,
+        "order": "AB",
+        "A": 4206.549599999999,
+        "B": 2640.0532000000003,
+        "score": 43719
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 3,
+        "order": "BA",
+        "A": 5556.7458,
+        "B": 2943.0439,
+        "score": 56529
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 3,
+        "order": "AB",
+        "A": 5261.796,
+        "B": 3289.1303000000003,
+        "score": 57376
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 3,
+        "order": "BA",
+        "A": 4866.6346,
+        "B": 2834.1852,
+        "score": 48918
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 3,
+        "order": "BA",
+        "A": 8241.3049,
+        "B": 5222.432000000001,
+        "score": 57404
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 3,
+        "order": "AB",
+        "A": 8239.651399999999,
+        "B": 5043.1129,
+        "score": 57838
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 3,
+        "order": "BA",
+        "A": 7758.1723,
+        "B": 4520.8159,
+        "score": 50164
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 3,
+        "order": "AB",
+        "A": 7612.0213,
+        "B": 5137.9401,
+        "score": 45940
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 3,
+        "order": "AB",
+        "A": 2973.7502,
+        "B": 2772.935,
+        "score": 56257
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 3,
+        "order": "BA",
+        "A": 5682.1689,
+        "B": 4160.556299999999,
+        "score": 48579
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 3,
+        "order": "AB",
+        "A": 6043.6551,
+        "B": 3882.6546,
+        "score": 45154
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 3,
+        "order": "BA",
+        "A": 3883.7714,
+        "B": 4096.7662,
+        "score": 58001
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 3,
+        "order": "BA",
+        "A": 2982.6522,
+        "B": 1739.0516,
+        "score": 48096
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 3,
+        "order": "AB",
+        "A": 2835.2048999999997,
+        "B": 2087.3603,
+        "score": 43688
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 3,
+        "order": "BA",
+        "A": 2913.7067,
+        "B": 2170.2168,
+        "score": 56098
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 3,
+        "order": "AB",
+        "A": 2926.0667,
+        "B": 1098.7732,
+        "score": 55728
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 4,
+        "order": "AB",
+        "A": 8845.8396,
+        "B": 5229.3667,
+        "score": 54759
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 4,
+        "order": "BA",
+        "A": 8101.8224,
+        "B": 4937.7331,
+        "score": 54223
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 4,
+        "order": "AB",
+        "A": 7186.9929,
+        "B": 5522.619900000001,
+        "score": 50894
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 4,
+        "order": "BA",
+        "A": 14144.9108,
+        "B": 7425.2207,
+        "score": 43066
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 4,
+        "order": "BA",
+        "A": 2978.2353000000003,
+        "B": 2152.8725999999997,
+        "score": 48705
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 4,
+        "order": "AB",
+        "A": 2726.1362999999997,
+        "B": 1751.1843000000001,
+        "score": 46816
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 4,
+        "order": "BA",
+        "A": 2606.801,
+        "B": 2119.7967000000003,
+        "score": 40077
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 4,
+        "order": "AB",
+        "A": 3215.7445,
+        "B": 1844.514,
+        "score": 52570
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 4,
+        "order": "AB",
+        "A": 6950.209400000001,
+        "B": 2672.5733,
+        "score": 48654
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 4,
+        "order": "BA",
+        "A": 4434.2214,
+        "B": 2713.2882999999997,
+        "score": 43858
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 4,
+        "order": "AB",
+        "A": 4911.4487,
+        "B": 2968.7204,
+        "score": 55254
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 4,
+        "order": "BA",
+        "A": 4621.691,
+        "B": 2978.3968999999997,
+        "score": 50997
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 4,
+        "order": "BA",
+        "A": 2537.2306,
+        "B": 1588.4814999999999,
+        "score": 42312
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 4,
+        "order": "AB",
+        "A": 2755.8293000000003,
+        "B": 1673.05,
+        "score": 53388
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 4,
+        "order": "BA",
+        "A": 2655.4130000000005,
+        "B": 1638.7616,
+        "score": 50870
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 4,
+        "order": "AB",
+        "A": 2428.2855,
+        "B": 1578.1936,
+        "score": 51050
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 5,
+        "order": "AB",
+        "A": 1608.4089000000001,
+        "B": 999.5998000000001,
+        "score": 52963
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 5,
+        "order": "BA",
+        "A": 1327.9312,
+        "B": 854.0245,
+        "score": 49883
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 5,
+        "order": "AB",
+        "A": 1435.4811,
+        "B": 891.1849,
+        "score": 43164
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 5,
+        "order": "BA",
+        "A": 1560.9129,
+        "B": 980.8394999999999,
+        "score": 53425
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 5,
+        "order": "BA",
+        "A": 2380.3955,
+        "B": 1495.4658000000002,
+        "score": 52482
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 5,
+        "order": "AB",
+        "A": 2935.0611,
+        "B": 1888.402,
+        "score": 43624
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 5,
+        "order": "BA",
+        "A": 3065.8770999999997,
+        "B": 1998.5692,
+        "score": 51833
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 5,
+        "order": "AB",
+        "A": 2827.7348,
+        "B": 1760.4721,
+        "score": 54382
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 5,
+        "order": "AB",
+        "A": 7258.7267,
+        "B": 4381.9998,
+        "score": 45070
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 5,
+        "order": "BA",
+        "A": 8800.5551,
+        "B": 5219.727800000001,
+        "score": 56157
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 5,
+        "order": "AB",
+        "A": 8573.114300000001,
+        "B": 5334.8269,
+        "score": 54211
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 5,
+        "order": "BA",
+        "A": 19298.074,
+        "B": 10171.552800000001,
+        "score": 50628
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 5,
+        "order": "BA",
+        "A": 11031.049700000001,
+        "B": 4509.3477,
+        "score": 55763
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 5,
+        "order": "AB",
+        "A": 8649.0497,
+        "B": 5557.284799999999,
+        "score": 55967
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 5,
+        "order": "BA",
+        "A": 8337.633399999999,
+        "B": 4958.837799999999,
+        "score": 50738
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 5,
+        "order": "AB",
+        "A": 9709.6969,
+        "B": 5475.2842,
+        "score": 44895
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 6,
+        "order": "AB",
+        "A": 4581.130800000001,
+        "B": 2792.9005,
+        "score": 49609
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 6,
+        "order": "BA",
+        "A": 3167.4566999999997,
+        "B": 2834.1569,
+        "score": 44249
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 6,
+        "order": "AB",
+        "A": 2979.3959,
+        "B": 1803.4691999999998,
+        "score": 56923
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 6,
+        "order": "BA",
+        "A": 2833.8316,
+        "B": 1780.891,
+        "score": 56003
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 6,
+        "order": "BA",
+        "A": 4496.4607,
+        "B": 2748.3727,
+        "score": 46955
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 6,
+        "order": "AB",
+        "A": 5509.6565,
+        "B": 3628.0588,
+        "score": 58061
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 6,
+        "order": "BA",
+        "A": 4890.1239,
+        "B": 3153.7258,
+        "score": 59581
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 6,
+        "order": "AB",
+        "A": 4906.3402,
+        "B": 3092.5288,
+        "score": 50984
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 6,
+        "order": "AB",
+        "A": 1779.6340000000002,
+        "B": 1048.3819999999998,
+        "score": 56601
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 6,
+        "order": "BA",
+        "A": 1598.9676,
+        "B": 1042.1911,
+        "score": 55949
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 6,
+        "order": "AB",
+        "A": 1573.9215,
+        "B": 1089.7864,
+        "score": 50102
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 6,
+        "order": "BA",
+        "A": 1674.8291,
+        "B": 1061.7078,
+        "score": 44280
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 6,
+        "order": "BA",
+        "A": 8020.734600000001,
+        "B": 5258.8068,
+        "score": 58056
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 6,
+        "order": "AB",
+        "A": 7530.832,
+        "B": 4700.9785,
+        "score": 51724
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 6,
+        "order": "BA",
+        "A": 7177.7946999999995,
+        "B": 4492.7822,
+        "score": 46846
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 6,
+        "order": "AB",
+        "A": 7891.7991,
+        "B": 4848.7579,
+        "score": 58159
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 7,
+        "order": "AB",
+        "A": 4368.3348000000005,
+        "B": 2765.6515,
+        "score": 44017
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 7,
+        "order": "BA",
+        "A": 4627.4898,
+        "B": 3109.4784999999997,
+        "score": 57168
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 7,
+        "order": "AB",
+        "A": 4710.9575,
+        "B": 2853.5963,
+        "score": 55844
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 7,
+        "order": "BA",
+        "A": 4156.0899,
+        "B": 2650.0195,
+        "score": 49164
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 7,
+        "order": "BA",
+        "A": 8157.922799999999,
+        "B": 5181.009,
+        "score": 55146
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 7,
+        "order": "AB",
+        "A": 7652.6296,
+        "B": 4746.6287,
+        "score": 54860
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 7,
+        "order": "BA",
+        "A": 6809.590499999999,
+        "B": 4236.4355,
+        "score": 49702
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 7,
+        "order": "AB",
+        "A": 6679.0381,
+        "B": 4373.063700000001,
+        "score": 43115
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 7,
+        "order": "AB",
+        "A": 3064.7054,
+        "B": 1890.7674000000002,
+        "score": 54537
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 7,
+        "order": "BA",
+        "A": 2447.8869,
+        "B": 1601.3112999999998,
+        "score": 49635
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 7,
+        "order": "AB",
+        "A": 2773.3854,
+        "B": 1730.3891999999998,
+        "score": 45435
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 7,
+        "order": "BA",
+        "A": 3283.7180999999996,
+        "B": 1961.0577,
+        "score": 54319
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 7,
+        "order": "BA",
+        "A": 1467.05,
+        "B": 920.4111,
+        "score": 47833
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 7,
+        "order": "AB",
+        "A": 1584.6494,
+        "B": 993.2397,
+        "score": 42827
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 7,
+        "order": "BA",
+        "A": 1672.9218,
+        "B": 1042.977,
+        "score": 55148
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 7,
+        "order": "AB",
+        "A": 1676.4723,
+        "B": 1060.4488999999999,
+        "score": 54995
+      },
+      {
+        "n": 256,
+        "deck": "tight_race",
+        "seed": 8,
+        "order": "AB",
+        "A": 8861.913400000001,
+        "B": 5429.2921,
+        "score": 55513
+      },
+      {
+        "n": 256,
+        "deck": "default_tucker",
+        "seed": 8,
+        "order": "BA",
+        "A": 8082.178499999999,
+        "B": 5129.0371,
+        "score": 54359
+      },
+      {
+        "n": 256,
+        "deck": "no_tucker",
+        "seed": 8,
+        "order": "AB",
+        "A": 6804.484600000001,
+        "B": 4269.9246,
+        "score": 51741
+      },
+      {
+        "n": 256,
+        "deck": "low_lb",
+        "seed": 8,
+        "order": "BA",
+        "A": 7221.0685,
+        "B": 4450.7271,
+        "score": 43758
+      },
+      {
+        "n": 32,
+        "deck": "default_tucker",
+        "seed": 8,
+        "order": "BA",
+        "A": 1510.3013999999998,
+        "B": 980.9708,
+        "score": 54016
+      },
+      {
+        "n": 32,
+        "deck": "no_tucker",
+        "seed": 8,
+        "order": "AB",
+        "A": 1322.1935,
+        "B": 864.9227000000001,
+        "score": 49523
+      },
+      {
+        "n": 32,
+        "deck": "low_lb",
+        "seed": 8,
+        "order": "BA",
+        "A": 1510.0315,
+        "B": 880.8176,
+        "score": 43525
+      },
+      {
+        "n": 32,
+        "deck": "tight_race",
+        "seed": 8,
+        "order": "AB",
+        "A": 1701.0505999999998,
+        "B": 1133.2732999999998,
+        "score": 53930
+      },
+      {
+        "n": 128,
+        "deck": "no_tucker",
+        "seed": 8,
+        "order": "AB",
+        "A": 4485.2207,
+        "B": 2757.0964,
+        "score": 51086
+      },
+      {
+        "n": 128,
+        "deck": "low_lb",
+        "seed": 8,
+        "order": "BA",
+        "A": 4833.8273,
+        "B": 2945.4419000000003,
+        "score": 45352
+      },
+      {
+        "n": 128,
+        "deck": "tight_race",
+        "seed": 8,
+        "order": "AB",
+        "A": 5246.2696,
+        "B": 3297.1724999999997,
+        "score": 52937
+      },
+      {
+        "n": 128,
+        "deck": "default_tucker",
+        "seed": 8,
+        "order": "BA",
+        "A": 5097.8727,
+        "B": 3260.6517999999996,
+        "score": 53772
+      },
+      {
+        "n": 64,
+        "deck": "low_lb",
+        "seed": 8,
+        "order": "BA",
+        "A": 2834.2388,
+        "B": 1777.7207,
+        "score": 44626
+      },
+      {
+        "n": 64,
+        "deck": "tight_race",
+        "seed": 8,
+        "order": "AB",
+        "A": 2914.4046000000003,
+        "B": 1729.7142999999999,
+        "score": 54385
+      },
+      {
+        "n": 64,
+        "deck": "default_tucker",
+        "seed": 8,
+        "order": "BA",
+        "A": 2758.3237999999997,
+        "B": 1672.9342000000001,
+        "score": 55306
+      },
+      {
+        "n": 64,
+        "deck": "no_tucker",
+        "seed": 8,
+        "order": "AB",
+        "A": 2605.0928999999996,
+        "B": 1753.8821,
+        "score": 48512
+      }
+    ],
+    "A": "original",
+    "B": "verified",
+    "unit": "ms",
+    "search_stats": false,
+    "warmup_seed": 100001,
+    "paired_saved": "1 - B/A for the same deck, seed and budget"
+  },
+  "fixed_profile_ab": {
+    "fixture": {
+      "A": "base",
+      "B": "verified",
+      "deck": {
+        "profile": "default_tucker",
+        "uma_id": 100101,
+        "cards": [
+          302424,
+          302464,
+          302484,
+          302564,
+          302574,
+          302644
+        ]
+      },
+      "seed": 1,
+      "darc_enabled": false,
+      "rayon_threads": 24,
+      "serial": true,
+      "root_repeat": 3,
+      "stage_repeat": 100,
+      "root_order": [
+        "AB",
+        "BA",
+        "BA",
+        "AB"
+      ],
+      "stage_order": [
+        "AB",
+        "BA"
+      ],
+      "budget_order": [
+        [
+          32,
+          64,
+          128,
+          256
+        ],
+        [
+          64,
+          128,
+          256,
+          32
+        ],
+        [
+          128,
+          256,
+          32,
+          64
+        ],
+        [
+          256,
+          32,
+          64,
+          128
+        ]
+      ],
+      "roots": [
+        [
+          3,
+          "plan"
+        ],
+        [
+          24,
+          "plan"
+        ],
+        [
+          32,
+          "train"
+        ],
+        [
+          65,
+          "train"
+        ]
+      ],
+      "stages": [
+        [
+          1,
+          "train"
+        ],
+        [
+          3,
+          "plan"
+        ],
+        [
+          24,
+          "plan"
+        ],
+        [
+          32,
+          "train"
+        ],
+        [
+          65,
+          "train"
+        ]
+      ],
+      "warmup": {
+        "turn": 32,
+        "stage": "train",
+        "n": 32,
+        "pair": 0,
+        "order": "AB",
+        "excluded": true
+      },
+      "root_metric": "median_ns_per_rollout",
+      "stage_metric": "mean_ns",
+      "paired_saved": "1 - B/A"
+    },
+    "non_timing_fields_identical": true,
+    "roots": [
+      {
+        "turn": 3,
+        "stage": "plan",
+        "n": 32,
+        "actions_len": 70,
+        "policy_selected": 61,
+        "selected": 67,
+        "action": "建设计划 [10610, 10310, 10410]",
+        "totals": {
+          "budget": 1536,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "planned": 1536,
+          "saving_rate": 0.0,
+          "succeeded": 1536
+        },
+        "coarse": {
+          "best_original_index": 67,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 50607.75,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 67,
+          "per_candidate_budget": 32,
+          "sole_survivor_below_budget": false,
+          "selected_score": 49161.09375,
+          "survivors_by_round": [
+            24
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 94327.734375,
+          "median_B": 60423.893229166664,
+          "paired_saved": [
+            0.3459271486119796,
+            0.37993877291124634,
+            0.332577758317843,
+            0.39380833567929374
+          ],
+          "median_pair_saved": 0.36293296076161297,
+          "median_saved": 0.3594260094390541
+        }
+      },
+      {
+        "turn": 3,
+        "stage": "plan",
+        "n": 64,
+        "actions_len": 70,
+        "policy_selected": 61,
+        "selected": 67,
+        "action": "建设计划 [10610, 10310, 10410]",
+        "totals": {
+          "budget": 2304,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 1536,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 1536,
+            "saving_rate": 0.0,
+            "succeeded": 1536
+          },
+          "planned": 2304,
+          "saving_rate": 0.0,
+          "succeeded": 2304
+        },
+        "coarse": {
+          "best_original_index": 67,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 50607.75,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 67,
+          "per_candidate_budget": 64,
+          "sole_survivor_below_budget": false,
+          "selected_score": 49105.40625,
+          "survivors_by_round": [
+            24
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 98140.625,
+          "median_B": 62020.030381944445,
+          "paired_saved": [
+            0.4110487894357894,
+            0.3560146805676119,
+            0.3695623443585827,
+            0.3664728240339349
+          ],
+          "median_pair_saved": 0.3680175841962588,
+          "median_saved": 0.3680493640432344
+        }
+      },
+      {
+        "turn": 3,
+        "stage": "plan",
+        "n": 128,
+        "actions_len": 70,
+        "policy_selected": 61,
+        "selected": 67,
+        "action": "建设计划 [10610, 10310, 10410]",
+        "totals": {
+          "budget": 3840,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 1,
+          "elimination_rate": 0.013888888888888888,
+          "failed": 0,
+          "fine": {
+            "budget": 3072,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 1,
+            "elimination_rate": 0.041666666666666664,
+            "failed": 0,
+            "planned": 3008,
+            "saving_rate": 0.020833333333333332,
+            "succeeded": 3008
+          },
+          "planned": 3776,
+          "saving_rate": 0.016666666666666666,
+          "succeeded": 3776
+        },
+        "coarse": {
+          "best_original_index": 67,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 50607.75,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 67,
+          "per_candidate_budget": 128,
+          "sole_survivor_below_budget": false,
+          "selected_score": 49401.46875,
+          "survivors_by_round": [
+            23,
+            23
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 97838.20180084746,
+          "median_B": 59319.610699152545,
+          "paired_saved": [
+            0.3964296008454944,
+            0.39088521923510244,
+            0.38013400869236436,
+            0.4780480128535062
+          ],
+          "median_pair_saved": 0.3936574100402984,
+          "median_saved": 0.3936968422631135
+        }
+      },
+      {
+        "turn": 3,
+        "stage": "plan",
+        "n": 256,
+        "actions_len": 70,
+        "policy_selected": 61,
+        "selected": 67,
+        "action": "建设计划 [10610, 10310, 10410]",
+        "totals": {
+          "budget": 6912,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 5,
+          "elimination_rate": 0.06944444444444445,
+          "failed": 0,
+          "fine": {
+            "budget": 6144,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 5,
+            "elimination_rate": 0.20833333333333334,
+            "failed": 0,
+            "planned": 5440,
+            "saving_rate": 0.11458333333333333,
+            "succeeded": 5440
+          },
+          "planned": 6208,
+          "saving_rate": 0.10185185185185185,
+          "succeeded": 6208
+        },
+        "coarse": {
+          "best_original_index": 67,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 50607.75,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 67,
+          "per_candidate_budget": 256,
+          "sole_survivor_below_budget": false,
+          "selected_score": 49402.875,
+          "survivors_by_round": [
+            23,
+            19,
+            19
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 95556.35470360825,
+          "median_B": 60943.24259020618,
+          "paired_saved": [
+            0.36505475803799803,
+            0.36248128112665456,
+            0.38004718194300535,
+            0.30040907180323784
+          ],
+          "median_pair_saved": 0.3637680195823263,
+          "median_saved": 0.36222721367682165
+        }
+      },
+      {
+        "turn": 24,
+        "stage": "plan",
+        "n": 32,
+        "actions_len": 185,
+        "policy_selected": 39,
+        "selected": 37,
+        "action": "建设计划 [10132, 10331, 10620]",
+        "totals": {
+          "budget": 1536,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "planned": 1536,
+          "saving_rate": 0.0,
+          "succeeded": 1536
+        },
+        "coarse": {
+          "best_original_index": 37,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 51664.6875,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 37,
+          "per_candidate_budget": 32,
+          "sole_survivor_below_budget": false,
+          "selected_score": 50935.9375,
+          "survivors_by_round": [
+            24
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 68670.37760416666,
+          "median_B": 44296.32161458333,
+          "paired_saved": [
+            0.3813129334861257,
+            0.3501415344229112,
+            0.3238420148326858,
+            0.394959895033271
+          ],
+          "median_pair_saved": 0.36572723395451845,
+          "median_saved": 0.3549427983355723
+        }
+      },
+      {
+        "turn": 24,
+        "stage": "plan",
+        "n": 64,
+        "actions_len": 185,
+        "policy_selected": 39,
+        "selected": 37,
+        "action": "建设计划 [10132, 10331, 10620]",
+        "totals": {
+          "budget": 2304,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 1536,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 1536,
+            "saving_rate": 0.0,
+            "succeeded": 1536
+          },
+          "planned": 2304,
+          "saving_rate": 0.0,
+          "succeeded": 2304
+        },
+        "coarse": {
+          "best_original_index": 37,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 51664.6875,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 37,
+          "per_candidate_budget": 64,
+          "sole_survivor_below_budget": false,
+          "selected_score": 50952.421875,
+          "survivors_by_round": [
+            24
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 67930.25173611111,
+          "median_B": 44158.24652777778,
+          "paired_saved": [
+            0.3490425451465081,
+            0.3554461055659679,
+            0.3120619133549656,
+            0.4167156842088857
+          ],
+          "median_pair_saved": 0.352244325356238,
+          "median_saved": 0.34994725620450406
+        }
+      },
+      {
+        "turn": 24,
+        "stage": "plan",
+        "n": 128,
+        "actions_len": 185,
+        "policy_selected": 39,
+        "selected": 37,
+        "action": "建设计划 [10132, 10331, 10620]",
+        "totals": {
+          "budget": 3840,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 22,
+          "elimination_rate": 0.3055555555555556,
+          "failed": 0,
+          "fine": {
+            "budget": 3072,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 22,
+            "elimination_rate": 0.9166666666666666,
+            "failed": 0,
+            "planned": 1664,
+            "saving_rate": 0.4583333333333333,
+            "succeeded": 1664
+          },
+          "planned": 2432,
+          "saving_rate": 0.36666666666666664,
+          "succeeded": 2432
+        },
+        "coarse": {
+          "best_original_index": 37,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 51664.6875,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 37,
+          "per_candidate_budget": 128,
+          "sole_survivor_below_budget": false,
+          "selected_score": 51204.3828125,
+          "survivors_by_round": [
+            2,
+            2
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 67085.34128289475,
+          "median_B": 42971.31990131579,
+          "paired_saved": [
+            0.37518780069037494,
+            0.37837305578918534,
+            0.33859508693079843,
+            0.3531165537537545
+          ],
+          "median_pair_saved": 0.3641521772220647,
+          "median_saved": 0.3594529135641067
+        }
+      },
+      {
+        "turn": 24,
+        "stage": "plan",
+        "n": 256,
+        "actions_len": 185,
+        "policy_selected": 39,
+        "selected": 37,
+        "action": "建设计划 [10132, 10331, 10620]",
+        "totals": {
+          "budget": 6912,
+          "calls": 2,
+          "candidates": 72,
+          "coarse": {
+            "budget": 768,
+            "calls": 1,
+            "candidates": 48,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 768,
+            "saving_rate": 0.0,
+            "succeeded": 768
+          },
+          "eliminated": 22,
+          "elimination_rate": 0.3055555555555556,
+          "failed": 0,
+          "fine": {
+            "budget": 6144,
+            "calls": 1,
+            "candidates": 24,
+            "eliminated": 22,
+            "elimination_rate": 0.9166666666666666,
+            "failed": 0,
+            "planned": 1920,
+            "saving_rate": 0.6875,
+            "succeeded": 1920
+          },
+          "planned": 2688,
+          "saving_rate": 0.6111111111111112,
+          "succeeded": 2688
+        },
+        "coarse": {
+          "best_original_index": 37,
+          "per_candidate_budget": 16,
+          "sole_survivor_below_budget": false,
+          "selected_score": 51664.6875,
+          "survivors_by_round": [
+            48
+          ]
+        },
+        "fine": {
+          "best_original_index": 37,
+          "per_candidate_budget": 256,
+          "sole_survivor_below_budget": false,
+          "selected_score": 51240.23828125,
+          "survivors_by_round": [
+            2,
+            2,
+            2
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 69756.15699404762,
+          "median_B": 45162.23958333333,
+          "paired_saved": [
+            0.3768966240674365,
+            0.39339236042458336,
+            0.35545653499595464,
+            0.314489775982303
+          ],
+          "median_pair_saved": 0.3661765795316956,
+          "median_saved": 0.3525698443051116
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 32,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 7,
+        "action": "岛训练",
+        "totals": {
+          "budget": 288,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 288,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 288,
+            "saving_rate": 0.0,
+            "succeeded": 288
+          },
+          "planned": 288,
+          "saving_rate": 0.0,
+          "succeeded": 288
+        },
+        "fine": {
+          "best_original_index": 7,
+          "per_candidate_budget": 32,
+          "sole_survivor_below_budget": false,
+          "selected_score": 49126.8125,
+          "survivors_by_round": [
+            9
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 57903.81944444444,
+          "median_B": 36193.92361111111,
+          "paired_saved": [
+            0.4144084063534774,
+            0.30950119502126205,
+            0.32987351399200826,
+            0.46511906118263646
+          ],
+          "median_pair_saved": 0.37214096017274284,
+          "median_saved": 0.37493029029221103
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 64,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 7,
+        "action": "岛训练",
+        "totals": {
+          "budget": 576,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 576,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 576,
+            "saving_rate": 0.0,
+            "succeeded": 576
+          },
+          "planned": 576,
+          "saving_rate": 0.0,
+          "succeeded": 576
+        },
+        "fine": {
+          "best_original_index": 7,
+          "per_candidate_budget": 64,
+          "sole_survivor_below_budget": false,
+          "selected_score": 49004.765625,
+          "survivors_by_round": [
+            9
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 55534.63541666667,
+          "median_B": 34051.649305555555,
+          "paired_saved": [
+            0.3680866941579872,
+            0.3587183626595959,
+            0.3449191778622277,
+            0.41211044993052026
+          ],
+          "median_pair_saved": 0.36340252840879156,
+          "median_saved": 0.3868394192187996
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 128,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 7,
+        "action": "岛训练",
+        "totals": {
+          "budget": 1152,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 2,
+          "elimination_rate": 0.2222222222222222,
+          "failed": 0,
+          "fine": {
+            "budget": 1152,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 2,
+            "elimination_rate": 0.2222222222222222,
+            "failed": 0,
+            "planned": 1024,
+            "saving_rate": 0.1111111111111111,
+            "succeeded": 1024
+          },
+          "planned": 1024,
+          "saving_rate": 0.1111111111111111,
+          "succeeded": 1024
+        },
+        "fine": {
+          "best_original_index": 7,
+          "per_candidate_budget": 128,
+          "sole_survivor_below_budget": false,
+          "selected_score": 48930.3125,
+          "survivors_by_round": [
+            7,
+            7
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 56033.740234375,
+          "median_B": 35312.5,
+          "paired_saved": [
+            0.38291561065948165,
+            0.3866536141921446,
+            0.3922210441088928,
+            0.3339017759294124
+          ],
+          "median_pair_saved": 0.38478461242581313,
+          "median_saved": 0.36979934139151305
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 256,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 7,
+        "action": "岛训练",
+        "totals": {
+          "budget": 2304,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 5,
+          "elimination_rate": 0.5555555555555556,
+          "failed": 0,
+          "fine": {
+            "budget": 2304,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 5,
+            "elimination_rate": 0.5555555555555556,
+            "failed": 0,
+            "planned": 1536,
+            "saving_rate": 0.3333333333333333,
+            "succeeded": 1536
+          },
+          "planned": 1536,
+          "saving_rate": 0.3333333333333333,
+          "succeeded": 1536
+        },
+        "fine": {
+          "best_original_index": 7,
+          "per_candidate_budget": 256,
+          "sole_survivor_below_budget": false,
+          "selected_score": 48847.41015625,
+          "survivors_by_round": [
+            7,
+            4,
+            4
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 58680.01302083333,
+          "median_B": 36772.819010416664,
+          "paired_saved": [
+            0.3675523445789697,
+            0.3755885027630774,
+            0.3676767292245613,
+            0.3788878333685174
+          ],
+          "median_pair_saved": 0.37163261599381936,
+          "median_saved": 0.3733331484203811
+        }
+      },
+      {
+        "turn": 65,
+        "stage": "train",
+        "n": 32,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 6,
+        "action": "普通外出",
+        "totals": {
+          "budget": 288,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 288,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 288,
+            "saving_rate": 0.0,
+            "succeeded": 288
+          },
+          "planned": 288,
+          "saving_rate": 0.0,
+          "succeeded": 288
+        },
+        "fine": {
+          "best_original_index": 6,
+          "per_candidate_budget": 32,
+          "sole_survivor_below_budget": false,
+          "selected_score": 46505.625,
+          "survivors_by_round": [
+            9
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 13209.54861111111,
+          "median_B": 8152.256944444445,
+          "paired_saved": [
+            0.34536948486649943,
+            0.38443232258409543,
+            0.31733892399456676,
+            0.4434924711100735
+          ],
+          "median_pair_saved": 0.36490090372529743,
+          "median_saved": 0.38285120979930853
+        }
+      },
+      {
+        "turn": 65,
+        "stage": "train",
+        "n": 64,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 6,
+        "action": "普通外出",
+        "totals": {
+          "budget": 576,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 0,
+          "elimination_rate": 0.0,
+          "failed": 0,
+          "fine": {
+            "budget": 576,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 0,
+            "elimination_rate": 0.0,
+            "failed": 0,
+            "planned": 576,
+            "saving_rate": 0.0,
+            "succeeded": 576
+          },
+          "planned": 576,
+          "saving_rate": 0.0,
+          "succeeded": 576
+        },
+        "fine": {
+          "best_original_index": 6,
+          "per_candidate_budget": 64,
+          "sole_survivor_below_budget": false,
+          "selected_score": 46586.375,
+          "survivors_by_round": [
+            9
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 13527.170138888889,
+          "median_B": 8253.472222222223,
+          "paired_saved": [
+            0.5042639166847251,
+            0.40779367969230396,
+            0.2987790313742571,
+            0.4060400082704435
+          ],
+          "median_pair_saved": 0.40691684398137373,
+          "median_saved": 0.3898596574538127
+        }
+      },
+      {
+        "turn": 65,
+        "stage": "train",
+        "n": 128,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 6,
+        "action": "普通外出",
+        "totals": {
+          "budget": 1152,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 8,
+          "elimination_rate": 0.8888888888888888,
+          "failed": 0,
+          "fine": {
+            "budget": 1152,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 8,
+            "elimination_rate": 0.8888888888888888,
+            "failed": 0,
+            "planned": 576,
+            "saving_rate": 0.5,
+            "succeeded": 576
+          },
+          "planned": 576,
+          "saving_rate": 0.5,
+          "succeeded": 576
+        },
+        "fine": {
+          "best_original_index": 6,
+          "per_candidate_budget": 128,
+          "sole_survivor_below_budget": true,
+          "selected_score": 46586.375,
+          "survivors_by_round": [
+            1
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 12666.840277777777,
+          "median_B": 8549.82638888889,
+          "paired_saved": [
+            0.33111287487952834,
+            0.32984278803869826,
+            0.24694480137791508,
+            0.3927760275478057
+          ],
+          "median_pair_saved": 0.3304778314591133,
+          "median_saved": 0.3250229574704293
+        }
+      },
+      {
+        "turn": 65,
+        "stage": "train",
+        "n": 256,
+        "actions_len": 9,
+        "policy_selected": 7,
+        "selected": 6,
+        "action": "普通外出",
+        "totals": {
+          "budget": 2304,
+          "calls": 1,
+          "candidates": 9,
+          "coarse": {
+            "budget": 0,
+            "calls": 0,
+            "candidates": 0,
+            "eliminated": 0,
+            "elimination_rate": null,
+            "failed": 0,
+            "planned": 0,
+            "saving_rate": null,
+            "succeeded": 0
+          },
+          "eliminated": 8,
+          "elimination_rate": 0.8888888888888888,
+          "failed": 0,
+          "fine": {
+            "budget": 2304,
+            "calls": 1,
+            "candidates": 9,
+            "eliminated": 8,
+            "elimination_rate": 0.8888888888888888,
+            "failed": 0,
+            "planned": 576,
+            "saving_rate": 0.75,
+            "succeeded": 576
+          },
+          "planned": 576,
+          "saving_rate": 0.75,
+          "succeeded": 576
+        },
+        "fine": {
+          "best_original_index": 6,
+          "per_candidate_budget": 256,
+          "sole_survivor_below_budget": true,
+          "selected_score": 46586.375,
+          "survivors_by_round": [
+            1
+          ]
+        },
+        "ns_per_rollout": {
+          "median_A": 12882.378472222223,
+          "median_B": 8207.03125,
+          "paired_saved": [
+            0.36873372939056137,
+            0.2021390697463631,
+            0.3570068027210884,
+            0.4682755314048266
+          ],
+          "median_pair_saved": 0.3628702660558249,
+          "median_saved": 0.36292577743337495
+        }
+      }
+    ],
+    "stages": [
+      {
+        "turn": 1,
+        "stage": "train",
+        "case": "full_game",
+        "mean_ns": {
+          "median_A": 1336283.5,
+          "median_B": 1052451.5,
+          "paired_saved": [
+            0.2626203040592805,
+            0.1662551115291685
+          ],
+          "median_pair_saved": 0.2144377077942245,
+          "median_saved": 0.21240402953415205
+        },
+        "rows": [
+          {
+            "parent": null,
+            "name": "Begin",
+            "calls": 7800,
+            "inclusive_pct_A": 17.40199,
+            "exclusive_pct_A": 12.97289,
+            "inclusive_pct_B": 21.20254,
+            "exclusive_pct_B": 15.6559
+          },
+          {
+            "parent": null,
+            "name": "CheckPoint",
+            "calls": 500,
+            "inclusive_pct_A": 0.02568,
+            "exclusive_pct_A": 0.02568,
+            "inclusive_pct_B": 0.0418,
+            "exclusive_pct_B": 0.0418
+          },
+          {
+            "parent": null,
+            "name": "End",
+            "calls": 7800,
+            "inclusive_pct_A": 7.48866,
+            "exclusive_pct_A": 5.03344,
+            "inclusive_pct_B": 9.14656,
+            "exclusive_pct_B": 6.14604
+          },
+          {
+            "parent": null,
+            "name": "Plan",
+            "calls": 500,
+            "inclusive_pct_A": 15.92927,
+            "exclusive_pct_A": 0.12175,
+            "inclusive_pct_B": 21.32683,
+            "exclusive_pct_B": 0.17928
+          },
+          {
+            "parent": null,
+            "name": "Review",
+            "calls": 500,
+            "inclusive_pct_A": 0.52418,
+            "exclusive_pct_A": 0.52418,
+            "inclusive_pct_B": 0.60344,
+            "exclusive_pct_B": 0.60344
+          },
+          {
+            "parent": null,
+            "name": "Train",
+            "calls": 7800,
+            "inclusive_pct_A": 54.18844,
+            "exclusive_pct_A": 1.47296,
+            "inclusive_pct_B": 41.88858,
+            "exclusive_pct_B": 1.68939
+          },
+          {
+            "parent": null,
+            "name": "next",
+            "calls": 24900,
+            "inclusive_pct_A": 0.76503,
+            "exclusive_pct_A": 0.76503,
+            "inclusive_pct_B": 0.98278,
+            "exclusive_pct_B": 0.98278
+          },
+          {
+            "parent": null,
+            "name": "other",
+            "calls": 100,
+            "inclusive_pct_A": 3.66299,
+            "exclusive_pct_A": 3.66299,
+            "inclusive_pct_B": 4.78465,
+            "exclusive_pct_B": 4.78465
+          },
+          {
+            "parent": null,
+            "name": "terminal",
+            "calls": 100,
+            "inclusive_pct_A": 0.01376,
+            "exclusive_pct_A": 0.01376,
+            "inclusive_pct_B": 0.02283,
+            "exclusive_pct_B": 0.02283
+          },
+          {
+            "parent": "Begin",
+            "name": "Event",
+            "calls": 3700,
+            "inclusive_pct_A": 4.4291,
+            "exclusive_pct_A": 4.4291,
+            "inclusive_pct_B": 5.54664,
+            "exclusive_pct_B": 5.54664
+          },
+          {
+            "parent": "End",
+            "name": "Event",
+            "calls": 2600,
+            "inclusive_pct_A": 2.45522,
+            "exclusive_pct_A": 2.45522,
+            "inclusive_pct_B": 3.00053,
+            "exclusive_pct_B": 3.00053
+          },
+          {
+            "parent": "Plan",
+            "name": "apply_decision",
+            "calls": 500,
+            "inclusive_pct_A": 0.09187,
+            "exclusive_pct_A": 0.09187,
+            "inclusive_pct_B": 0.1224,
+            "exclusive_pct_B": 0.1224
+          },
+          {
+            "parent": "Plan",
+            "name": "list_actions",
+            "calls": 500,
+            "inclusive_pct_A": 7.12299,
+            "exclusive_pct_A": 7.12299,
+            "inclusive_pct_B": 9.26609,
+            "exclusive_pct_B": 9.26609
+          },
+          {
+            "parent": "Plan",
+            "name": "select_action",
+            "calls": 500,
+            "inclusive_pct_A": 8.59266,
+            "exclusive_pct_A": 8.59266,
+            "inclusive_pct_B": 11.75906,
+            "exclusive_pct_B": 11.75906
+          },
+          {
+            "parent": "Train",
+            "name": "apply_decision",
+            "calls": 7800,
+            "inclusive_pct_A": 8.81992,
+            "exclusive_pct_A": 8.81992,
+            "inclusive_pct_B": 6.792,
+            "exclusive_pct_B": 6.792
+          },
+          {
+            "parent": "Train",
+            "name": "list_actions",
+            "calls": 7800,
+            "inclusive_pct_A": 2.16968,
+            "exclusive_pct_A": 2.16968,
+            "inclusive_pct_B": 2.40533,
+            "exclusive_pct_B": 2.40533
+          },
+          {
+            "parent": "Train",
+            "name": "select_action",
+            "calls": 7800,
+            "inclusive_pct_A": 41.72588,
+            "exclusive_pct_A": 41.72588,
+            "inclusive_pct_B": 31.00186,
+            "exclusive_pct_B": 31.00186
+          }
+        ]
+      },
+      {
+        "turn": 1,
+        "stage": "train",
+        "case": "rollout",
+        "mean_ns": {
+          "median_A": 1096610.0,
+          "median_B": 732665.0,
+          "paired_saved": [
+            0.3296858612735941,
+            0.3339622524241501
+          ],
+          "median_pair_saved": 0.3318240568488721,
+          "median_saved": 0.3318818905536153
+        },
+        "rows": [
+          {
+            "parent": null,
+            "name": "Begin",
+            "calls": 7700,
+            "inclusive_pct_A": 19.33146,
+            "exclusive_pct_A": 14.89088,
+            "inclusive_pct_B": 25.14903,
+            "exclusive_pct_B": 19.37832
+          },
+          {
+            "parent": null,
+            "name": "CheckPoint",
+            "calls": 500,
+            "inclusive_pct_A": 0.02972,
+            "exclusive_pct_A": 0.02972,
+            "inclusive_pct_B": 0.04867,
+            "exclusive_pct_B": 0.04867
+          },
+          {
+            "parent": null,
+            "name": "End",
+            "calls": 7800,
+            "inclusive_pct_A": 8.26571,
+            "exclusive_pct_A": 5.57199,
+            "inclusive_pct_B": 10.40908,
+            "exclusive_pct_B": 6.81108
+          },
+          {
+            "parent": null,
+            "name": "Plan",
+            "calls": 500,
+            "inclusive_pct_A": 0.81946,
+            "exclusive_pct_A": 0.07763,
+            "inclusive_pct_B": 1.00236,
+            "exclusive_pct_B": 0.11377
+          },
+          {
+            "parent": null,
+            "name": "Review",
+            "calls": 500,
+            "inclusive_pct_A": 0.67324,
+            "exclusive_pct_A": 0.67324,
+            "inclusive_pct_B": 0.75162,
+            "exclusive_pct_B": 0.75162
+          },
+          {
+            "parent": null,
+            "name": "Train",
+            "calls": 7700,
+            "inclusive_pct_A": 65.4716,
+            "exclusive_pct_A": 1.78137,
+            "inclusive_pct_B": 54.89688,
+            "exclusive_pct_B": 2.31696
+          },
+          {
+            "parent": null,
+            "name": "apply_root_action",
+            "calls": 100,
+            "inclusive_pct_A": 0.01917,
+            "exclusive_pct_A": 0.01917,
+            "inclusive_pct_B": 0.02695,
+            "exclusive_pct_B": 0.02695
+          },
+          {
+            "parent": null,
+            "name": "next",
+            "calls": 24800,
+            "inclusive_pct_A": 0.93589,
+            "exclusive_pct_A": 0.93589,
+            "inclusive_pct_B": 1.39093,
+            "exclusive_pct_B": 1.39093
+          },
+          {
+            "parent": null,
+            "name": "other",
+            "calls": 100,
+            "inclusive_pct_A": 4.30168,
+            "exclusive_pct_A": 4.30168,
+            "inclusive_pct_B": 6.14142,
+            "exclusive_pct_B": 6.14142
+          },
+          {
+            "parent": null,
+            "name": "rollout_branch",
+            "calls": 100,
+            "inclusive_pct_A": 0.128,
+            "exclusive_pct_A": 0.128,
+            "inclusive_pct_B": 0.15557,
+            "exclusive_pct_B": 0.15557
+          },
+          {
+            "parent": null,
+            "name": "terminal",
+            "calls": 100,
+            "inclusive_pct_A": 0.02408,
+            "exclusive_pct_A": 0.02408,
+            "inclusive_pct_B": 0.02749,
+            "exclusive_pct_B": 0.02749
+          },
+          {
+            "parent": "Begin",
+            "name": "Event",
+            "calls": 3100,
+            "inclusive_pct_A": 4.44058,
+            "exclusive_pct_A": 4.44058,
+            "inclusive_pct_B": 5.77071,
+            "exclusive_pct_B": 5.77071
+          },
+          {
+            "parent": "End",
+            "name": "Event",
+            "calls": 2100,
+            "inclusive_pct_A": 2.69372,
+            "exclusive_pct_A": 2.69372,
+            "inclusive_pct_B": 3.59801,
+            "exclusive_pct_B": 3.59801
+          },
+          {
+            "parent": "Plan",
+            "name": "apply_decision",
+            "calls": 500,
+            "inclusive_pct_A": 0.1897,
+            "exclusive_pct_A": 0.1897,
+            "inclusive_pct_B": 0.26662,
+            "exclusive_pct_B": 0.26662
+          },
+          {
+            "parent": "Plan",
+            "name": "list_actions",
+            "calls": 500,
+            "inclusive_pct_A": 0.53642,
+            "exclusive_pct_A": 0.53642,
+            "inclusive_pct_B": 0.59272,
+            "exclusive_pct_B": 0.59272
+          },
+          {
+            "parent": "Plan",
+            "name": "select_action",
+            "calls": 500,
+            "inclusive_pct_A": 0.0157,
+            "exclusive_pct_A": 0.0157,
+            "inclusive_pct_B": 0.02926,
+            "exclusive_pct_B": 0.02926
+          },
+          {
+            "parent": "Train",
+            "name": "apply_decision",
+            "calls": 7700,
+            "inclusive_pct_A": 10.53759,
+            "exclusive_pct_A": 10.53759,
+            "inclusive_pct_B": 8.90752,
+            "exclusive_pct_B": 8.90752
+          },
+          {
+            "parent": "Train",
+            "name": "list_actions",
+            "calls": 7700,
+            "inclusive_pct_A": 2.58607,
+            "exclusive_pct_A": 2.58607,
+            "inclusive_pct_B": 3.20086,
+            "exclusive_pct_B": 3.20086
+          },
+          {
+            "parent": "Train",
+            "name": "select_action",
+            "calls": 7700,
+            "inclusive_pct_A": 50.56657,
+            "exclusive_pct_A": 50.56657,
+            "inclusive_pct_B": 40.47154,
+            "exclusive_pct_B": 40.47154
+          }
+        ]
+      },
+      {
+        "turn": 3,
+        "stage": "plan",
+        "case": "rollout",
+        "mean_ns": {
+          "median_A": 1038188.0,
+          "median_B": 724153.5,
+          "paired_saved": [
+            0.27729143374889376,
+            0.32568628666432897
+          ],
+          "median_pair_saved": 0.30148886020661136,
+          "median_saved": 0.30248326892624455
+        },
+        "rows": [
+          {
+            "parent": null,
+            "name": "Begin",
+            "calls": 7500,
+            "inclusive_pct_A": 19.18877,
+            "exclusive_pct_A": 14.69728,
+            "inclusive_pct_B": 25.25451,
+            "exclusive_pct_B": 19.16666
+          },
+          {
+            "parent": null,
+            "name": "CheckPoint",
+            "calls": 500,
+            "inclusive_pct_A": 0.03181,
+            "exclusive_pct_A": 0.03181,
+            "inclusive_pct_B": 0.04996,
+            "exclusive_pct_B": 0.04996
+          },
+          {
+            "parent": null,
+            "name": "End",
+            "calls": 7600,
+            "inclusive_pct_A": 8.39426,
+            "exclusive_pct_A": 5.64737,
+            "inclusive_pct_B": 10.59744,
+            "exclusive_pct_B": 6.90748
+          },
+          {
+            "parent": null,
+            "name": "Plan",
+            "calls": 400,
+            "inclusive_pct_A": 0.66347,
+            "exclusive_pct_A": 0.06112,
+            "inclusive_pct_B": 0.84393,
+            "exclusive_pct_B": 0.08643
+          },
+          {
+            "parent": null,
+            "name": "Review",
+            "calls": 500,
+            "inclusive_pct_A": 0.65044,
+            "exclusive_pct_A": 0.65044,
+            "inclusive_pct_B": 0.72818,
+            "exclusive_pct_B": 0.72818
+          },
+          {
+            "parent": null,
+            "name": "Train",
+            "calls": 7600,
+            "inclusive_pct_A": 65.56442,
+            "exclusive_pct_A": 1.81461,
+            "inclusive_pct_B": 54.80252,
+            "exclusive_pct_B": 2.36661
+          },
+          {
+            "parent": null,
+            "name": "apply_root_action",
+            "calls": 100,
+            "inclusive_pct_A": 0.05603,
+            "exclusive_pct_A": 0.05603,
+            "inclusive_pct_B": 0.07026,
+            "exclusive_pct_B": 0.07026
+          },
+          {
+            "parent": null,
+            "name": "next",
+            "calls": 24200,
+            "inclusive_pct_A": 0.94031,
+            "exclusive_pct_A": 0.94031,
+            "inclusive_pct_B": 1.37115,
+            "exclusive_pct_B": 1.37115
+          },
+          {
+            "parent": null,
+            "name": "other",
+            "calls": 100,
+            "inclusive_pct_A": 4.35683,
+            "exclusive_pct_A": 4.35683,
+            "inclusive_pct_B": 6.09015,
+            "exclusive_pct_B": 6.09015
+          },
+          {
+            "parent": null,
+            "name": "rollout_branch",
+            "calls": 100,
+            "inclusive_pct_A": 0.13167,
+            "exclusive_pct_A": 0.13167,
+            "inclusive_pct_B": 0.16077,
+            "exclusive_pct_B": 0.16077
+          },
+          {
+            "parent": null,
+            "name": "terminal",
+            "calls": 100,
+            "inclusive_pct_A": 0.02198,
+            "exclusive_pct_A": 0.02198,
+            "inclusive_pct_B": 0.03112,
+            "exclusive_pct_B": 0.03112
+          },
+          {
+            "parent": "Begin",
+            "name": "Event",
+            "calls": 3100,
+            "inclusive_pct_A": 4.49149,
+            "exclusive_pct_A": 4.49149,
+            "inclusive_pct_B": 6.08786,
+            "exclusive_pct_B": 6.08786
+          },
+          {
+            "parent": "End",
+            "name": "Event",
+            "calls": 2100,
+            "inclusive_pct_A": 2.74689,
+            "exclusive_pct_A": 2.74689,
+            "inclusive_pct_B": 3.68996,
+            "exclusive_pct_B": 3.68996
+          },
+          {
+            "parent": "Plan",
+            "name": "apply_decision",
+            "calls": 400,
+            "inclusive_pct_A": 0.15051,
+            "exclusive_pct_A": 0.15051,
+            "inclusive_pct_B": 0.21609,
+            "exclusive_pct_B": 0.21609
+          },
+          {
+            "parent": "Plan",
+            "name": "list_actions",
+            "calls": 400,
+            "inclusive_pct_A": 0.43805,
+            "exclusive_pct_A": 0.43805,
+            "inclusive_pct_B": 0.51833,
+            "exclusive_pct_B": 0.51833
+          },
+          {
+            "parent": "Plan",
+            "name": "select_action",
+            "calls": 400,
+            "inclusive_pct_A": 0.0138,
+            "exclusive_pct_A": 0.0138,
+            "inclusive_pct_B": 0.02308,
+            "exclusive_pct_B": 0.02308
+          },
+          {
+            "parent": "Train",
+            "name": "apply_decision",
+            "calls": 7600,
+            "inclusive_pct_A": 10.87658,
+            "exclusive_pct_A": 10.87658,
+            "inclusive_pct_B": 8.99204,
+            "exclusive_pct_B": 8.99204
+          },
+          {
+            "parent": "Train",
+            "name": "list_actions",
+            "calls": 7600,
+            "inclusive_pct_A": 2.6409,
+            "exclusive_pct_A": 2.6409,
+            "inclusive_pct_B": 3.20888,
+            "exclusive_pct_B": 3.20888
+          },
+          {
+            "parent": "Train",
+            "name": "select_action",
+            "calls": 7600,
+            "inclusive_pct_A": 50.23234,
+            "exclusive_pct_A": 50.23234,
+            "inclusive_pct_B": 40.23499,
+            "exclusive_pct_B": 40.23499
+          }
+        ]
+      },
+      {
+        "turn": 24,
+        "stage": "plan",
+        "case": "rollout",
+        "mean_ns": {
+          "median_A": 740611.0,
+          "median_B": 496938.0,
+          "paired_saved": [
+            0.36566482371543163,
+            0.2899781102296335
+          ],
+          "median_pair_saved": 0.32782146697253256,
+          "median_saved": 0.3290161771834337
+        },
+        "rows": [
+          {
+            "parent": null,
+            "name": "Begin",
+            "calls": 5400,
+            "inclusive_pct_A": 18.30549,
+            "exclusive_pct_A": 14.39,
+            "inclusive_pct_B": 24.02362,
+            "exclusive_pct_B": 18.84103
+          },
+          {
+            "parent": null,
+            "name": "CheckPoint",
+            "calls": 300,
+            "inclusive_pct_A": 0.02628,
+            "exclusive_pct_A": 0.02628,
+            "inclusive_pct_B": 0.04744,
+            "exclusive_pct_B": 0.04744
+          },
+          {
+            "parent": null,
+            "name": "End",
+            "calls": 5400,
+            "inclusive_pct_A": 9.06626,
+            "exclusive_pct_A": 5.91401,
+            "inclusive_pct_B": 11.55523,
+            "exclusive_pct_B": 7.28916
+          },
+          {
+            "parent": null,
+            "name": "Plan",
+            "calls": 200,
+            "inclusive_pct_A": 0.40951,
+            "exclusive_pct_A": 0.04549,
+            "inclusive_pct_B": 0.54547,
+            "exclusive_pct_B": 0.06669
+          },
+          {
+            "parent": null,
+            "name": "Review",
+            "calls": 300,
+            "inclusive_pct_A": 0.50843,
+            "exclusive_pct_A": 0.50843,
+            "inclusive_pct_B": 0.62726,
+            "exclusive_pct_B": 0.62726
+          },
+          {
+            "parent": null,
+            "name": "Train",
+            "calls": 5400,
+            "inclusive_pct_A": 66.23996,
+            "exclusive_pct_A": 1.89982,
+            "inclusive_pct_B": 55.32747,
+            "exclusive_pct_B": 2.44306
+          },
+          {
+            "parent": null,
+            "name": "apply_root_action",
+            "calls": 100,
+            "inclusive_pct_A": 0.07337,
+            "exclusive_pct_A": 0.07337,
+            "inclusive_pct_B": 0.0919,
+            "exclusive_pct_B": 0.0919
+          },
+          {
+            "parent": null,
+            "name": "next",
+            "calls": 17100,
+            "inclusive_pct_A": 0.92341,
+            "exclusive_pct_A": 0.92341,
+            "inclusive_pct_B": 1.38311,
+            "exclusive_pct_B": 1.38311
+          },
+          {
+            "parent": null,
+            "name": "other",
+            "calls": 100,
+            "inclusive_pct_A": 4.23577,
+            "exclusive_pct_A": 4.23577,
+            "inclusive_pct_B": 6.11764,
+            "exclusive_pct_B": 6.11764
+          },
+          {
+            "parent": null,
+            "name": "rollout_branch",
+            "calls": 100,
+            "inclusive_pct_A": 0.18495,
+            "exclusive_pct_A": 0.18495,
+            "inclusive_pct_B": 0.24058,
+            "exclusive_pct_B": 0.24058
+          },
+          {
+            "parent": null,
+            "name": "terminal",
+            "calls": 100,
+            "inclusive_pct_A": 0.02656,
+            "exclusive_pct_A": 0.02656,
+            "inclusive_pct_B": 0.04027,
+            "exclusive_pct_B": 0.04027
+          },
+          {
+            "parent": "Begin",
+            "name": "Event",
+            "calls": 1900,
+            "inclusive_pct_A": 3.91549,
+            "exclusive_pct_A": 3.91549,
+            "inclusive_pct_B": 5.18258,
+            "exclusive_pct_B": 5.18258
+          },
+          {
+            "parent": "End",
+            "name": "Event",
+            "calls": 1800,
+            "inclusive_pct_A": 3.15225,
+            "exclusive_pct_A": 3.15225,
+            "inclusive_pct_B": 4.26608,
+            "exclusive_pct_B": 4.26608
+          },
+          {
+            "parent": "Plan",
+            "name": "apply_decision",
+            "calls": 200,
+            "inclusive_pct_A": 0.09526,
+            "exclusive_pct_A": 0.09526,
+            "inclusive_pct_B": 0.13399,
+            "exclusive_pct_B": 0.13399
+          },
+          {
+            "parent": "Plan",
+            "name": "list_actions",
+            "calls": 200,
+            "inclusive_pct_A": 0.25957,
+            "exclusive_pct_A": 0.25957,
+            "inclusive_pct_B": 0.32755,
+            "exclusive_pct_B": 0.32755
+          },
+          {
+            "parent": "Plan",
+            "name": "select_action",
+            "calls": 200,
+            "inclusive_pct_A": 0.00919,
+            "exclusive_pct_A": 0.00919,
+            "inclusive_pct_B": 0.01724,
+            "exclusive_pct_B": 0.01724
+          },
+          {
+            "parent": "Train",
+            "name": "apply_decision",
+            "calls": 5400,
+            "inclusive_pct_A": 10.50757,
+            "exclusive_pct_A": 10.50757,
+            "inclusive_pct_B": 8.57476,
+            "exclusive_pct_B": 8.57476
+          },
+          {
+            "parent": "Train",
+            "name": "list_actions",
+            "calls": 5400,
+            "inclusive_pct_A": 2.8256,
+            "exclusive_pct_A": 2.8256,
+            "inclusive_pct_B": 3.31572,
+            "exclusive_pct_B": 3.31572
+          },
+          {
+            "parent": "Train",
+            "name": "select_action",
+            "calls": 5400,
+            "inclusive_pct_A": 51.00697,
+            "exclusive_pct_A": 51.00697,
+            "inclusive_pct_B": 40.99392,
+            "exclusive_pct_B": 40.99392
+          }
+        ]
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "case": "rollout",
+        "mean_ns": {
+          "median_A": 633287.5,
+          "median_B": 381346.0,
+          "paired_saved": [
+            0.3570078859187221,
+            0.4340415071289164
+          ],
+          "median_pair_saved": 0.3955246965238193,
+          "median_saved": 0.397831158833863
+        },
+        "rows": [
+          {
+            "parent": null,
+            "name": "Begin",
+            "calls": 4600,
+            "inclusive_pct_A": 17.17496,
+            "exclusive_pct_A": 14.26945,
+            "inclusive_pct_B": 21.93268,
+            "exclusive_pct_B": 18.16328
+          },
+          {
+            "parent": null,
+            "name": "CheckPoint",
+            "calls": 300,
+            "inclusive_pct_A": 0.03285,
+            "exclusive_pct_A": 0.03285,
+            "inclusive_pct_B": 0.05007,
+            "exclusive_pct_B": 0.05007
+          },
+          {
+            "parent": null,
+            "name": "End",
+            "calls": 4700,
+            "inclusive_pct_A": 8.93853,
+            "exclusive_pct_A": 5.56522,
+            "inclusive_pct_B": 11.5065,
+            "exclusive_pct_B": 6.70449
+          },
+          {
+            "parent": null,
+            "name": "Plan",
+            "calls": 200,
+            "inclusive_pct_A": 0.57346,
+            "exclusive_pct_A": 0.05087,
+            "inclusive_pct_B": 0.61868,
+            "exclusive_pct_B": 0.0821
+          },
+          {
+            "parent": null,
+            "name": "Review",
+            "calls": 300,
+            "inclusive_pct_A": 0.67679,
+            "exclusive_pct_A": 0.67679,
+            "inclusive_pct_B": 0.76446,
+            "exclusive_pct_B": 0.76446
+          },
+          {
+            "parent": null,
+            "name": "Train",
+            "calls": 4600,
+            "inclusive_pct_A": 66.34102,
+            "exclusive_pct_A": 2.00291,
+            "inclusive_pct_B": 56.1718,
+            "exclusive_pct_B": 2.55183
+          },
+          {
+            "parent": null,
+            "name": "apply_root_action",
+            "calls": 100,
+            "inclusive_pct_A": 0.52433,
+            "exclusive_pct_A": 0.52433,
+            "inclusive_pct_B": 0.44326,
+            "exclusive_pct_B": 0.44326
+          },
+          {
+            "parent": null,
+            "name": "next",
+            "calls": 14800,
+            "inclusive_pct_A": 0.96252,
+            "exclusive_pct_A": 0.96252,
+            "inclusive_pct_B": 1.50432,
+            "exclusive_pct_B": 1.50432
+          },
+          {
+            "parent": null,
+            "name": "other",
+            "calls": 100,
+            "inclusive_pct_A": 4.49927,
+            "exclusive_pct_A": 4.49927,
+            "inclusive_pct_B": 6.63956,
+            "exclusive_pct_B": 6.63956
+          },
+          {
+            "parent": null,
+            "name": "rollout_branch",
+            "calls": 100,
+            "inclusive_pct_A": 0.24391,
+            "exclusive_pct_A": 0.24391,
+            "inclusive_pct_B": 0.32673,
+            "exclusive_pct_B": 0.32673
+          },
+          {
+            "parent": null,
+            "name": "terminal",
+            "calls": 100,
+            "inclusive_pct_A": 0.03235,
+            "exclusive_pct_A": 0.03235,
+            "inclusive_pct_B": 0.04194,
+            "exclusive_pct_B": 0.04194
+          },
+          {
+            "parent": "Begin",
+            "name": "Event",
+            "calls": 1000,
+            "inclusive_pct_A": 2.90551,
+            "exclusive_pct_A": 2.90551,
+            "inclusive_pct_B": 3.7694,
+            "exclusive_pct_B": 3.7694
+          },
+          {
+            "parent": "End",
+            "name": "Event",
+            "calls": 1600,
+            "inclusive_pct_A": 3.37331,
+            "exclusive_pct_A": 3.37331,
+            "inclusive_pct_B": 4.80201,
+            "exclusive_pct_B": 4.80201
+          },
+          {
+            "parent": "Plan",
+            "name": "apply_decision",
+            "calls": 200,
+            "inclusive_pct_A": 0.11754,
+            "exclusive_pct_A": 0.11754,
+            "inclusive_pct_B": 0.15614,
+            "exclusive_pct_B": 0.15614
+          },
+          {
+            "parent": "Plan",
+            "name": "list_actions",
+            "calls": 200,
+            "inclusive_pct_A": 0.39313,
+            "exclusive_pct_A": 0.39313,
+            "inclusive_pct_B": 0.35868,
+            "exclusive_pct_B": 0.35868
+          },
+          {
+            "parent": "Plan",
+            "name": "select_action",
+            "calls": 200,
+            "inclusive_pct_A": 0.01192,
+            "exclusive_pct_A": 0.01192,
+            "inclusive_pct_B": 0.02176,
+            "exclusive_pct_B": 0.02176
+          },
+          {
+            "parent": "Train",
+            "name": "apply_decision",
+            "calls": 4600,
+            "inclusive_pct_A": 10.28174,
+            "exclusive_pct_A": 10.28174,
+            "inclusive_pct_B": 8.34134,
+            "exclusive_pct_B": 8.34134
+          },
+          {
+            "parent": "Train",
+            "name": "list_actions",
+            "calls": 4600,
+            "inclusive_pct_A": 2.74865,
+            "exclusive_pct_A": 2.74865,
+            "inclusive_pct_B": 3.37059,
+            "exclusive_pct_B": 3.37059
+          },
+          {
+            "parent": "Train",
+            "name": "select_action",
+            "calls": 4600,
+            "inclusive_pct_A": 51.30772,
+            "exclusive_pct_A": 51.30772,
+            "inclusive_pct_B": 41.90804,
+            "exclusive_pct_B": 41.90804
+          }
+        ]
+      },
+      {
+        "turn": 65,
+        "stage": "train",
+        "case": "rollout",
+        "mean_ns": {
+          "median_A": 128187.5,
+          "median_B": 89863.5,
+          "paired_saved": [
+            0.21612707651267127,
+            0.3762116529735434
+          ],
+          "median_pair_saved": 0.29616936474310734,
+          "median_saved": 0.2989683081423695
+        },
+        "rows": [
+          {
+            "parent": null,
+            "name": "Begin",
+            "calls": 1300,
+            "inclusive_pct_A": 15.48288,
+            "exclusive_pct_A": 13.0971,
+            "inclusive_pct_B": 19.81379,
+            "exclusive_pct_B": 16.53965
+          },
+          {
+            "parent": null,
+            "name": "End",
+            "calls": 1400,
+            "inclusive_pct_A": 16.27284,
+            "exclusive_pct_A": 6.74005,
+            "inclusive_pct_B": 21.52386,
+            "exclusive_pct_B": 9.52105
+          },
+          {
+            "parent": null,
+            "name": "Train",
+            "calls": 1300,
+            "inclusive_pct_A": 58.26294,
+            "exclusive_pct_A": 3.4682,
+            "inclusive_pct_B": 45.94061,
+            "exclusive_pct_B": 3.75095
+          },
+          {
+            "parent": null,
+            "name": "apply_root_action",
+            "calls": 100,
+            "inclusive_pct_A": 1.8532,
+            "exclusive_pct_A": 1.8532,
+            "inclusive_pct_B": 1.49842,
+            "exclusive_pct_B": 1.49842
+          },
+          {
+            "parent": null,
+            "name": "next",
+            "calls": 4100,
+            "inclusive_pct_A": 1.23173,
+            "exclusive_pct_A": 1.23173,
+            "inclusive_pct_B": 1.7996,
+            "exclusive_pct_B": 1.7996
+          },
+          {
+            "parent": null,
+            "name": "other",
+            "calls": 100,
+            "inclusive_pct_A": 5.88095,
+            "exclusive_pct_A": 5.88095,
+            "inclusive_pct_B": 7.96978,
+            "exclusive_pct_B": 7.96978
+          },
+          {
+            "parent": null,
+            "name": "rollout_branch",
+            "calls": 100,
+            "inclusive_pct_A": 0.91368,
+            "exclusive_pct_A": 0.91368,
+            "inclusive_pct_B": 1.31041,
+            "exclusive_pct_B": 1.31041
+          },
+          {
+            "parent": null,
+            "name": "terminal",
+            "calls": 100,
+            "inclusive_pct_A": 0.10178,
+            "exclusive_pct_A": 0.10178,
+            "inclusive_pct_B": 0.14354,
+            "exclusive_pct_B": 0.14354
+          },
+          {
+            "parent": "Begin",
+            "name": "Event",
+            "calls": 300,
+            "inclusive_pct_A": 2.38578,
+            "exclusive_pct_A": 2.38578,
+            "inclusive_pct_B": 3.27414,
+            "exclusive_pct_B": 3.27414
+          },
+          {
+            "parent": "End",
+            "name": "Event",
+            "calls": 900,
+            "inclusive_pct_A": 9.53279,
+            "exclusive_pct_A": 9.53279,
+            "inclusive_pct_B": 12.00281,
+            "exclusive_pct_B": 12.00281
+          },
+          {
+            "parent": "Train",
+            "name": "apply_decision",
+            "calls": 1300,
+            "inclusive_pct_A": 9.12613,
+            "exclusive_pct_A": 9.12613,
+            "inclusive_pct_B": 6.31322,
+            "exclusive_pct_B": 6.31322
+          },
+          {
+            "parent": "Train",
+            "name": "list_actions",
+            "calls": 1300,
+            "inclusive_pct_A": 3.63489,
+            "exclusive_pct_A": 3.63489,
+            "inclusive_pct_B": 3.70682,
+            "exclusive_pct_B": 3.70682
+          },
+          {
+            "parent": "Train",
+            "name": "select_action",
+            "calls": 1300,
+            "inclusive_pct_A": 42.03371,
+            "exclusive_pct_A": 42.03371,
+            "inclusive_pct_B": 32.16962,
+            "exclusive_pct_B": 32.16962
+          }
+        ]
+      }
+    ],
+    "stage_rows": "调用数按 100 次重复合计，占比为两个交替批次的中位数。"
+  },
+  "allocation_counters": {
+    "feature": "profile-allocs",
+    "A": "base",
+    "B": "verified",
+    "calls": "allocs + reallocs",
+    "bytes": "requested including full realloc sizes",
+    "seed": 1,
+    "fixed_profile": "default_tucker",
+    "survey_train_78": {
+      "base": {
+        "default_tucker": {
+          "clone": {
+            "samples": 78,
+            "calls": 1211,
+            "bytes": 183906,
+            "maximum": 19,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 1630,
+            "bytes": 153576,
+            "maximum": 46,
+            "zeros": 10
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 100,
+            "bytes": 16928,
+            "maximum": 6,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 352,
+            "calls": 1584,
+            "bytes": 147432,
+            "maximum": 13,
+            "zeros": 0,
+            "above_one_call": 271,
+            "max_bytes": 896
+          }
+        },
+        "no_tucker": {
+          "clone": {
+            "samples": 78,
+            "calls": 1168,
+            "bytes": 182502,
+            "maximum": 18,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 1460,
+            "bytes": 151008,
+            "maximum": 55,
+            "zeros": 10
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 100,
+            "bytes": 16928,
+            "maximum": 6,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 352,
+            "calls": 1414,
+            "bytes": 144864,
+            "maximum": 17,
+            "zeros": 0,
+            "above_one_call": 266,
+            "max_bytes": 1032
+          }
+        },
+        "low_lb": {
+          "clone": {
+            "samples": 78,
+            "calls": 1194,
+            "bytes": 183436,
+            "maximum": 18,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 1476,
+            "bytes": 151768,
+            "maximum": 44,
+            "zeros": 10
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 100,
+            "bytes": 16928,
+            "maximum": 6,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 352,
+            "calls": 1430,
+            "bytes": 145624,
+            "maximum": 13,
+            "zeros": 0,
+            "above_one_call": 280,
+            "max_bytes": 896
+          }
+        },
+        "tight_race": {
+          "clone": {
+            "samples": 78,
+            "calls": 1300,
+            "bytes": 190350,
+            "maximum": 20,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 1638,
+            "bytes": 155272,
+            "maximum": 46,
+            "zeros": 11
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 101,
+            "bytes": 16960,
+            "maximum": 6,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 349,
+            "calls": 1578,
+            "bytes": 146056,
+            "maximum": 13,
+            "zeros": 0,
+            "above_one_call": 268,
+            "max_bytes": 896
+          }
+        },
+        "overall": {
+          "clone": {
+            "samples": 312,
+            "calls": 4873,
+            "bytes": 740194,
+            "maximum": 20,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 312,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 312
+          },
+          "select_action": {
+            "samples": 312,
+            "calls": 6204,
+            "bytes": 611624,
+            "maximum": 55,
+            "zeros": 41
+          },
+          "list_actions": {
+            "samples": 312,
+            "calls": 401,
+            "bytes": 67744,
+            "maximum": 6,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 1405,
+            "calls": 6006,
+            "bytes": 583976,
+            "maximum": 17,
+            "zeros": 0,
+            "above_one_call": 1085,
+            "max_bytes": 1032
+          }
+        }
+      },
+      "verified": {
+        "default_tucker": {
+          "clone": {
+            "samples": 78,
+            "calls": 1191,
+            "bytes": 183786,
+            "maximum": 18,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 78,
+            "bytes": 8688,
+            "maximum": 1,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 352,
+            "calls": 81,
+            "bytes": 792,
+            "maximum": 1,
+            "zeros": 271,
+            "above_one_call": 0,
+            "max_bytes": 32
+          }
+        },
+        "no_tucker": {
+          "clone": {
+            "samples": 78,
+            "calls": 1168,
+            "bytes": 182502,
+            "maximum": 18,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 78,
+            "bytes": 8512,
+            "maximum": 1,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 352,
+            "calls": 73,
+            "bytes": 704,
+            "maximum": 1,
+            "zeros": 279,
+            "above_one_call": 0,
+            "max_bytes": 32
+          }
+        },
+        "low_lb": {
+          "clone": {
+            "samples": 78,
+            "calls": 1175,
+            "bytes": 183322,
+            "maximum": 17,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 78,
+            "bytes": 8656,
+            "maximum": 1,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 352,
+            "calls": 71,
+            "bytes": 680,
+            "maximum": 1,
+            "zeros": 281,
+            "above_one_call": 0,
+            "max_bytes": 32
+          }
+        },
+        "tight_race": {
+          "clone": {
+            "samples": 78,
+            "calls": 1282,
+            "bytes": 190242,
+            "maximum": 20,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "select_action": {
+            "samples": 78,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 78
+          },
+          "list_actions": {
+            "samples": 78,
+            "calls": 78,
+            "bytes": 8768,
+            "maximum": 1,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 349,
+            "calls": 82,
+            "bytes": 792,
+            "maximum": 1,
+            "zeros": 267,
+            "above_one_call": 0,
+            "max_bytes": 32
+          }
+        },
+        "overall": {
+          "clone": {
+            "samples": 312,
+            "calls": 4816,
+            "bytes": 739852,
+            "maximum": 20,
+            "zeros": 0
+          },
+          "action_board": {
+            "samples": 312,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 312
+          },
+          "select_action": {
+            "samples": 312,
+            "calls": 0,
+            "bytes": 0,
+            "maximum": 0,
+            "zeros": 312
+          },
+          "list_actions": {
+            "samples": 312,
+            "calls": 312,
+            "bytes": 34624,
+            "maximum": 1,
+            "zeros": 0
+          },
+          "training_preview": {
+            "samples": 1405,
+            "calls": 307,
+            "bytes": 2968,
+            "maximum": 1,
+            "zeros": 1098,
+            "above_one_call": 0,
+            "max_bytes": 32
+          }
+        }
+      }
+    },
+    "search_T32": [
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 32,
+        "base": {
+          "bytes_per_success": 171861.04861111112,
+          "calls_per_success": 1841.9340277777778,
+          "selected": 7,
+          "succeeded": 288,
+          "total": {
+            "allocs": 495426,
+            "bytes": 49495982,
+            "reallocs": 35051,
+            "calls": 530477
+          }
+        },
+        "post": {
+          "bytes_per_success": 17073.92361111111,
+          "calls_per_success": 189.12152777777777,
+          "selected": 7,
+          "succeeded": 288,
+          "total": {
+            "allocs": 51470,
+            "bytes": 4917290,
+            "reallocs": 2997,
+            "calls": 54467
+          }
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 64,
+        "base": {
+          "bytes_per_success": 171980.59722222222,
+          "calls_per_success": 1838.560763888889,
+          "selected": 7,
+          "succeeded": 576,
+          "total": {
+            "allocs": 988997,
+            "bytes": 99060824,
+            "reallocs": 70014,
+            "calls": 1059011
+          }
+        },
+        "post": {
+          "bytes_per_success": 17279.743055555555,
+          "calls_per_success": 190.75694444444446,
+          "selected": 7,
+          "succeeded": 576,
+          "total": {
+            "allocs": 103873,
+            "bytes": 9953132,
+            "reallocs": 6003,
+            "calls": 109876
+          }
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 128,
+        "base": {
+          "bytes_per_success": 171957.5556640625,
+          "calls_per_success": 1840.064453125,
+          "selected": 7,
+          "succeeded": 1024,
+          "total": {
+            "allocs": 1760094,
+            "bytes": 176084537,
+            "reallocs": 124132,
+            "calls": 1884226
+          }
+        },
+        "post": {
+          "bytes_per_success": 17119.9970703125,
+          "calls_per_success": 189.205078125,
+          "selected": 7,
+          "succeeded": 1024,
+          "total": {
+            "allocs": 183067,
+            "bytes": 17530877,
+            "reallocs": 10679,
+            "calls": 193746
+          }
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "n": 256,
+        "base": {
+          "bytes_per_success": 171892.01106770834,
+          "calls_per_success": 1838.98828125,
+          "selected": 7,
+          "succeeded": 1536,
+          "total": {
+            "allocs": 2638433,
+            "bytes": 264026129,
+            "reallocs": 186253,
+            "calls": 2824686
+          }
+        },
+        "post": {
+          "bytes_per_success": 17065.319661458332,
+          "calls_per_success": 188.552734375,
+          "selected": 7,
+          "succeeded": 1536,
+          "total": {
+            "allocs": 273578,
+            "bytes": 26212331,
+            "reallocs": 16039,
+            "calls": 289617
+          }
+        }
+      }
+    ],
+    "fixed_points": [
+      {
+        "turn": 1,
+        "stage": "train",
+        "actions_len": 7,
+        "policy_selected": 6,
+        "rollout_score": 49639.0,
+        "base": {
+          "clone": {
+            "allocs": 11,
+            "bytes": 1429,
+            "reallocs": 0,
+            "calls": 11
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 176,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 10,
+            "bytes": 1280,
+            "reallocs": 0,
+            "calls": 10
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 3401,
+            "bytes": 297345,
+            "reallocs": 282,
+            "calls": 3683
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 2,
+                "bytes": 256,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 2,
+                "bytes": 256,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 2,
+                "bytes": 256,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 2,
+                "bytes": 256,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 2,
+                "bytes": 256,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 4
+            }
+          ]
+        },
+        "post": {
+          "clone": {
+            "allocs": 11,
+            "bytes": 1429,
+            "reallocs": 0,
+            "calls": 11
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 112,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 976,
+            "bytes": 60483,
+            "reallocs": 125,
+            "calls": 1101
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 4
+            }
+          ]
+        }
+      },
+      {
+        "turn": 3,
+        "stage": "plan",
+        "actions_len": 70,
+        "policy_selected": 61,
+        "rollout_score": 48915.0,
+        "base": {
+          "clone": {
+            "allocs": 11,
+            "bytes": 1625,
+            "reallocs": 0,
+            "calls": 11
+          },
+          "list_actions": {
+            "allocs": 2,
+            "bytes": 4648,
+            "reallocs": 5,
+            "calls": 7
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 3339,
+            "bytes": 295531,
+            "reallocs": 281,
+            "calls": 3620
+          },
+          "training_preview": []
+        },
+        "post": {
+          "clone": {
+            "allocs": 11,
+            "bytes": 1625,
+            "reallocs": 0,
+            "calls": 11
+          },
+          "list_actions": {
+            "allocs": 2,
+            "bytes": 4648,
+            "reallocs": 5,
+            "calls": 7
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 972,
+            "bytes": 60087,
+            "reallocs": 123,
+            "calls": 1095
+          },
+          "training_preview": []
+        }
+      },
+      {
+        "turn": 24,
+        "stage": "plan",
+        "actions_len": 185,
+        "policy_selected": 39,
+        "rollout_score": 49512.0,
+        "base": {
+          "clone": {
+            "allocs": 13,
+            "bytes": 1953,
+            "reallocs": 0,
+            "calls": 13
+          },
+          "list_actions": {
+            "allocs": 2,
+            "bytes": 10072,
+            "reallocs": 6,
+            "calls": 8
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 2468,
+            "bytes": 220912,
+            "reallocs": 217,
+            "calls": 2685
+          },
+          "training_preview": []
+        },
+        "post": {
+          "clone": {
+            "allocs": 13,
+            "bytes": 1953,
+            "reallocs": 0,
+            "calls": 13
+          },
+          "list_actions": {
+            "allocs": 2,
+            "bytes": 10072,
+            "reallocs": 6,
+            "calls": 8
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 673,
+            "bytes": 42938,
+            "reallocs": 86,
+            "calls": 759
+          },
+          "training_preview": []
+        }
+      },
+      {
+        "turn": 32,
+        "stage": "train",
+        "actions_len": 9,
+        "policy_selected": 7,
+        "rollout_score": 47919.0,
+        "base": {
+          "clone": {
+            "allocs": 15,
+            "bytes": 2449,
+            "reallocs": 0,
+            "calls": 15
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 176,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 32,
+            "bytes": 2880,
+            "reallocs": 1,
+            "calls": 33
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 2036,
+            "bytes": 183462,
+            "reallocs": 171,
+            "calls": 2207
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 8,
+                "bytes": 496,
+                "reallocs": 0,
+                "calls": 8
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 1,
+                "bytes": 272,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 9,
+                "bytes": 528,
+                "reallocs": 0,
+                "calls": 9
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 1,
+                "bytes": 272,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 2,
+                "bytes": 400,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 4
+            },
+            {
+              "action": "岛训练",
+              "counts": {
+                "allocs": 10,
+                "bytes": 784,
+                "reallocs": 1,
+                "calls": 11
+              },
+              "index": 7
+            }
+          ]
+        },
+        "post": {
+          "clone": {
+            "allocs": 15,
+            "bytes": 2449,
+            "reallocs": 0,
+            "calls": 15
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 144,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 477,
+            "bytes": 28456,
+            "reallocs": 59,
+            "calls": 536
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 4
+            },
+            {
+              "action": "岛训练",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 7
+            }
+          ]
+        }
+      },
+      {
+        "turn": 65,
+        "stage": "train",
+        "actions_len": 9,
+        "policy_selected": 7,
+        "rollout_score": 46412.0,
+        "base": {
+          "clone": {
+            "allocs": 18,
+            "bytes": 2809,
+            "reallocs": 0,
+            "calls": 18
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 176,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 31,
+            "bytes": 3152,
+            "reallocs": 1,
+            "calls": 32
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 597,
+            "bytes": 59225,
+            "reallocs": 94,
+            "calls": 691
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 10,
+                "bytes": 584,
+                "reallocs": 0,
+                "calls": 10
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 1,
+                "bytes": 320,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 2,
+                "bytes": 448,
+                "reallocs": 0,
+                "calls": 2
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 4,
+                "bytes": 480,
+                "reallocs": 0,
+                "calls": 4
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 1,
+                "bytes": 320,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 4
+            },
+            {
+              "action": "岛训练",
+              "counts": {
+                "allocs": 12,
+                "bytes": 872,
+                "reallocs": 1,
+                "calls": 13
+              },
+              "index": 7
+            }
+          ]
+        },
+        "post": {
+          "clone": {
+            "allocs": 18,
+            "bytes": 2809,
+            "reallocs": 0,
+            "calls": 18
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 144,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 227,
+            "bytes": 14421,
+            "reallocs": 32,
+            "calls": 259
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 1,
+                "bytes": 8,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 4
+            },
+            {
+              "action": "岛训练",
+              "counts": {
+                "allocs": 1,
+                "bytes": 8,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 7
+            }
+          ]
+        }
+      },
+      {
+        "turn": 38,
+        "stage": "train",
+        "actions_len": 6,
+        "policy_selected": 0,
+        "rollout_score": 48094.0,
+        "base": {
+          "clone": {
+            "allocs": 15,
+            "bytes": 2465,
+            "reallocs": 0,
+            "calls": 15
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 176,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 29,
+            "bytes": 2240,
+            "reallocs": 0,
+            "calls": 29
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 1835,
+            "bytes": 166267,
+            "reallocs": 167,
+            "calls": 2002
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 12,
+                "bytes": 568,
+                "reallocs": 0,
+                "calls": 12
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 1,
+                "bytes": 272,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 3,
+                "bytes": 432,
+                "reallocs": 0,
+                "calls": 3
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 3,
+                "bytes": 432,
+                "reallocs": 0,
+                "calls": 3
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 10,
+                "bytes": 536,
+                "reallocs": 0,
+                "calls": 10
+              },
+              "index": 4
+            }
+          ]
+        },
+        "post": {
+          "clone": {
+            "allocs": 15,
+            "bytes": 2465,
+            "reallocs": 0,
+            "calls": 15
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 96,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 458,
+            "bytes": 27681,
+            "reallocs": 56,
+            "calls": 514
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 1,
+                "bytes": 8,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 1,
+                "bytes": 8,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 4
+            }
+          ]
+        }
+      },
+      {
+        "turn": 54,
+        "stage": "train",
+        "actions_len": 9,
+        "policy_selected": 7,
+        "rollout_score": 47844.0,
+        "base": {
+          "clone": {
+            "allocs": 17,
+            "bytes": 2693,
+            "reallocs": 0,
+            "calls": 17
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 176,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 34,
+            "bytes": 3352,
+            "reallocs": 1,
+            "calls": 35
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 1133,
+            "bytes": 104306,
+            "reallocs": 127,
+            "calls": 1260
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 4,
+                "bytes": 488,
+                "reallocs": 0,
+                "calls": 4
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 1,
+                "bytes": 320,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 4,
+                "bytes": 480,
+                "reallocs": 0,
+                "calls": 4
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 9,
+                "bytes": 576,
+                "reallocs": 0,
+                "calls": 9
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 3,
+                "bytes": 480,
+                "reallocs": 0,
+                "calls": 3
+              },
+              "index": 4
+            },
+            {
+              "action": "岛训练",
+              "counts": {
+                "allocs": 12,
+                "bytes": 880,
+                "reallocs": 1,
+                "calls": 13
+              },
+              "index": 7
+            }
+          ]
+        },
+        "post": {
+          "clone": {
+            "allocs": 17,
+            "bytes": 2693,
+            "reallocs": 0,
+            "calls": 17
+          },
+          "list_actions": {
+            "allocs": 1,
+            "bytes": 144,
+            "reallocs": 0,
+            "calls": 1
+          },
+          "select_action": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "action_board": {
+            "allocs": 0,
+            "bytes": 0,
+            "reallocs": 0,
+            "calls": 0
+          },
+          "rollout": {
+            "allocs": 314,
+            "bytes": 19576,
+            "reallocs": 44,
+            "calls": 358
+          },
+          "training_preview": [
+            {
+              "action": "训练0",
+              "counts": {
+                "allocs": 1,
+                "bytes": 8,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 0
+            },
+            {
+              "action": "训练1",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 1
+            },
+            {
+              "action": "训练2",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 2
+            },
+            {
+              "action": "训练3",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 3
+            },
+            {
+              "action": "训练4",
+              "counts": {
+                "allocs": 0,
+                "bytes": 0,
+                "reallocs": 0,
+                "calls": 0
+              },
+              "index": 4
+            },
+            {
+              "action": "岛训练",
+              "counts": {
+                "allocs": 1,
+                "bytes": 16,
+                "reallocs": 0,
+                "calls": 1
+              },
+              "index": 7
+            }
+          ]
+        }
+      }
+    ],
+    "scopes": "独立推演使用固定基策根动作和按位取反的种子，未额外关闭诊断。搜索摊销计全部工作线程、不同候选和种子，并含生产 RACE 的诊断抑制及搜索管理。"
+  },
+  "step_checks": [
+    {
+      "step": "base",
+      "change": "加入工具，保留优化前规则和估值",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 33,
+          "bytes": 2880
+        },
+        "rollout": {
+          "calls": 2207,
+          "bytes": 183462
+        },
+        "preview_calls": [
+          8,
+          1,
+          9,
+          1,
+          2,
+          11
+        ],
+        "preview_bytes": [
+          496,
+          272,
+          528,
+          272,
+          400,
+          784
+        ]
+      }
+    },
+    {
+      "step": "s1",
+      "change": "六组友情各容纳 12 项，失败率和体力消耗降低各 6 项",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 13,
+          "bytes": 2560
+        },
+        "rollout": {
+          "calls": 1539,
+          "bytes": 172774
+        },
+        "preview_calls": [
+          2,
+          1,
+          3,
+          1,
+          2,
+          3
+        ],
+        "preview_bytes": [
+          400,
+          272,
+          432,
+          272,
+          400,
+          656
+        ]
+      }
+    },
+    {
+      "step": "s2",
+      "change": "训练共用参训者与设施效果",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 13,
+          "bytes": 2560
+        },
+        "rollout": {
+          "calls": 1539,
+          "bytes": 172774
+        },
+        "preview_calls": [
+          2,
+          1,
+          3,
+          1,
+          2,
+          3
+        ],
+        "preview_bytes": [
+          400,
+          272,
+          432,
+          272,
+          400,
+          656
+        ]
+      }
+    },
+    {
+      "step": "s3",
+      "change": "常规名单内联保存位置",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 7,
+          "bytes": 928
+        },
+        "rollout": {
+          "calls": 1262,
+          "bytes": 89078
+        },
+        "preview_calls": [
+          1,
+          0,
+          2,
+          0,
+          1,
+          2
+        ],
+        "preview_bytes": [
+          128,
+          0,
+          160,
+          0,
+          128,
+          384
+        ]
+      }
+    },
+    {
+      "step": "s4",
+      "change": "有界保存参训者和灵感槽",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 1,
+          "bytes": 128
+        },
+        "rollout": {
+          "calls": 911,
+          "bytes": 57462
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s5",
+      "change": "同一决策复用成功查询的准入赛程",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 1,
+          "bytes": 128
+        },
+        "rollout": {
+          "calls": 911,
+          "bytes": 57462
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s6",
+      "change": "塔克临时擅长率按卡槽保存",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 1,
+          "bytes": 128
+        },
+        "rollout": {
+          "calls": 876,
+          "bytes": 57252
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s7",
+      "change": "统一有界存储和阶段观测接口",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 1,
+          "bytes": 128
+        },
+        "rollout": {
+          "calls": 876,
+          "bytes": 57252
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s8",
+      "change": "按赛历原序遍历可报名赛事",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 763,
+          "bytes": 40228
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s9",
+      "change": "按赛程范围查询限期与粉丝需求",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 176
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 763,
+          "bytes": 40228
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s10",
+      "change": "训练阶段借用候选，推演的贪心计划直接持有单项",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 713,
+          "bytes": 32072
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s11",
+      "change": "六位截断区分 u64 窄路径和 u128 回退",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 713,
+          "bytes": 32072
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s12",
+      "change": "五位舍入使用有界整数",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 713,
+          "bytes": 32072
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s13",
+      "change": "按含路线的设施状态索引训练表",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 713,
+          "bytes": 32072
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s14b",
+      "change": "普通训练和岛合宿按项保留加成，共用倍率",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 713,
+          "bytes": 32072
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s15",
+      "change": "比赛预览复用当前决策的赛程",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 713,
+          "bytes": 32072
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s16",
+      "change": "灵感候选按原顺序保存，超长卡池回退",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 631,
+          "bytes": 29464
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s17f",
+      "change": "参训卡与友情卡使用位集",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 631,
+          "bytes": 29464
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s18",
+      "change": "首次截断后使用有界的十进制系数",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 631,
+          "bytes": 29464
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s19",
+      "change": "训练内部结果用于结算和估值，按需生成公开预览",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 536,
+          "bytes": 28456
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "s20",
+      "change": "单格训练先校验整行，再按人头顺序枚举",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 536,
+          "bytes": 28456
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "step": "verified",
+      "change": "独立审查后采用具名成败字段并统一卡槽检查",
+      "island_games": 400,
+      "search_n32_seed1_games": 4,
+      "roots_checked": 8,
+      "T32": {
+        "clone": {
+          "calls": 15,
+          "bytes": 2449
+        },
+        "list_actions": {
+          "calls": 1,
+          "bytes": 144
+        },
+        "action_board": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "select_action": {
+          "calls": 0,
+          "bytes": 0
+        },
+        "rollout": {
+          "calls": 536,
+          "bytes": 28456
+        },
+        "preview_calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preview_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "diagnostics": {
+    "layout_bytes": {
+      "original": {
+        "IslandGame": {
+          "size": 1176,
+          "align": 8
+        },
+        "IslandData": {
+          "size": 784,
+          "align": 8
+        },
+        "TrainingPreview": {
+          "size": 112,
+          "align": 8
+        },
+        "Action": {
+          "size": 16,
+          "align": 2
+        },
+        "IslandValue": {
+          "size": 136,
+          "align": 8
+        }
+      },
+      "verified": {
+        "IslandGame": {
+          "size": 1128,
+          "align": 8
+        },
+        "IslandData": {
+          "size": 3008,
+          "align": 8
+        },
+        "TrainingPreview": {
+          "size": 112,
+          "align": 8
+        },
+        "Action": {
+          "size": 16,
+          "align": 2
+        },
+        "IslandValue": {
+          "size": 136,
+          "align": 8
+        }
+      }
+    },
+    "intermediate_stack_sample": {
+      "step": "s15",
+      "final_build": false,
+      "samples": {
+        "default_tucker": {
+          "snapshots": 17,
+          "rollout": 390
+        },
+        "no_tucker": {
+          "snapshots": 17,
+          "rollout": 399
+        },
+        "low_lb": {
+          "snapshots": 18,
+          "rollout": 406
+        },
+        "tight_race": {
+          "snapshots": 18,
+          "rollout": 349
+        }
+      },
+      "rollout_stacks": 1544,
+      "interpretation": "带符号的 Release 栈内可见函数命中次数，包含内联帧。不可累加或等同墙钟占比。",
+      "inclusive_matches": {
+        "select": 802,
+        "training": 543,
+        "event_value": 101,
+        "marginal": 48,
+        "status_point": 21,
+        "apply_layer": 37,
+        "Board::training": 0,
+        "SupportEffects::lower": 134,
+        "numeric::lower": 119,
+        "SupportEffects::resolve": 108,
+        "data::Training::effects": 40,
+        "positions": 38,
+        "roster": 212,
+        "training_setup": 0,
+        "distribute": 133,
+        "admits": 41,
+        "ensure_action": 67,
+        "decision_actions": 57,
+        "goal": 30,
+        "race_schedule": 50,
+        "race_preview": 38,
+        "available_groups": 41,
+        "award_hint": 66,
+        "hint_candidates": 15,
+        "EventData": 50,
+        "StageEvent": 33,
+        "heap": 120,
+        "clone": 37,
+        "greedy": 3
+      }
+    },
+    "numeric_s18": {
+      "lower_matched": 1000017,
+      "matched_successes": 885998,
+      "matched_errors": 114019,
+      "failure_matched": 32940,
+      "ns_per_call": {
+        "base": [
+          43.213,
+          44.415,
+          44.003,
+          40.238,
+          43.845,
+          43.359,
+          45.651,
+          57.937,
+          79.207,
+          73.133
+        ],
+        "s18": [
+          23.469,
+          22.968,
+          22.48,
+          21.147,
+          23.53,
+          22.971,
+          24.208,
+          26.118,
+          37.421,
+          32.834
+        ]
+      },
+      "median_ns_per_call": {
+        "base": 44.209,
+        "s18": 23.5
+      }
+    },
+    "wave0": {
+      "build": "original",
+      "snapshots": 119,
+      "rollout_stacks": 2524,
+      "method": "Windows CDB 非侵入式线程栈抽样，符号可因内联与邻近地址出现偏差。命中率相互重叠。",
+      "stack_hit_pct": {
+        "select_action": 58.4,
+        "calculate": 43.9,
+        "training_preview": 40.6,
+        "SupportEffects::resolve": 11.2,
+        "lower": 8.6,
+        "Training::effects": 8.1,
+        "Board::event": 7.5,
+        "ensure_action": 5.4,
+        "list_actions": 4.1,
+        "positions": 4.1,
+        "clone": 0.8,
+        "greedy": 0.2
+      },
+      "windows_heap_top_pct": 18.9
+    }
+  },
+  "engine": "717e333",
+  "host": "Windows 11 x64",
+  "rust_toolchain": "1.99.0"
+}

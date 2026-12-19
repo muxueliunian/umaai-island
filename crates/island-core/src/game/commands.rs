@@ -1,9 +1,41 @@
 //! 回合动作的唯一准入规则。实际主页指令只约束当前回合，换回合后清除。
 
-use anyhow::{Result, bail, ensure};
+use std::sync::OnceLock;
 
+use anyhow::{Context, Result, bail, ensure};
+
+use super::bounded::Bounded;
+use super::construction::PlanChoices;
 use super::schedule::{Schedule, camp, island_day};
 use super::{Action, IslandGame, Stage};
+
+// 五训、休息、两种外出、保健室、岛训和自选赛。合宿外出替换休息和外出，强制赛独占当日。
+const MAX_TURN_ACTIONS: usize = 11;
+type TurnActions = Bounded<Action, MAX_TURN_ACTIONS>;
+
+/// 决策点按原序持有候选，训练员只借用切片。
+pub(super) enum DecisionActions {
+    Train(TurnActions),
+    Greedy(Action),
+    Plans(Vec<Action>),
+}
+
+impl DecisionActions {
+    pub(super) fn as_slice(&self) -> &[Action] {
+        match self {
+            Self::Train(actions) => actions.as_slice(),
+            Self::Greedy(action) => std::slice::from_ref(action),
+            Self::Plans(actions) => actions,
+        }
+    }
+
+    pub(super) fn into_vec(self) -> Vec<Action> {
+        match self {
+            Self::Plans(actions) => actions,
+            other => other.as_slice().to_vec(),
+        }
+    }
+}
 
 /// 当前主页允许的指令。显式禁用项优先于启用项。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +59,41 @@ impl HomeCommands {
     }
 }
 
+/// 同一行动决策点的只读准入。每个候选独立检查，按需复用成功查询的赛程。
+pub(crate) struct Admission<'a> {
+    game: &'a IslandGame,
+    schedule: OnceLock<Schedule>,
+}
+
+impl<'a> Admission<'a> {
+    /// 将赛程的有效期限定在当前局面的只读借用内。
+    pub(crate) fn new(game: &'a IslandGame) -> Self {
+        Self {
+            game,
+            schedule: OnceLock::new(),
+        }
+    }
+
+    fn schedule(&self, day: u8) -> Result<Schedule> {
+        if let Some(&timing) = self.schedule.get() {
+            return Ok(timing);
+        }
+        let timing = self.game.decision_schedule(day)?;
+        Ok(*self.schedule.get_or_init(|| timing))
+    }
+
+    /// 按当前指令和赛程检查动作，返回本次检查所依据的局面。
+    pub(super) fn admit(&self, action: &Action) -> Result<&'a IslandGame> {
+        self.game.ensure_action_with(action, |day| self.schedule(day))?;
+        Ok(self.game)
+    }
+
+    /// 按本次准入的赛程选择报名节目，预览发展 Pt、粉丝、奖励档位及赛后倍率。
+    pub(crate) fn race_preview(&self, action: &Action) -> Result<RacePreview> {
+        self.game.race_preview_with(action, |day| self.schedule(day))
+    }
+}
+
 /// 当前实际报名节目的赛后收益，供动作估值读取。
 pub(crate) struct RacePreview {
     /// 当天入账的发展 Pt。
@@ -45,15 +112,19 @@ impl IslandGame {
         Ok(self.race_preview(action)?.development)
     }
 
-    /// 按实际报名规则查询同一场比赛的发展 Pt、粉丝、奖励档位及赛后倍率。
-    pub(crate) fn race_preview(&self, action: &Action) -> Result<RacePreview> {
+    /// 为单次比赛预览独立检查当前行动的准入条件。
+    pub(super) fn race_preview(&self, action: &Action) -> Result<RacePreview> {
+        self.race_preview_with(action, |day| self.decision_schedule(day))
+    }
+
+    fn race_preview_with(&self, action: &Action, schedule: impl FnOnce(u8) -> Result<Schedule>) -> Result<RacePreview> {
         ensure!(
             matches!(action, Action::TargetRace | Action::FinalRace | Action::Race),
             "不是比赛行动"
         );
-        self.ensure_action(action)?;
+        let timing = self.ensure_action_with(action, schedule)?;
         let day = self.day()?;
-        let entry = self.prepare_entry(day, action)?;
+        let entry = self.entry_for_schedule(timing, action)?;
         Ok(RacePreview {
             development: self.race_development(day, entry.schedule)?,
             fans: entry.fans,
@@ -93,14 +164,19 @@ impl IslandGame {
     }
 
     pub(super) fn ensure_action(&self, action: &Action) -> Result<()> {
+        self.ensure_action_with(action, |day| self.decision_schedule(day))
+            .map(|_| ())
+    }
+
+    fn ensure_action_with(&self, action: &Action, schedule: impl FnOnce(u8) -> Result<Schedule>) -> Result<Schedule> {
         if matches!(action, Action::Train(i) if *i >= 5) {
             bail!("训练下标越界");
         }
         let turn = self.day()?;
         self.require_decision(turn)?;
-        let timing = self.decision_schedule(turn)?;
+        let timing = schedule(turn)?;
         ensure!(self.admits(action, turn, timing)?, "T{turn} 不允许执行 {action}");
-        Ok(())
+        Ok(timing)
     }
 
     fn admits(&self, action: &Action, day: u8, timing: Schedule) -> Result<bool> {
@@ -140,12 +216,27 @@ impl IslandGame {
         Ok(timing)
     }
 
-    pub(super) fn turn_actions(&self) -> Result<Vec<Action>> {
+    /// 公开枚举和阶段执行在这里取得相同的候选。
+    pub(super) fn decision_actions(&self) -> Result<DecisionActions> {
+        match self.stage {
+            Stage::Plan => {
+                let fast = self.rollout_fast_plan.then_some(&self.planning);
+                Ok(match self.progress()?.plans(&self.data, self.day()?, fast)? {
+                    PlanChoices::Greedy(plan) => DecisionActions::Greedy(Action::Plan(plan)),
+                    PlanChoices::All(plans) => DecisionActions::Plans(plans.into_iter().map(Action::Plan).collect()),
+                })
+            }
+            Stage::Train => self.turn_actions().map(DecisionActions::Train),
+            other => bail!("阶段 {other:?} 没有可选行动"),
+        }
+    }
+
+    fn turn_actions(&self) -> Result<TurnActions> {
         use Action::*;
         let day = self.day()?;
         self.require_decision(day)?;
         let timing = self.decision_schedule(day)?;
-        let mut actions = Vec::with_capacity(11);
+        let mut actions = TurnActions::empty_with([const { Rest }; MAX_TURN_ACTIONS]);
         let others = [
             Rest,
             Outing,
@@ -159,10 +250,10 @@ impl IslandGame {
         ];
         for action in (0..5).map(Train).chain(others) {
             if self.admits(&action, day, timing)? {
-                actions.push(action);
+                actions.try_push(action).context("回合行动候选数超限")?;
             }
         }
-        ensure!(!actions.is_empty(), "T{day} 的主页指令与赛程或资源冲突");
+        ensure!(!actions.as_slice().is_empty(), "T{day} 的主页指令与赛程或资源冲突");
         Ok(actions)
     }
 }
@@ -178,7 +269,48 @@ mod tests {
     use umasim::trainer::RandomTrainer;
 
     use super::*;
-    use crate::game::test_game;
+    use crate::game::{CareerFailure, test_game, test_race_panel};
+
+    #[test]
+    fn full_turn_keeps_all_eleven_actions_in_order() -> Result<()> {
+        use Action::*;
+        let mut game = test_race_panel(106201, 69)?;
+        game.friend.out_state = FriendOutState::AfterUnlock;
+        game.uma_mut().flags.ill = Ill::UNKNOWN;
+        let expected = [
+            Train(0),
+            Train(1),
+            Train(2),
+            Train(3),
+            Train(4),
+            Rest,
+            Outing,
+            TuckerOuting,
+            Clinic,
+            IslandTrain,
+            Race,
+        ];
+        assert_eq!(game.decision_actions()?.as_slice(), expected);
+        assert_eq!(game.list_actions()?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn missed_target_ends_the_career_before_enumeration() -> Result<()> {
+        let mut game = test_race_panel(106201, 70)?;
+        assert_eq!(game.list_actions()?, [Action::TargetRace]);
+        game.set_home_commands(70, HomeCommands::new(&[101], &[], None))?;
+        assert!(game.list_actions().is_err());
+        let mut rng = StdRng::seed_from_u64(42);
+        let before = rng.clone();
+        let mut operations = Vec::new();
+        game.profile_stage(&RandomTrainer, &mut rng, |op, _| operations.push(op))?;
+        assert!(operations.is_empty());
+        assert_eq!(rng, before);
+        assert_eq!(game.career_failure(), Some(CareerFailure::NotEntered));
+        assert!(!game.next());
+        Ok(())
+    }
 
     #[test]
     fn restrictions_are_local_to_the_visible_turn() -> Result<()> {

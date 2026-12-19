@@ -7,6 +7,7 @@ use umasim::game::{CardTrainingEffect, SupportCard};
 
 use super::{TrainingConditions, numeric};
 use crate::data::CardEffects;
+use crate::game::bounded::Bounded;
 
 // 行为速、耐、力、根、智、海之家，列为五维和技能 Pt。基础加成不折算。
 const ISLAND_SCALE: [[i32; 6]; 6] = [
@@ -18,19 +19,25 @@ const ISLAND_SCALE: [[i32; 6]; 6] = [
     [20, 15, 20, 15, 15, 70],
 ];
 
+fn push_effect<const N: usize>(list: &mut Bounded<i32, N>, value: i32) -> Result<()> {
+    list.try_push(value).context("支援效果项数超限")
+}
+
+// 六张卡各有常规、固有两项友情，失败率和体力消耗下降则每卡各合并为一项。
 #[derive(Default)]
 struct Factors {
-    flat: i32,
     training: i32,
     motivation: i32,
-    friendship: Vec<i32>,
+    friendship: Bounded<i32, 12>,
 }
 
 #[derive(Default)]
 pub(super) struct SupportEffects {
+    flat: [i32; 6],
     factors: [Factors; 6],
-    failure_drops: Vec<i32>,
-    cost_drops: Vec<i32>,
+    shared_rates: bool,
+    failure_drops: Bounded<i32, 6>,
+    cost_drops: Bounded<i32, 6>,
     wisdom_recovery: i32,
 }
 
@@ -41,7 +48,10 @@ impl SupportEffects {
         conditions: &TrainingConditions<'_>,
         island: bool,
     ) -> Result<Self> {
-        let mut result = Self::default();
+        let mut result = Self {
+            shared_rates: !island,
+            ..Self::default()
+        };
         let group = conditions.participants;
         for (slot, location) in group.supports() {
             let card = deck.get(slot).context("参训卡槽越界")?;
@@ -55,13 +65,17 @@ impl SupportEffects {
             };
             let shining = group.is_shining(slot);
             for (i, factor) in result.factors.iter_mut().enumerate() {
-                factor.flat += effects.bonus[i];
+                result.flat[i] += effects.bonus[i];
+                // 普通训练和岛合宿的六项倍率相同，逐项累加固定加成后只在首项汇总倍率。
+                if result.shared_rates && i != 0 {
+                    continue;
+                }
                 let at = |value: i32| value * scale[i] / 100;
                 for part in effects.parts {
                     factor.training += at(part.training);
                     factor.motivation += at(part.motivation);
                     if shining && part.friendship > 0 {
-                        factor.friendship.push(at(part.friendship));
+                        push_effect(&mut factor.friendship, at(part.friendship))?;
                     }
                 }
             }
@@ -69,13 +83,17 @@ impl SupportEffects {
                 result.wisdom_recovery += effects.recovery;
             }
             if effects.failure_drop != 0 {
-                result.failure_drops.push(effects.failure_drop);
+                push_effect(&mut result.failure_drops, effects.failure_drop)?;
             }
             if effects.cost_drop != 0 {
-                result.cost_drops.push(effects.cost_drop);
+                push_effect(&mut result.cost_drops, effects.cost_drop)?;
             }
         }
         Ok(result)
+    }
+
+    fn rates(&self, i: usize) -> &Factors {
+        &self.factors[if self.shared_rates { 0 } else { i }]
     }
 
     pub(super) fn lower(
@@ -89,22 +107,23 @@ impl SupportEffects {
     ) -> Result<[i32; 6]> {
         ensure!((1..=5).contains(&motivation), "干劲越界");
         let mut result = [0; 6];
-        for (i, bonuses) in self.factors.iter().enumerate() {
+        for (i, &flat) in self.flat.iter().enumerate() {
             if base[i] == 0 {
                 continue;
             }
+            let bonuses = self.rates(i);
             let rate = growth.get(i).copied().unwrap_or(0);
             // 绝不调时同训干劲加成可超过 400%。实机下限未确认，离线按零倍率封底。
             let mood = (1000 + (motivation - 3) * (100 + bonuses.motivation)).max(0);
-            let amount = base[i] + extras[i] + bonuses.flat;
-            result[i] =
-                numeric::lower(amount, rate, &bonuses.friendship, bonuses.training, heads, house, mood)?.min(100);
+            let amount = base[i] + extras[i] + flat;
+            let friendship = bonuses.friendship.as_slice();
+            result[i] = numeric::lower(amount, rate, friendship, bonuses.training, heads, house, mood)?.min(100);
         }
         Ok(result)
     }
 
     pub(super) fn failure(&self, vital: i32, threshold: i32, bias: i32) -> Result<u8> {
-        numeric::failure(vital, threshold, &self.failure_drops, bias)
+        numeric::failure(vital, threshold, self.failure_drops.as_slice(), bias)
     }
 
     pub(super) fn vitality(&self, base: i32) -> Result<i32> {
@@ -113,7 +132,7 @@ impl SupportEffects {
         }
         let mut amount = i128::from(base);
         let mut divisor = 1i128;
-        for &drop in &self.cost_drops {
+        for &drop in self.cost_drops.as_slice() {
             ensure!((0..=10_000).contains(&drop), "体力消耗降低比例越界");
             amount = amount.checked_mul(i128::from(10_000 - drop)).context("体力系数溢出")?;
             divisor = divisor.checked_mul(10_000).context("体力分母溢出")?;

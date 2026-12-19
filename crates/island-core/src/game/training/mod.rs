@@ -12,7 +12,9 @@ use rand::Rng;
 use umaai_core::Data;
 use umaai_core::gamedata::ActionValue;
 
+use super::commands::Admission;
 use super::rewards::apply_layer;
+use super::roster::TrainingSetup;
 use super::{Action, IslandGame, LearnedSkills, Participants, schedule};
 pub(super) use history::SupportHistory;
 pub use panel::{PanelContext, PanelInput, PanelSeat};
@@ -44,19 +46,84 @@ pub struct TrainingPreview {
     pub raw_gain: [i32; 6],
 }
 
-impl TrainingPreview {
-    pub(super) fn value(&self) -> ActionValue {
-        ActionValue {
-            status_pt: self.raw_gain,
-            vital: self.vitality,
-            ..Default::default()
-        }
+fn training_value(status_pt: [i32; 6], vital: i32) -> ActionValue {
+    ActionValue {
+        status_pt,
+        vital,
+        ..Default::default()
     }
 }
 
-struct Training {
-    preview: TrainingPreview,
+impl TrainingPreview {
+    pub(super) fn value(&self) -> ActionValue {
+        training_value(self.raw_gain, self.vitality)
+    }
+}
+
+impl Admission<'_> {
+    /// 检查本项训练的准入条件并计算成败两种结果。
+    pub(crate) fn training_preview(&self, action: &Action) -> Result<Training> {
+        self.admit(action)?.calculate(action)
+    }
+}
+
+/// 估值与行动共用的训练结果。仅在导出面板时换算展示值和收集灵感槽位。
+pub(crate) struct Training {
+    // 主页层结算后的五维原值，以及主页层单独获得的技能 Pt。
+    middle: [i32; 6],
+    pub(crate) success: TrainingSuccess,
+    pub(crate) failure: TrainingFailure,
     participants: Participants,
+}
+
+/// 训练成功时的五维原值和技能 Pt 增量、体力变化及发展 Pt。
+pub(crate) struct TrainingSuccess {
+    pub(crate) raw_gain: [i32; 6],
+    pub(crate) vitality: i32,
+    pub(crate) development: u16,
+}
+
+/// 面板失败百分比及失败时行动本身的体力变化，不含重伤回复。
+#[derive(Clone, Copy)]
+pub(crate) struct TrainingFailure {
+    pub(crate) rate: u8,
+    pub(crate) vitality: i32,
+}
+
+impl Training {
+    /// 指定卡槽的支援卡是否实际参训。
+    pub(crate) fn has_support(&self, slot: usize) -> bool {
+        self.participants.has_support(slot)
+    }
+
+    /// 按卡组顺序枚举灵感标记，并返回本次是否全部领取。
+    pub(crate) fn hints(&self) -> (impl ExactSizeIterator<Item = usize> + '_, bool) {
+        (self.participants.hint_slots(), self.participants.all_hints())
+    }
+
+    fn into_preview(self, before: [i32; 5]) -> TrainingPreview {
+        let success = self.success;
+        let mut lower = self.middle;
+        let mut upper = [0; 6];
+        for (i, current) in before.into_iter().enumerate() {
+            let middle = displayed(self.middle[i]);
+            lower[i] = middle - displayed(current);
+            upper[i] = displayed(current + success.raw_gain[i]) - middle;
+        }
+        upper[5] = success.raw_gain[5] - lower[5];
+        TrainingPreview {
+            lower,
+            upper,
+            vitality: success.vitality,
+            failure_rate: self.failure.rate,
+            failure_vitality: self.failure.vitality,
+            partner_mask: self.participants.support_mask(),
+            development: success.development,
+            hint_candidates: self.participants.hint_candidates(),
+            collect_all: self.participants.all_hints(),
+            raw_gain: success.raw_gain,
+        }
+    }
 }
 
 // 只读行动前的支援固有条件。技能 Pt 和灵感等级均不代表已经学会的技能数。
@@ -74,17 +141,19 @@ impl IslandGame {
     /// 在当前行动决策点预览一项合法训练。不会改变人员分布、灵感或随机流。
     pub fn training_preview(&self, action: &Action) -> Result<TrainingPreview> {
         self.ensure_action(action)?;
-        Ok(self.calculate(action)?.preview)
+        self.display_training(action)
+    }
+
+    fn display_training(&self, action: &Action) -> Result<TrainingPreview> {
+        Ok(self.calculate(action)?.into_preview(self.base.uma.five_status))
     }
 
     fn calculate(&self, action: &Action) -> Result<Training> {
         let day = self.day()?;
         let command = action.command_id(day)?.context("建设没有训练收益")?;
-        let participants = self.participants(action)?;
+        let TrainingSetup { participants, facility } = self.training_setup(action, command, &self.built()?)?;
         let island = *action == Action::IslandTrain;
         let ordinary = !island && !schedule::camp(day);
-        let slots = usize::from(participants.shining_facilities());
-        let facility = self.data.effects(&self.built()?, command, slots)?;
         let evaluation = self.bonuses()?;
         let mut basis = facility.base;
         let mut percent = facility.upper;
@@ -114,14 +183,13 @@ impl IslandGame {
         };
         let effects = SupportEffects::resolve(&self.base.deck, &self.card_effects, &conditions, island)?;
         let heads = if island {
-            5 * i32::from(participants.outside_supports())
-                + i32::from(participants.inside_supports())
-                + 2 * i32::from(participants.outside_pj())
+            let (outside, inside) = participants.support_counts();
+            5 * i32::from(outside) + i32::from(inside) + 2 * i32::from(participants.outside_pj())
         } else {
             5 * i32::from(participants.count())
         };
         let house = i32::from(participants.shining_count()) * facility.friendship_percent;
-        let base_layer = effects.lower(
+        let mut middle = effects.lower(
             &basis,
             &facility.bonus,
             &uma.five_status_bonus,
@@ -129,23 +197,17 @@ impl IslandGame {
             heads,
             house,
         )?;
-        let mut lower = [0; 6];
-        let mut upper = [0; 6];
         let mut raw_gain = [0; 6];
-        for (i, lo) in base_layer.into_iter().enumerate() {
-            let hi = lo * percent[i] / 100;
+        for (i, lo) in middle.iter_mut().enumerate() {
+            let hi = *lo * percent[i] / 100;
             let hi = if ordinary { hi } else { hi.min(100) };
             if i == 5 {
-                lower[i] = lo;
-                upper[i] = hi;
-                raw_gain[i] = lo + hi;
+                raw_gain[i] = *lo + hi;
             } else {
                 let current = uma.five_status[i];
                 let limit = uma.five_status_limit[i];
-                let middle = apply_layer(current, limit, lo)?;
-                let after = apply_layer(middle, limit, hi)?;
-                lower[i] = displayed(middle) - displayed(current);
-                upper[i] = displayed(after) - displayed(middle);
+                *lo = apply_layer(current, limit, *lo)?;
+                let after = apply_layer(*lo, limit, hi)?;
                 raw_gain[i] = after - current;
             }
         }
@@ -176,24 +238,24 @@ impl IslandGame {
         } else {
             0
         };
-        let preview = TrainingPreview {
-            lower,
-            upper,
-            vitality: effects.vitality(basis[6])?,
-            failure_rate,
-            failure_vitality,
-            partner_mask: participants.supports().fold(0, |mask, (slot, _)| mask | (1 << slot)),
-            development,
-            hint_candidates: participants.hints().to_vec(),
-            collect_all: participants.all_hints(),
-            raw_gain,
-        };
-        Ok(Training { preview, participants })
+        Ok(Training {
+            middle,
+            success: TrainingSuccess {
+                raw_gain,
+                vitality: effects.vitality(basis[6])?,
+                development,
+            },
+            failure: TrainingFailure {
+                rate: failure_rate,
+                vitality: failure_vitality,
+            },
+            participants,
+        })
     }
 
     pub(super) fn roll_training(&mut self, action: &Action, rng: &mut impl Rng) -> Result<()> {
         let training = self.calculate(action)?;
-        let failure = training.preview.failure_rate;
+        let failure = training.failure.rate;
         let success = failure == 0 || rng.random_range(0..100u8) >= failure;
         self.apply_training(action, training, success, rng)
     }
@@ -209,28 +271,33 @@ impl IslandGame {
         let day = self.day()?;
         let island = *action == Action::IslandTrain;
         ensure!(success || !island, "岛训练不能失败");
+        let participants = &train.participants;
         if success {
-            self.validate_training_bonds(&train.participants)?;
+            self.validate_training_bonds(participants)?;
         }
-        let updated_counts = self.after_friend_training(&train.participants, island, success)?;
-        let gain = if success { train.preview.development } else { 0 };
+        let updated_counts = self.after_friend_training(participants, island, success)?;
+        let gain = if success { train.success.development } else { 0 };
         self.record_action(day, gain, island)?;
         if success {
             self.note_training(action)?;
             self.support_history.friend_counts = updated_counts;
-            self.base.uma.add_value(&train.preview.value());
+            let reward = train.success;
+            self.base
+                .uma
+                .add_value(&training_value(reward.raw_gain, reward.vitality));
             if let Action::Train(slot) = *action {
                 self.base.set_last_train(usize::from(slot));
                 if !schedule::camp(day) {
                     self.base.train_level_count[usize::from(slot)] += 1;
                 }
             }
-            self.queue_tucker_training(train.participants.supports().map(|(slot, _)| slot))?;
-            self.pending_hints = self.reward_participants(&train.participants, rng)?;
+            self.queue_tucker_training(participants.supports().map(|(slot, _)| slot))?;
+            self.pending_hints = self.reward_participants(participants, rng)?;
         } else {
+            let TrainingFailure { rate, vitality } = train.failure;
             let uma = &mut self.base.uma;
-            uma.vital = (uma.vital + train.preview.failure_vitality).clamp(0, uma.max_vital);
-            self.queue_training_failure(action, train.preview.failure_rate)?;
+            uma.vital = (uma.vital + vitality).clamp(0, uma.max_vital);
+            self.queue_training_failure(action, rate)?;
         }
         Ok(())
     }

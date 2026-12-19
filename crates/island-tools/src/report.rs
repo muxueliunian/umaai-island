@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use island_core::IslandGame;
+use island_core::search::SearchTotals;
 use serde::{Deserialize, Serialize};
 use umaai_core::Data;
 use umasim::game::Game;
@@ -43,10 +44,17 @@ pub(super) struct Run {
     career_failed: bool,
     periods_passed: u8,
     elapsed_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search_stats: Option<Box<SearchTotals>>,
 }
 
 impl Run {
-    pub(super) fn finish(seed: u64, game: &IslandGame, elapsed: Duration) -> Result<Self> {
+    pub(super) fn finish(
+        seed: u64,
+        game: &IslandGame,
+        elapsed: Duration,
+        search_stats: Option<SearchTotals>,
+    ) -> Result<Self> {
         let uma = game.uma();
         let reachable = game.reachable_status_limits();
         let cap_hits = std::array::from_fn(|i| uma.five_status[i] >= reachable[i]);
@@ -60,6 +68,7 @@ impl Run {
             career_failed: game.career_failed(),
             periods_passed: game.view().great_reviews,
             elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+            search_stats: search_stats.map(Box::new),
         })
     }
 }

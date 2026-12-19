@@ -12,13 +12,61 @@ use rand::seq::IndexedRandom;
 use super::IslandGame;
 use crate::data::{HintPool, HintReward};
 
-const MAX_LEVEL: u8 = 5;
+const INLINE_GROUPS: usize = 32;
+
+// 按领取前的等级固定候选和顺序，之后只移除本次已抽到的技能组。
+#[derive(Default)]
+struct HintChoices {
+    inline: [u32; INLINE_GROUPS],
+    extended: Option<Vec<u32>>,
+    len: usize,
+}
+
+impl HintChoices {
+    fn new(groups: impl Iterator<Item = u32>) -> Result<Self> {
+        let mut choices = Self::default();
+        if matches!(groups.size_hint().1, Some(0..=INLINE_GROUPS)) {
+            for group in groups {
+                *choices.inline.get_mut(choices.len).context("灵感组数超过迭代器上限")? = group;
+                choices.len += 1;
+            }
+        } else {
+            let extended: Vec<_> = groups.collect();
+            choices.len = extended.len();
+            choices.extended = Some(extended);
+        }
+        Ok(choices)
+    }
+
+    fn remaining(&mut self) -> &mut [u32] {
+        let groups = self.extended.as_deref_mut().unwrap_or(&mut self.inline);
+        &mut groups[..self.len]
+    }
+
+    fn choose(&mut self, rng: &mut impl Rng) -> Option<u32> {
+        self.remaining().choose(rng).copied()
+    }
+
+    fn remove(&mut self, group: u32) -> Result<()> {
+        let groups = self.remaining();
+        let index = groups
+            .iter()
+            .position(|&id| id == group)
+            .context("缺少已抽取的灵感组")?;
+        // 卡内组号唯一，移除后保留其余组与随机下标的对应顺序。
+        groups.copy_within(index + 1.., index);
+        self.len -= 1;
+        Ok(())
+    }
+}
 
 /// 本局已获得的技能灵感等级，按技能组和稀有度分开累计。同一技能的各来源共享上限。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HintLedger(BTreeMap<(u32, u8), u8>);
 
 impl HintLedger {
+    const MAX_LEVEL: u8 = 5;
+
     /// 查询指定技能组和稀有度的灵感等级，未获得时返回 0。
     pub fn level(&self, group: u32, rarity: u8) -> u8 {
         self.0.get(&(group, rarity)).copied().unwrap_or(0)
@@ -65,7 +113,7 @@ impl IslandGame {
     }
 
     fn available_groups<'a>(&'a self, pool: &'a HintPool) -> impl Iterator<Item = u32> + 'a {
-        pool.candidates(move |group, rarity| self.hints.level(group, rarity) < MAX_LEVEL)
+        pool.candidates(move |group, rarity| self.hints.can_raise(group, rarity))
     }
 
     /// 从指定卡抽取一次灵感事件。额外次数依当前牵绊计算，技能组在同次内不重复。
@@ -81,14 +129,14 @@ impl IslandGame {
         };
         ensure!(extra >= 0, "额外灵感次数不能为负");
         // 日服 30298 在同一次建设中出现两条不同技能。组间等概率和属性可重复为离线假设。
-        let mut candidates: Vec<_> = self.available_groups(pool).collect();
+        let mut candidates = HintChoices::new(self.available_groups(pool))?;
         for _ in 0..=extra {
-            let Some(&group) = candidates.choose(rng) else {
+            let Some(group) = candidates.choose(rng) else {
                 break;
             };
             self.award_hint_group(slot, group)?;
             if extra > 0 && matches!(pool.reward(group, rank)?, HintReward::Skill { .. }) {
-                candidates.retain(|&id| id != group);
+                candidates.remove(group)?;
             }
         }
         Ok(())
@@ -110,10 +158,23 @@ impl IslandGame {
 }
 
 impl HintLedger {
+    fn can_raise(&self, group: u32, rarity: u8) -> bool {
+        self.level(group, rarity) < Self::MAX_LEVEL
+    }
+
+    fn capped_gain(before: u8, levels: u8) -> u8 {
+        levels.min(Self::MAX_LEVEL.saturating_sub(before))
+    }
+
+    /// 预览本笔灵感的净增量，与实际领取共用等级上限，不改动账本。
+    pub(super) fn gain(&self, group: u32, rarity: u8, levels: u8) -> u8 {
+        Self::capped_gain(self.level(group, rarity), levels)
+    }
+
     pub(super) fn add(&mut self, total: &mut i32, group: u32, rarity: u8, levels: u8) -> Result<()> {
         ensure!(group > 0 && rarity > 0, "技能组或稀有度无效");
         let before = self.level(group, rarity);
-        let after = before + capped_gain(before, levels);
+        let after = before + Self::capped_gain(before, levels);
         if after > before {
             // 引擎总数包含初始技能折扣，不能用本局账本求和覆盖。
             *total = total
@@ -123,9 +184,4 @@ impl HintLedger {
         }
         Ok(())
     }
-}
-
-/// 折算一笔灵感奖励在当前等级下的净增量。
-pub(super) fn capped_gain(before: u8, levels: u8) -> u8 {
-    levels.min(MAX_LEVEL.saturating_sub(before))
 }

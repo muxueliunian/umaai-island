@@ -64,7 +64,7 @@ fn five_high_motivation_cards_at_worst_mood_still_complete_training() -> Result<
     let speed = Action::Train(0);
     let group = game.participants(&speed)?;
     let effects = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), false)?;
-    assert_eq!(effects.factors[0].motivation, 420);
+    assert_eq!(effects.rates(0).motivation, 420);
     game.base.uma.motivation = 2;
     assert!(game.training_preview(&speed)?.lower[0] > 0);
     game.base.uma.motivation = 1;
@@ -87,11 +87,51 @@ fn five_high_motivation_cards_at_worst_mood_still_complete_training() -> Result<
 
 #[test]
 fn keeps_fractional_vital_cost_reduction_until_the_final_operation() -> Result<()> {
-    let effects = SupportEffects {
-        cost_drops: vec![2020],
-        ..Default::default()
-    };
+    let mut effects = SupportEffects::default();
+    push_effect(&mut effects.cost_drops, 2020)?;
     assert_eq!(effects.vitality(-20)?, -15);
+    Ok(())
+}
+
+#[test]
+fn six_cards_fill_each_effect_list_without_losing_order_or_accepting_excess() -> Result<()> {
+    let mut effects = SupportEffects::default();
+    for i in 0..6 {
+        let factor = &mut effects.factors[i];
+        let items = [20 + i as i32, 10, 30, 15, 0, 0, 25, 5, 10, 0, 12, 6];
+        for value in items {
+            push_effect(&mut factor.friendship, value)?;
+        }
+        let error = push_effect(&mut factor.friendship, 1)
+            .err()
+            .context("友情项超限应报错")?;
+        assert_eq!(error.to_string(), "支援效果项数超限");
+        assert_eq!(effects.rates(i).friendship.as_slice(), items);
+    }
+    for drops in [&mut effects.failure_drops, &mut effects.cost_drops] {
+        let items = [100, 200, 300, 400, 500, 600];
+        for value in items {
+            push_effect(drops, value)?;
+        }
+        assert!(push_effect(drops, 1).is_err());
+        assert_eq!(drops.as_slice(), items);
+    }
+    assert_eq!(effects.failure(0, 520, 0)?, 80);
+    assert_eq!(effects.vitality(-20)?, -16);
+    Ok(())
+}
+
+#[test]
+fn invalid_drops_are_checked_when_the_corresponding_rate_is_used() -> Result<()> {
+    for invalid in [-1, 10_001] {
+        let mut effects = SupportEffects::default();
+        push_effect(&mut effects.failure_drops, invalid)?;
+        push_effect(&mut effects.cost_drops, invalid)?;
+        assert!(effects.failure(52, 520, 0).is_err());
+        assert!(effects.vitality(-20).is_err());
+        assert_eq!(effects.vitality(0)?, 0);
+        assert_eq!(effects.vitality(5)?, 5);
+    }
     Ok(())
 }
 
@@ -310,7 +350,7 @@ fn total_friendship_counts_absent_supports_and_rounds_before_island_scaling() ->
     }
     // 屋内耐力按 15% 权重分别换算 30208 的面板 10 和固有 5，得到 1 + 0。
     let effects = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, true)?;
-    assert_eq!(effects.factors.map(|f| f.training), [3, 1, 3, 1, 1, 10]);
+    assert_eq!(std::array::from_fn(|i| effects.rates(i).training), [3, 1, 3, 1, 1, 10]);
     game.base.deck[5].friendship = 101;
     assert!(SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, true).is_err());
     Ok(())
@@ -362,7 +402,7 @@ fn fans_use_complete_steps_and_default_to_zero() -> Result<()> {
     }
     state.fans = Some(199_999);
     let effects = SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
-    assert_eq!(effects.factors.map(|f| f.training), [11, 0, 7, 0, 0, 9]);
+    assert_eq!(std::array::from_fn(|i| effects.rates(i).training), [11, 0, 7, 0, 0, 9]);
     state.fans = None;
     let effect = dynamic(&deck[0], deck, &state, SPEED)?;
     assert_eq!(effect, CardTrainingEffect::default());
@@ -376,7 +416,7 @@ fn off_specialty_requires_bond_and_a_known_training_position() -> Result<()> {
         let group = game.participants(&action)?;
         let island = action == Action::IslandTrain;
         let effects = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), island)?;
-        Ok(effects.factors[0].training)
+        Ok(effects.rates(0).training)
     };
     for turn in [6, 36] {
         game.base.turn = turn;
@@ -437,23 +477,55 @@ fn group_card_applies_both_full_bond_conditions_and_scales_each_friendship_facto
         let state = conditions(&group);
         let deck = &game.base.deck;
         let result = SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
-        let speed = &result.factors[0];
-        let pt = &result.factors[5];
+        let speed = result.rates(0);
+        let pt = result.rates(5);
         if bond == 99 {
-            assert_eq!(speed.friendship, [12]);
-            assert_eq!((speed.motivation, pt.flat), (0, 0));
+            assert_eq!(speed.friendship.as_slice(), [12]);
+            assert_eq!((speed.motivation, result.flat[5]), (0, 0));
         } else {
-            assert_eq!(speed.friendship, [12, 6]);
-            assert_eq!(pt.friendship, [10, 5]);
-            assert_eq!((speed.motivation, pt.motivation, pt.flat), (9, 7, 1));
+            assert_eq!(speed.friendship.as_slice(), [12, 6]);
+            assert_eq!(pt.friendship.as_slice(), [10, 5]);
+            assert_eq!(result.rates(1).friendship.as_slice(), [0, 0]);
+            assert_eq!((speed.motivation, pt.motivation, result.flat[5]), (9, 7, 1));
         }
     }
     // 团体效果结束后仍有干劲效果和技能 Pt，友情不参与乘算。
     game.base.friend.group_buff_turn = 0;
     let group = game.participants(&Action::Train(0))?;
     let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), false)?;
-    assert!(result.factors[0].friendship.is_empty());
-    assert_eq!((result.factors[0].motivation, result.factors[5].flat), (15, 1));
+    assert!(result.rates(0).friendship.as_slice().is_empty());
+    assert_eq!((result.rates(0).motivation, result.flat[5]), (15, 1));
+    Ok(())
+}
+
+#[test]
+fn ordinary_and_camp_share_rates_but_keep_each_flat_bonus() -> Result<()> {
+    let deck = [300944, 301124, 300264, 302274, 302554, 302574];
+    let mut game = first_period_facilities(deck, 100, [10410, 10510])?;
+    // 站位逆序。两张根性卡各有常规与固有友情，第三张卡提供干劲和训练效果。
+    game.base.distribution[3] = vec![2, 1, 0];
+    for (turn, level) in [(6, Some(5)), (36, None)] {
+        game.base.turn = turn;
+        for bond in [0, 80] {
+            for slot in 0..2 {
+                game.base.deck[slot].friendship = bond;
+                game.persons[slot].friendship = bond;
+            }
+            let group = game.participants(&Action::Train(3))?;
+            let mut state = conditions(&group);
+            state.ordinary_level = level;
+            state.vital = 30;
+            state.friend_counts[1] = 1;
+            let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, false)?;
+            let expected: &[i32] = if bond == 80 { &[20, 15, 25, 3] } else { &[] };
+            for i in 0..6 {
+                let factor = result.rates(i);
+                assert_eq!((factor.training, factor.motivation), (20, 75));
+                assert_eq!(factor.friendship.as_slice(), expected);
+            }
+            assert_eq!(result.flat, [4, 0, 1, 1, 0, 1]);
+        }
+    }
     Ok(())
 }
 
@@ -474,7 +546,7 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
             for (count, expected) in [(0, 0), (1, 3), (2, 6), (3, 9), (4, 12), (5, 15), (6, 15), (u8::MAX, 15)] {
                 state.friend_counts[slot] = count;
                 let result = SupportEffects::resolve(deck, &game.card_effects, &state, false)?;
-                let factors = &result.factors[train].friendship;
+                let factors = result.rates(train).friendship.as_slice();
                 if count == 0 {
                     assert_eq!(factors, &[regular]);
                 } else {
@@ -490,7 +562,7 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
         state.friend_counts[slot] = 1;
         let result = SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
         assert_eq!(
-            result.factors[train].friendship,
+            result.rates(train).friendship.as_slice(),
             [regular * ISLAND_SCALE[train][train] / 100]
         );
         game.reset_distribution();
@@ -498,7 +570,7 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
         let indoor = game.participants(&Action::IslandTrain)?;
         state.participants = &indoor;
         let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, true)?;
-        assert!(result.factors[train].friendship.is_empty());
+        assert!(result.rates(train).friendship.as_slice().is_empty());
         game.house.clear();
     }
     Ok(())
@@ -512,7 +584,7 @@ fn low_vitality_bonus_uses_base_friendship_above_thirty() -> Result<()> {
     game.base.add_friendship(&mut game.persons, 1, 80);
     let group = game.participants(&Action::Train(3))?;
     let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), false)?;
-    assert_eq!(result.factors[3].friendship, [25]);
+    assert_eq!(result.rates(3).friendship.as_slice(), [25]);
 
     game.base.distribution[3] = vec![0];
     game.base.add_friendship(&mut game.persons, 0, 80);
@@ -523,12 +595,14 @@ fn low_vitality_bonus_uses_base_friendship_above_thirty() -> Result<()> {
         for vital in [0, 29, 30] {
             state.vital = vital;
             let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, island)?;
-            assert_eq!(result.factors[3].friendship, if island { [10, 7] } else { [20, 15] });
+            let expected = if island { [10, 7] } else { [20, 15] };
+            assert_eq!(result.rates(3).friendship.as_slice(), expected);
         }
         for vital in [31, 100] {
             state.vital = vital;
             let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, island)?;
-            assert_eq!(result.factors[3].friendship, if island { [10] } else { [20] });
+            let expected = if island { [10] } else { [20] };
+            assert_eq!(result.rates(3).friendship.as_slice(), expected);
         }
     }
     Ok(())
@@ -601,6 +675,36 @@ fn all_cards_resolve_without_fans_or_shining() -> Result<()> {
 }
 
 #[test]
+fn island_value_inputs_match_the_panel_with_duplicate_positions_and_tucker() -> Result<()> {
+    let mut game = first_period_board([302424, 302464, 302484, 302564, 302574, 302644], 100)?;
+    game.base.distribution[0] = vec![4, 2, 0];
+    game.base.distribution[1] = vec![0];
+    game.house = vec![5];
+    for slot in [0, 2, 4, 5] {
+        game.persons[slot].is_hint = true;
+    }
+    let action = Action::IslandTrain;
+    let preview = game.training_preview(&action)?;
+    let training = crate::game::Admission::new(&game).training_preview(&action)?;
+    let (slots, collect_all) = training.hints();
+    assert_eq!(preview.hint_candidates, [0, 2, 5]);
+    assert_eq!(slots.len(), preview.hint_candidates.len());
+    assert!(slots.eq(preview.hint_candidates.iter().copied()));
+    assert_eq!(collect_all, preview.collect_all);
+    assert_eq!(preview.partner_mask, 0b0011_0101);
+    for slot in 0..6 {
+        assert_eq!(training.has_support(slot), preview.partner_mask & (1 << slot) != 0);
+    }
+    assert!(!training.has_support(usize::MAX));
+    assert_eq!(training.failure.rate, preview.failure_rate);
+    assert_eq!(training.failure.vitality, preview.failure_vitality);
+    assert_eq!(training.success.raw_gain, preview.raw_gain);
+    assert_eq!(training.success.vitality, preview.vitality);
+    assert_eq!(training.success.development, preview.development);
+    Ok(())
+}
+
+#[test]
 fn island_and_camp_skip_ordinary_levels_and_island_does_not_add_stacks() -> Result<()> {
     let mut rng = StdRng::seed_from_u64(111);
     for id in [301074, 301234] {
@@ -614,9 +718,9 @@ fn island_and_camp_skip_ordinary_levels_and_island_does_not_add_stacks() -> Resu
         assert_eq!(game.training_preview(&Action::IslandTrain)?, island);
 
         game.base.turn = 36;
-        let camp = game.calculate(&Action::Train(0))?.preview;
+        let camp = game.display_training(&Action::Train(0))?;
         game.base.train_level_count[0] = 0;
-        assert_eq!(game.calculate(&Action::Train(0))?.preview, camp);
+        assert_eq!(game.display_training(&Action::Train(0))?, camp);
         let group = game.participants(&Action::Train(0))?;
         let mut state = conditions(&group);
         state.ordinary_level = None;

@@ -14,66 +14,80 @@ pub(super) fn lower(
     mood: i32,
 ) -> Result<i32> {
     ensure!(friendship.len() <= 12, "友情效果超过十二项");
-    let mut value = Decimal {
-        coefficient: u128::try_from(base).context("训练基础值不能为负")?,
-        exponent: 0,
-    };
+    let mut product = u128::try_from(base).context("训练基础值不能为负")?;
+    let mut exponent = 0;
     for percent in [growth].into_iter().chain(friendship.iter().copied()).chain([training]) {
-        value.percent(percent)?;
+        if percent != 0 {
+            let factor = u128::from(percent_factor(percent)?);
+            product = product.checked_mul(factor).context("训练倍率乘积溢出")?;
+            exponent -= 2;
+        }
     }
-    value.truncate_six();
+    let mut value = Decimal::from_product(product, exponent)?;
+    // 之后每次乘法前系数至多为 999999，人数、海之家和心情的因子均不超过 i32::MAX + 100。
     for percent in [heads, house] {
-        value.percent(percent)?;
-        value.truncate_six();
+        if percent != 0 {
+            value.coefficient *= percent_factor(percent)?;
+            value.exponent -= 2;
+            value.truncate_six();
+        }
     }
-    value.multiply(u128::try_from(mood).context("心情倍率不能为负")?, 3)?;
+    value.coefficient *= u64::try_from(mood).context("心情倍率不能为负")?;
+    value.exponent -= 3;
     value.round_five_then_floor()
+}
+
+fn percent_factor(increment: i32) -> Result<u64> {
+    u64::try_from(100 + i64::from(increment)).context("训练倍率不能为负")
 }
 
 // 数值 = coefficient × 10^exponent。只在指定边界丢弃低位，保留小于 1 的数的有效数字。
 struct Decimal {
-    coefficient: u128,
+    coefficient: u64,
     exponent: i32,
 }
 
 impl Decimal {
-    fn percent(&mut self, increment: i32) -> Result<()> {
-        if increment == 0 {
-            return Ok(());
+    fn from_product(product: u128, exponent: i32) -> Result<Self> {
+        if let Ok(coefficient) = u64::try_from(product) {
+            let mut value = Self { coefficient, exponent };
+            value.truncate_six();
+            return Ok(value);
         }
-        let factor = u128::try_from(100 + i64::from(increment)).context("训练倍率不能为负")?;
-        self.multiply(factor, 2)
-    }
-
-    fn multiply(&mut self, factor: u128, places: i32) -> Result<()> {
-        self.coefficient = self.coefficient.checked_mul(factor).context("训练倍率乘积溢出")?;
-        self.exponent -= places;
-        Ok(())
+        // 多项友情的连乘积可能超出 u64，先在 u128 内截到六位。
+        let shift = product.ilog10() - 5;
+        Ok(Self {
+            coefficient: u64::try_from(product / 10_u128.pow(shift)).context("训练倍率乘积溢出")?,
+            exponent: exponent + shift as i32,
+        })
     }
 
     fn truncate_six(&mut self) {
         if self.coefficient >= 1_000_000 {
             let shift = self.coefficient.ilog10() - 5;
-            self.coefficient /= 10_u128.pow(shift);
+            self.coefficient /= 10_u64.pow(shift);
             self.exponent += shift as i32;
         }
     }
 
     fn round_five_then_floor(mut self) -> Result<i32> {
-        if self.coefficient >= 100_000 {
-            let shift = self.coefficient.ilog10() - 4;
-            let unit = 10_u128.pow(shift);
-            // 分开算商和余数，避免为四舍五入给大数加上半个单位。
-            self.coefficient = self.coefficient / unit + u128::from(self.coefficient % unit >= unit / 2);
+        let mut coefficient = self.coefficient;
+        if coefficient >= 100_000 {
+            let shift = coefficient.ilog10() - 4;
+            let unit = 10_u64.pow(shift);
+            coefficient = coefficient / unit + u64::from(coefficient % unit >= unit / 2);
             self.exponent += shift as i32;
         }
-        let scale = 10_u128
-            .checked_pow(self.exponent.unsigned_abs())
-            .context("训练数量级溢出")?;
-        let whole = if self.exponent < 0 {
-            self.coefficient / scale
+        // 最多 16 个百分数和一个千分数，指数最低为 −35。舍入进位后系数最多为 100000。
+        let whole = if self.exponent < -5 {
+            0
+        } else if self.exponent < 0 {
+            u128::from(coefficient / 10_u64.pow(self.exponent.unsigned_abs()))
         } else {
-            self.coefficient.checked_mul(scale).context("训练收益溢出")?
+            let scale = 10_u128
+                .checked_pow(self.exponent.unsigned_abs())
+                .context("训练数量级溢出")?;
+            u128::from(coefficient).checked_mul(scale).context("训练收益溢出")?
         };
         i32::try_from(whole).context("训练收益超出 i32")
     }
@@ -105,6 +119,62 @@ pub(super) fn failure(vital: i32, threshold: i32, drops: &[i32], bias: i32) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn six_digits_match_repeated_division_at_decimal_and_integer_boundaries() -> Result<()> {
+        let limit = u128::from(u64::MAX);
+        let boundaries = [0, limit - 1, limit, limit + 1, u128::MAX];
+        let powers = (6..=38).flat_map(|k| {
+            let n = 10_u128.pow(k);
+            [n - 1, n, n + 1]
+        });
+        for coefficient in powers.chain(boundaries) {
+            let value = Decimal::from_product(coefficient, -12)?;
+            let mut expected = coefficient;
+            let mut exponent = -12;
+            while expected >= 1_000_000 {
+                expected /= 10;
+                exponent += 1;
+            }
+            assert_eq!(
+                (u128::from(value.coefficient), value.exponent),
+                (expected, exponent),
+                "{coefficient}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn six_digit_products_accept_maximum_factors_and_preserve_the_first_error() -> Result<()> {
+        // 首次截断后为 999999 × 10^-8，分别让后续三步达到乘积上界。
+        let max = i32::MAX;
+        assert_eq!(lower(999_999, -99, &[-99; 2], -99, max, 0, 1000)?, 214_750);
+        assert_eq!(lower(999_999, -99, &[-99; 2], -99, 0, max, 1000)?, 214_750);
+        assert_eq!(lower(999_999, -99, &[-99; 2], -99, 0, 0, max)?, 21_475);
+        let overflow = lower(1, 0, &[max; 12], -100, -101, 0, -1).unwrap_err();
+        assert_eq!(overflow.to_string(), "训练倍率乘积溢出");
+        let house = lower(1, 0, &[], 0, -100, -101, -1).unwrap_err();
+        assert_eq!(house.to_string(), "训练倍率不能为负");
+        let mood = lower(1, 0, &[], 0, 0, -100, -1).unwrap_err();
+        assert_eq!(mood.to_string(), "心情倍率不能为负");
+        Ok(())
+    }
+
+    #[test]
+    fn five_digit_carry_precedes_floor_and_keeps_overflow_checks() -> Result<()> {
+        let round = |coefficient, exponent| Decimal { coefficient, exponent }.round_five_then_floor();
+        assert_eq!(round(999_994, -6)?, 0);
+        assert_eq!(round(999_995, -6)?, 1);
+        assert_eq!(round(999_995, -7)?, 0);
+        assert_eq!(round(999_999 * i32::MAX as u64, -12)?, 2147);
+        assert_eq!(lower(1, -99, &[-99; 12], -99, -99, -99, 1)?, 0);
+        assert_eq!(round(21_474, 5)?, 2_147_400_000);
+        assert_eq!(round(21_475, 5).unwrap_err().to_string(), "训练收益超出 i32");
+        assert_eq!(round(100_000, 34).unwrap_err().to_string(), "训练收益溢出");
+        assert_eq!(round(100_000, 38).unwrap_err().to_string(), "训练数量级溢出");
+        Ok(())
+    }
 
     #[test]
     fn friendship_factors_are_separate_and_keep_precision_until_training() -> Result<()> {

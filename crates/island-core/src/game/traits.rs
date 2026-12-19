@@ -2,7 +2,7 @@
 //!
 //! 契约 trait 的 impl 必须整体落在同一文件；可拆的只有 inherent `impl`（见 AGENTS.md）。
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use rand::Rng;
 use rand::rngs::StdRng;
 use umaai_core::gamedata::{ActionValue, EventData};
@@ -72,20 +72,11 @@ impl Game for IslandGame {
     }
 
     fn run_stage<T: Trainer<Self>>(&mut self, trainer: &T, decision: &mut StdRng) -> Result<()> {
-        ensure!(self.strategy.is_some(), "策略流缺失：应先调用 set_rule_master");
-        self.stage_body(trainer, decision)
+        self.stage_body(trainer, decision, &mut ())
     }
 
     fn list_actions(&self) -> Result<Vec<Self::Action>> {
-        match self.stage {
-            Stage::Plan => {
-                let fast = self.rollout_fast_plan.then_some(&self.planning);
-                let plans = self.progress()?.plans(&self.data, self.day()?, fast)?;
-                Ok(plans.into_iter().map(Action::Plan).collect())
-            }
-            Stage::Train => self.turn_actions(),
-            other => bail!("阶段 {other:?} 没有可选行动"),
-        }
+        Ok(self.decision_actions()?.into_vec())
     }
 
     fn generate_events(&self, rng: &mut impl Rng) -> Vec<EventData> {

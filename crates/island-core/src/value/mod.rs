@@ -12,7 +12,7 @@ use umaai_core::score::status_point;
 use umasim::game::{FriendOutState, Game, UmaFlagsExt};
 
 use crate::config::{IslandTrainerConfig, PlanningWeights};
-use crate::game::{Action, EvalState, IslandGame, TrainingPreview, apply_layer};
+use crate::game::{Action, Admission, EvalState, IslandGame, Training, TrainingFailure, apply_layer};
 
 /// 无内部随机状态的局面、动作及事件估值器。所有输入均为已知的行动前信息。
 #[derive(Clone, Copy, Default)]
@@ -23,6 +23,7 @@ pub struct IslandValue {
 /// 一次决策共用的只读局面、换算系数和余下用券机会。
 pub(crate) struct Board<'a> {
     game: &'a IslandGame,
+    previews: Admission<'a>,
     state: EvalState,
     weights: &'a IslandTrainerConfig,
     planning: PlanningWeights,
@@ -45,6 +46,7 @@ impl IslandValue {
         let pt = f64::from(rules.pt_score_rate * game.uma().flags.pt_score_rate_factor()) * self.weights.pt_favor_rate;
         Ok(Board {
             game,
+            previews: Admission::new(game),
             state: game.eval_state(),
             weights: &self.weights,
             planning: PlanningWeights::new(&self.weights, &game.card_type_count),
@@ -68,6 +70,12 @@ impl IslandValue {
         Ok(board)
     }
 
+    /// 为同一决策点的合法候选准备只读评分函数，共用一次局面快照和用券机会估计。
+    pub fn prepare_actions<'a>(&'a self, game: &'a IslandGame) -> Result<impl Fn(&Action) -> Result<f64> + 'a> {
+        let board = self.action_board(game)?;
+        Ok(move |action: &Action| board.action(action))
+    }
+
     /// 返回已取得的加权评分和剩余资源价值。灵感按配置折减，此值不充当搜索终局评分。
     pub fn score_state(&self, game: &IslandGame) -> Result<f64> {
         let board = self.action_board(game)?;
@@ -87,7 +95,7 @@ impl IslandValue {
 
     /// 返回单个合法候选相对当前局面的预期收益。训练采用游戏层的双层预览和面板失败率。
     pub fn score_action(&self, game: &IslandGame, action: &Action) -> Result<f64> {
-        self.action_board(game)?.action(action)
+        self.prepare_actions(game)?(action)
     }
 
     /// 按事件内的原始选项下标计算各结果的加权期望。越界或无有效结果时报错。
@@ -165,42 +173,44 @@ impl Board<'_> {
     }
 
     fn training(&self, action: &Action) -> Result<f64> {
-        let preview = self.game.training_preview(action)?;
+        let training = self.previews.training_preview(action)?;
         let island = *action == Action::IslandTrain;
-        let mut success = f64::from(preview.raw_gain[5]) * self.pt
-            + self.recover(preview.vitality)
-            + self.development(preview.development, island)?
-            + self.partners(&preview, island)?;
+        let reward = &training.success;
+        let mut success = f64::from(reward.raw_gain[5]) * self.pt
+            + self.recover(reward.vitality)
+            + self.development(reward.development, island)?
+            + self.partners(&training, island)?;
         // raw_gain 已含上下两层分别跨 1200、封顶后的原值增量。
         for (i, &before) in self.game.uma().five_status.iter().enumerate() {
-            success += self.marginal(i, before, before + preview.raw_gain[i]);
+            success += self.marginal(i, before, before + reward.raw_gain[i]);
         }
-        if preview.failure_rate == 0 {
+        if training.failure.rate == 0 {
             return Ok(success);
         }
         let Action::Train(slot) = action else {
             anyhow::bail!("岛训练不应有失败率");
         };
-        let p = f64::from(preview.failure_rate) / 100.0;
-        let failure = self.failure(usize::from(*slot), &preview)? - self.weights.failure_penalty;
+        let p = f64::from(training.failure.rate) / 100.0;
+        let failure = self.failure(usize::from(*slot), training.failure)? - self.weights.failure_penalty;
         Ok((1.0 - p) * success + p * failure)
     }
 
-    fn failure(&self, slot: usize, preview: &TrainingPreview) -> Result<f64> {
+    fn failure(&self, slot: usize, failure: TrainingFailure) -> Result<f64> {
+        let TrainingFailure { rate, vitality } = failure;
         if slot == 4 {
-            return Ok(self.recover(preview.failure_vitality));
+            return Ok(self.recover(vitality));
         }
         let uma = self.game.uma();
         let on_hit = self.flags(&self.game.bad_trainer_flags()) - self.flags(&uma.flags);
         let mut expected = 0.0;
-        for (chance, injury) in IslandGame::injury_branches(slot, preview.failure_rate)? {
+        for (chance, injury) in IslandGame::injury_branches(slot, rate)? {
             let stats = injury.expected_stats(|i, delta| {
                 let before = uma.five_status[i];
                 let after = apply_layer(before, uma.five_status_limit[i], delta)?;
                 Ok(self.marginal(i, before, after))
             })?;
             let effect = stats
-                + self.recover(preview.failure_vitality + injury.vitality)
+                + self.recover(vitality + injury.vitality)
                 + self.motivation(injury.motivation)
                 + injury.bad_trainer * on_hit;
             expected += chance * effect;
@@ -208,10 +218,10 @@ impl Board<'_> {
         Ok(expected)
     }
 
-    fn partners(&self, preview: &TrainingPreview, island: bool) -> Result<f64> {
+    fn partners(&self, training: &Training, island: bool) -> Result<f64> {
         let mut value = 0.0;
         for (slot, card) in self.game.deck().iter().enumerate() {
-            let present = preview.partner_mask & (1 << slot) != 0;
+            let present = training.has_support(slot);
             if !island && !present {
                 continue;
             }
@@ -227,13 +237,78 @@ impl Board<'_> {
                 };
             }
         }
+        let (slots, collect_all) = training.hints();
+        let count = slots.len();
         let mut hints = 0.0;
-        for &slot in &preview.hint_candidates {
+        for slot in slots {
             hints += self.hint + self.bond_gain(slot, 5)?;
         }
-        if !preview.collect_all && preview.hint_candidates.len() > 1 {
-            hints /= preview.hint_candidates.len() as f64;
+        if !collect_all && count > 1 {
+            hints /= count as f64;
         }
         Ok(value + hints)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+    use umasim::trainer::RandomTrainer;
+
+    use super::*;
+    use crate::game::{HomeCommands, test_game, test_race_panel};
+
+    #[test]
+    fn prepared_race_and_training_keep_independent_checks_in_either_order() -> Result<()> {
+        let game = test_race_panel(106201, 69)?;
+        let before = game.clone();
+        let value = IslandValue::default();
+        let train = Action::Train(0);
+        let race = Action::Race;
+        let invalid = Action::TargetRace;
+        let expected = game.race_development_preview(&invalid).unwrap_err();
+        for [first, second] in [[&train, &race], [&race, &train]] {
+            let score = value.prepare_actions(&game)?;
+            let first_score = value.score_action(&game, first)?.to_bits();
+            assert_eq!(score(first)?.to_bits(), first_score);
+            assert_eq!(score(&invalid).unwrap_err().to_string(), expected.to_string());
+            assert_eq!(score(second)?.to_bits(), value.score_action(&game, second)?.to_bits());
+            assert_eq!(score(first)?.to_bits(), first_score);
+        }
+        assert_eq!(game, before);
+        Ok(())
+    }
+
+    #[test]
+    fn prepared_training_checks_each_action_in_the_original_order() -> Result<()> {
+        let mut game = test_game()?;
+        let value = IslandValue::default();
+        {
+            let score = value.prepare_actions(&game)?;
+            let _: &(dyn Send + Sync) = &score;
+            for action in [Action::Train(5), Action::Train(0)] {
+                let error = score(&action).err().context("尚未进入行动阶段")?;
+                let expected = game.training_preview(&action).err().context("预览应失败")?;
+                assert_eq!(error.to_string(), expected.to_string());
+            }
+        }
+
+        game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(7))?;
+        assert!(game.next());
+        game.set_home_commands(1, HomeCommands::new(&[101, 105, 102, 3101], &[105], None))?;
+        let before = game.clone();
+        let score = value.prepare_actions(&game)?;
+        let speed = score(&Action::Train(0))?;
+        for action in [Action::Train(1), Action::IslandTrain, Action::Train(5)] {
+            let error = score(&action).err().context("候选应被拒绝")?;
+            let expected = game.training_preview(&action).err().context("预览应失败")?;
+            assert_eq!(error.to_string(), expected.to_string());
+        }
+        let power = Action::Train(2);
+        assert_eq!(score(&power)?, value.score_action(&game, &power)?);
+        assert_eq!(score(&Action::Train(0))?, speed);
+        assert_eq!(game, before);
+        Ok(())
     }
 }

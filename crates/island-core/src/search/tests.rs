@@ -118,8 +118,21 @@ fn narrow_plan_race_maps_winner_back_to_the_original_actions() -> Result<()> {
     let picked = trainer.select_action(&game, &actions, &mut rng)?;
     assert_eq!(picked, out.actions[out.best_action_idx]);
     assert_eq!(game, before);
+    let mut observed_rng = StdRng::seed_from_u64(51);
+    let sample = ObservedSearch::sample_root(config.clone(), &game, &actions, &mut observed_rng)?;
+    assert_eq!(sample.selected, picked);
+    assert_eq!(observed_rng, rng);
+    assert_eq!(sample.totals.succeeded(), 4 + 2 * 2);
+    let coarse = sample.coarse.context("缺少粗筛记录")?;
+    let fine = sample.fine.context("缺少精搜记录")?;
+    assert_eq!(coarse.probe.planned, [1; 4]);
+    assert_eq!(fine.probe.planned, [2; 2]);
+    assert_eq!(fine.output.actions, out.actions);
+    assert!(out.actions.iter().all(|i| coarse.output.actions.contains(i)));
+    assert_eq!(fine.output.terminal_results, out.terminal_results);
+    assert_eq!(game, before);
     let mut untouched = rng.clone();
-    assert_eq!(trainer.shortlist(&game, &actions[..2], &mut untouched)?, [0, 1]);
+    assert_eq!(trainer.shortlist(&game, &actions[..2], &mut untouched, drop)?, [0, 1]);
     assert_eq!(rng, untouched);
 
     // 开局门控为零，启用复评不会改变本次计划或下一次搜索的决策流位置。
@@ -129,6 +142,24 @@ fn narrow_plan_race_maps_winner_back_to_the_original_actions() -> Result<()> {
     assert_eq!(enabled.select_action(&game, &actions, &mut with_recheck)?, picked);
     assert_eq!(with_recheck, rng);
     assert_eq!(game, before);
+    Ok(())
+}
+
+#[test]
+fn observed_forced_action_neither_samples_nor_advances_the_rng() -> Result<()> {
+    let game = root(78, Stage::Train)?;
+    let actions = game.list_actions()?;
+    assert_eq!(actions.len(), 1);
+    let mut config = IslandConfig::default();
+    let mut rng = StdRng::seed_from_u64(999);
+    let before = rng.clone();
+    let sample = ObservedSearch::sample_root(config.clone(), &game, &actions, &mut rng)?;
+    assert_eq!(sample.selected, 0);
+    assert!(sample.coarse.is_none() && sample.fine.is_none());
+    assert_eq!(sample.totals.succeeded(), 0);
+    assert_eq!(rng, before);
+    config.search.darc_enabled = true;
+    assert!(ObservedSearch::sample_root(config, &game, &actions, &mut rng).is_err());
     Ok(())
 }
 

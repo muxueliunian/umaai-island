@@ -15,6 +15,12 @@ pub use plan::BuildPlan;
 use plan::CommittedPlan;
 pub(crate) use plan::PlanPreview;
 
+/// 当前规划窗口的合法等价代表。推演时直接持有一份贪心计划。
+pub(super) enum PlanChoices {
+    Greedy(BuildPlan),
+    All(Vec<BuildPlan>),
+}
+
 /// 本期进度与实际库存，不包含待建设的目标清单。
 #[derive(Clone, Copy, Default)]
 pub(super) struct Resources {
@@ -185,16 +191,17 @@ impl Construction {
         Ok(period)
     }
 
-    /// 当前规划点的合法等价代表。快速模式只构造一份。
-    pub(super) fn plans(&self, data: &IslandData, turn: u8, fast: Option<&PlanningWeights>) -> Result<Vec<BuildPlan>> {
+    /// 校验规划窗口，按推演权重直构一份计划，未给出权重时枚举全部等价代表。
+    pub(super) fn plans(&self, data: &IslandData, turn: u8, fast: Option<&PlanningWeights>) -> Result<PlanChoices> {
         let window = self.planning(turn)?.window;
         let (half, target) = (window.half(), window.target());
         if let Some(weights) = fast {
-            return Ok(vec![BuildPlan::greedy(data, &self.facilities, half, target, weights)?]);
+            let plan = BuildPlan::greedy(data, &self.facilities, half, target, weights)?;
+            return Ok(PlanChoices::Greedy(plan));
         }
         let plans = BuildPlan::enumerate_unique(data, &self.facilities, half, target)?;
         ensure!(!plans.is_empty(), "本期没有可提交的计划");
-        Ok(plans)
+        Ok(PlanChoices::All(plans))
     }
 
     /// 将一份可提交的计划映射到本窗口的等价代表。

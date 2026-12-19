@@ -11,6 +11,7 @@ fn run(seed: u64, score: i32, failed: bool) -> Run {
         career_failed: failed,
         periods_passed: if failed { 1 } else { 5 },
         elapsed_ms: 0.25,
+        search_stats: None,
     }
 }
 

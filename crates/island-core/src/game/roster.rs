@@ -7,47 +7,122 @@ use umaai_core::Data;
 use umasim::game::base::BasePerson;
 use umasim::game::{Game, PersonType, bucket_of};
 
+use super::bounded::Bounded;
 use super::{Action, IslandGame, schedule};
-use crate::data::Facilities;
+use crate::data::{Facilities, TrainingEffects};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Support {
-    slot: usize,
-    train: Option<usize>,
-    shining: bool,
+// 六张卡、两名工作人员，加上实录面板六格各五名额外 PJ。更长的名单按实际人数分配。
+const INLINE_PERSONS: usize = 6 + 2 + 6 * 5;
+const SLOT_OVERFLOW: &str = "参训者槽位数量超限";
+
+enum Positions {
+    Inline {
+        seats: [Option<u8>; INLINE_PERSONS],
+        len: usize,
+    },
+    Extended(Vec<Option<u8>>),
+}
+
+impl Positions {
+    fn iter(&self) -> impl Iterator<Item = Option<u8>> + '_ {
+        let seats = match self {
+            Self::Inline { seats, len } => &seats[..*len],
+            Self::Extended(seats) => seats.as_slice(),
+        };
+        seats.iter().copied()
+    }
+}
+
+/// 同次训练的参训者和按其友情设施种数确定的设施效果。
+pub(super) struct TrainingSetup {
+    pub(super) participants: Participants,
+    pub(super) facility: TrainingEffects,
 }
 
 /// 一次行动的参训者和灵感标记，均按行动前的状态确定。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Participants {
     island: bool,
-    supports: Vec<Support>,
+    // 参训位决定槽位是否有效。参训卡的位置为 None 时在海之家。
+    support_mask: u8,
+    shining_mask: u8,
+    locations: [Option<u8>; 6],
     outside_pj: u8,
     inside_pj: u8,
-    social: Vec<usize>,
-    hints: Vec<usize>,
+    // 工作人员只参与单格训练，人头序号不受卡槽数限制。灵感只来自普通卡。
+    social: Bounded<usize, 5>,
+    hints: Bounded<u8, 6>,
     collect_all: bool,
 }
 
 impl Participants {
-    /// 卡组槽位及所在训练格。屋内支援没有对应的训练格。
+    fn new(island: bool, collect_all: bool) -> Self {
+        Self {
+            island,
+            collect_all,
+            ..Self::default()
+        }
+    }
+
+    fn add_support(&mut self, slot: usize, train: Option<u8>, shining: bool, marked: bool) -> Result<()> {
+        *self.locations.get_mut(slot).context("无人岛支援卡槽超过六个")? = train;
+        self.support_mask |= 1 << slot;
+        if shining {
+            self.shining_mask |= 1 << slot;
+        }
+        if marked {
+            self.hints.try_push(u8::try_from(slot)?).context(SLOT_OVERFLOW)?;
+        }
+        Ok(())
+    }
+
+    fn add_non_support(&mut self, index: usize, kind: PersonType, train: Option<u8>) -> Result<()> {
+        match kind {
+            PersonType::Npc if train.is_some() => self.outside_pj += 1,
+            PersonType::Npc => self.inside_pj += 1,
+            PersonType::Yayoi | PersonType::Reporter if !self.island => {
+                self.social.try_push(index).context(SLOT_OVERFLOW)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn slots(mut mask: u8) -> impl Iterator<Item = usize> {
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let slot = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            Some(slot)
+        })
+    }
+
+    /// 本次实际参训的卡槽位集，最低位为第一个卡槽。
+    pub(super) fn support_mask(&self) -> u8 {
+        self.support_mask
+    }
+
+    /// 指定卡槽是否实际参训，超出卡组范围时返回否。
+    pub(super) fn has_support(&self, slot: usize) -> bool {
+        slot < self.locations.len() && self.support_mask & (1 << slot) != 0
+    }
+
+    /// 按卡组顺序返回参训槽位及所在训练格。屋内支援没有对应的训练格。
     pub(super) fn supports(&self) -> impl Iterator<Item = (usize, Option<usize>)> + '_ {
-        self.supports.iter().map(|s| (s.slot, s.train))
+        Self::slots(self.support_mask).map(|slot| (slot, self.locations[slot].map(usize::from)))
     }
 
     /// 本次实际参训的支援总数，包含参训的塔克。
     pub(super) fn support_count(&self) -> u8 {
-        self.supports.len() as u8
+        self.support_mask.count_ones() as u8
     }
 
-    /// 海之家中的参训支援数。
-    pub(super) fn inside_supports(&self) -> u8 {
-        self.supports.iter().filter(|s| s.train.is_none()).count() as u8
-    }
-
-    /// 五项训练格中的参训支援数。
-    pub(super) fn outside_supports(&self) -> u8 {
-        self.support_count() - self.inside_supports()
+    /// 依次返回五项训练格和海之家中的参训支援数。
+    pub(super) fn support_counts(&self) -> (u8, u8) {
+        let inside = self.supports().filter(|(_, train)| train.is_none()).count() as u8;
+        (self.support_count() - inside, inside)
     }
 
     /// 五项训练格中的额外 PJ 人数。
@@ -67,30 +142,46 @@ impl Participants {
 
     /// 指定卡槽在本次行动中是否触发友情训练。
     pub(super) fn is_shining(&self, slot: usize) -> bool {
-        self.supports.iter().any(|s| s.slot == slot && s.shining)
+        slot < self.locations.len() && self.shining_mask & (1 << slot) != 0
     }
 
     /// 本次触发友情训练的支援数，同格多张分别计入。
     pub(super) fn shining_count(&self) -> u8 {
-        self.supports.iter().filter(|s| s.shining).count() as u8
+        self.shining_mask.count_ones() as u8
     }
 
     /// 海之家按有友情的不同设施计数。
-    pub(super) fn shining_facilities(&self) -> u8 {
-        let mut active = [false; 5];
-        for support in &self.supports {
-            if support.shining
-                && let Some(train) = support.train
-            {
-                active[train] = true;
+    fn shining_facilities(&self) -> u8 {
+        let mut active = 0u8;
+        for slot in Self::slots(self.shining_mask) {
+            if let Some(train) = self.locations[slot] {
+                active |= 1 << train;
             }
         }
-        active.into_iter().filter(|&shining| shining).count() as u8
+        active.count_ones() as u8
     }
 
-    /// 本次指令中有灵感标记的普通卡槽位。
-    pub(super) fn hints(&self) -> &[usize] {
-        &self.hints
+    fn support_bond_targets(&self, deck_len: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..deck_len).filter(|&slot| self.island || self.has_support(slot))
+    }
+
+    // 岛训练全队统一追加牵绊，不叠加普通训练的同训固有。
+    fn island_bond_bonus(&self) -> Option<i32> {
+        self.island.then_some(3)
+    }
+
+    fn staff_bond_targets(&self) -> &[usize] {
+        self.social.as_slice()
+    }
+
+    /// 按卡组顺序借用本次指令中有灵感标记的普通卡槽位。
+    pub(super) fn hint_slots(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.hints.as_slice().iter().copied().map(usize::from)
+    }
+
+    /// 按卡组顺序导出本次指令中有灵感标记的普通卡槽位。
+    pub(super) fn hint_candidates(&self) -> Vec<usize> {
+        self.hint_slots().collect()
     }
 
     /// 是否发动本次指令中所有已标记的灵感。
@@ -99,11 +190,12 @@ impl Participants {
     }
 
     fn recipients(&self, rng: &mut impl Rng) -> Vec<usize> {
-        if self.all_hints() || self.hints().len() <= 1 {
-            return self.hints().to_vec();
+        let hints = self.hints.as_slice();
+        if self.all_hints() || hints.len() <= 1 {
+            return self.hint_candidates();
         }
         // 离线沿用引擎从标记者中等概率选一人。实录只确认了领取人数。
-        self.hints().choose(rng).copied().into_iter().collect()
+        hints.choose(rng).copied().map(usize::from).into_iter().collect()
     }
 }
 
@@ -267,11 +359,15 @@ impl IslandGame {
         Ok(())
     }
 
-    // 指定单格时取该训练的全部人头。岛训练只映射已建成格，同一人优先保留友情所在格。
-    fn positions(&self, built: &[u16; 6], target: Option<usize>) -> Result<Vec<Option<usize>>> {
+    // 校验当前指令涉及的训练格，按原始顺序交给调用方去重。
+    fn visit_positions(
+        &self,
+        built: &[u16; 6],
+        target: Option<usize>,
+        mut visit: impl FnMut(usize, usize),
+    ) -> Result<()> {
         let rows = &self.base.distribution;
         ensure!(rows.len() == 5, "训练分布应有五格");
-        let mut positions = vec![None; self.persons.len()];
         for (train, row) in rows.iter().enumerate() {
             let active = match target {
                 Some(slot) => train == slot,
@@ -286,12 +382,34 @@ impl IslandGame {
                 let Ok(index) = usize::try_from(raw) else {
                     continue;
                 };
-                let seat = positions.get_mut(index).context("训练人头下标越界")?;
-                if seat.is_none() || self.is_shining_at(index, train) {
-                    *seat = Some(train);
-                }
+                ensure!(index < self.persons.len(), "训练人头下标越界");
+                visit(index, train);
             }
         }
+        Ok(())
+    }
+
+    // 岛训练只映射已建成格，同一人优先保留友情所在格。超长名单的单格训练也按实际人数映射。
+    fn positions(&self, built: &[u16; 6], target: Option<usize>) -> Result<Positions> {
+        let len = self.persons.len();
+        let mut positions = if len <= INLINE_PERSONS {
+            Positions::Inline {
+                seats: [None; INLINE_PERSONS],
+                len,
+            }
+        } else {
+            Positions::Extended(vec![None; len])
+        };
+        let seats = match &mut positions {
+            Positions::Inline { seats, .. } => &mut seats[..len],
+            Positions::Extended(seats) => seats.as_mut_slice(),
+        };
+        self.visit_positions(built, target, |index, train| {
+            let seat = &mut seats[index];
+            if seat.is_none() || self.is_shining_at(index, train) {
+                *seat = Some(train as u8);
+            }
+        })?;
         Ok(positions)
     }
 
@@ -303,8 +421,8 @@ impl IslandGame {
             return Ok(());
         }
         let outside = self.positions(built, None)?;
-        for (index, person) in self.persons.iter().enumerate() {
-            if outside[index].is_none()
+        for (index, (person, train)) in self.persons.iter().zip(outside.iter()).enumerate() {
+            if train.is_none()
                 && (person.card_id.is_some() || person.person_type == PersonType::Npc)
                 && self.person_is_available(index)
             {
@@ -329,57 +447,70 @@ impl IslandGame {
         Ok(())
     }
 
-    /// 按当期设施和行动前面板读取参训者，无随机消费。
+    #[cfg(test)]
     pub(super) fn participants(&self, action: &Action) -> Result<Participants> {
         self.participants_at(action, &self.built()?)
     }
 
+    #[cfg(test)]
     fn participants_at(&self, action: &Action, built: &[u16; 6]) -> Result<Participants> {
+        let command = action.command_id(self.day()?)?.context("缺少训练指令")?;
+        Ok(self.training_setup(action, command, built)?.participants)
+    }
+
+    /// 从行动前面板读取参训者和该行动指令的设施效果，不消耗随机数。
+    pub(super) fn training_setup(&self, action: &Action, command: u16, built: &[u16; 6]) -> Result<TrainingSetup> {
         let target = match action {
             Action::Train(i) => Some(usize::from(*i)),
             Action::IslandTrain => None,
             _ => bail!("该行动没有参训人员"),
         };
-        let command = action.command_id(self.day()?)?.context("缺少训练指令")?;
-        let effects = self.data.effects(built, command, 0)?;
+        let mut facility = self.data.effects(built, command, 0)?;
         let island = target.is_none();
         let house = island && built[5] != Facilities::INITIAL[5];
         if house {
             ensure!(self.house.len() <= 5, "海之家超过五人");
             ensure!(self.house.iter().all(|&i| i < self.persons.len()), "海之家人头下标越界");
         }
-        let mut participants = Participants {
-            island,
-            collect_all: effects.collect_all,
-            ..Participants::default()
-        };
-        for (index, train) in self.positions(built, target)?.into_iter().enumerate() {
-            if !(train.is_some() || house && self.house.contains(&index)) {
-                continue;
-            }
+        let mut participants = Participants::new(island, facility.collect_all);
+        let mut add = |index: usize, train: Option<u8>| -> Result<()> {
             let person = &self.persons[index];
             if let Some(id) = person.card_id {
                 let card = self.base.deck.get(index).context("支援人头下标越界")?;
                 ensure!(id == card.card_id, "卡组与人头槽位不符");
-                participants.supports.push(Support {
-                    slot: index,
-                    train,
-                    shining: train.is_some_and(|t| self.is_shining_at(index, t)),
-                });
-                if person.person_type == PersonType::Card && (person.is_hint || effects.all_hints) {
-                    participants.hints.push(index);
+                let shining = train.is_some_and(|t| self.is_shining_at(index, usize::from(t)));
+                let marked = person.person_type == PersonType::Card && (person.is_hint || facility.all_hints);
+                participants.add_support(index, train, shining, marked)
+            } else {
+                participants.add_non_support(index, person.person_type, train)
+            }
+        };
+        if let Some(train) = target
+            && self.persons.len() <= u64::BITS as usize
+        {
+            // 先校验整格再核对卡号。分身合并后按人头升序处理，保留卡组和灵感顺序。
+            let mut mask = 0u64;
+            self.visit_positions(built, target, |index, _| mask |= 1 << index)?;
+            while mask != 0 {
+                let index = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                add(index, Some(train as u8))?;
+            }
+        } else {
+            for (index, train) in self.positions(built, target)?.iter().enumerate() {
+                if train.is_some() || house && self.house.contains(&index) {
+                    add(index, train)?;
                 }
-            } else if person.person_type == PersonType::Npc {
-                if train.is_some() {
-                    participants.outside_pj += 1;
-                } else {
-                    participants.inside_pj += 1;
-                }
-            } else if !island && matches!(person.person_type, PersonType::Yayoi | PersonType::Reporter) {
-                participants.social.push(index);
             }
         }
-        Ok(participants)
+        // 只有岛训练的上层加成取决于参训者去重后的友情设施种数。
+        if island {
+            let slots = participants.shining_facilities();
+            if slots != 0 {
+                facility = self.data.effects(built, command, usize::from(slots))?;
+            }
+        }
+        Ok(TrainingSetup { participants, facility })
     }
 
     /// 成功训练写入点数、属性和用券记录前，核对本次牵绊能否完整结算。
@@ -389,19 +520,21 @@ impl IslandGame {
 
     fn training_bond_bonus(&self, participants: &Participants) -> Result<i32> {
         ensure!(
-            participants.hints().iter().all(|&slot| slot < self.base.deck.len()),
+            participants.hint_slots().all(|slot| slot < self.base.deck.len()),
             "领取灵感的卡槽越界"
         );
+        if let Some(bonus) = participants.island_bond_bonus() {
+            return Ok(bonus);
+        }
         let mut bonus = 0;
         for (slot, card) in self.base.deck.iter().enumerate() {
-            let id = card.card_id;
-            if !participants.island && id == 30207 && self.card_unlocked(slot) {
+            if card.card_id == 30207 && self.card_unlocked(slot) {
                 let (22, &[121, all @ 1, together @ 2, 0, 0, 0]) =
                     (card.data.unique_effect_type, card.data.unique_effect_param.as_slice())
                 else {
                     bail!("卡 30207 的训练牵绊固有参数不匹配");
                 };
-                let present = participants.supports().any(|(index, _)| index == slot);
+                let present = participants.has_support(slot);
                 bonus = all + if present { together } else { 0 };
             }
         }
@@ -415,16 +548,12 @@ impl IslandGame {
         rng: &mut impl Rng,
     ) -> Result<Vec<usize>> {
         let bonus = self.training_bond_bonus(participants)?;
-        for index in 0..self.base.deck.len() {
-            if !participants.island && !participants.supports().any(|(slot, _)| slot == index) {
-                continue;
-            }
-            // 友人和团体同训 +4。岛训练全队另 +3，未适配的友人或团体沿用此规则。
+        for index in participants.support_bond_targets(self.base.deck.len()) {
+            // 友人和团体同训 +4，未适配的友人或团体沿用此规则。
             let base = if self.base.deck[index].card_type < 5 { 7 } else { 4 };
-            let value = base + bonus + if participants.island { 3 } else { 0 };
-            self.base.add_friendship(&mut self.persons, index, value);
+            self.base.add_friendship(&mut self.persons, index, base + bonus);
         }
-        for &index in &participants.social {
+        for &index in participants.staff_bond_targets() {
             self.add_staff_bond(index, 2)?;
         }
         Ok(participants.recipients(rng))
@@ -543,6 +672,138 @@ mod tests {
     }
 
     #[test]
+    fn positions_use_actual_roster_bounds_and_only_validate_active_rows() -> Result<()> {
+        let mut game = test_game()?;
+        let built = [10110, 10210, 10300, 10400, 10500, 10610];
+        set_bond(&mut game, 1, 80);
+        for count in [20, INLINE_PERSONS, INLINE_PERSONS + 1, 63, 64, 65, 300] {
+            game.add_project_members(count - game.persons.len());
+            game.reset_distribution();
+            let last = i32::try_from(count - 1)?;
+            game.base.distribution[0] = vec![-1, last, 1, last, 0];
+            game.base.distribution[1] = vec![1, last];
+            game.base.distribution[2] = vec![last + 1];
+            game.house = vec![1, count - 1, count - 2];
+
+            let speed = game.participants_at(&Action::Train(0), &built)?;
+            assert_eq!(speed.supports().collect::<Vec<_>>(), [(0, Some(0)), (1, Some(0))]);
+            assert_eq!((speed.outside_pj(), speed.inside_pj()), (1, 0));
+            let island = game.participants_at(&Action::IslandTrain, &built)?;
+            assert_eq!(island.supports().collect::<Vec<_>>(), [(0, Some(0)), (1, Some(1))]);
+            assert_eq!((island.outside_pj(), island.inside_pj()), (1, 1));
+            let err = game.participants_at(&Action::Train(2), &built).unwrap_err();
+            assert_eq!(err.to_string(), "训练人头下标越界");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn single_training_checks_every_index_before_card_ids() -> Result<()> {
+        let mut game = test_game()?;
+        game.reset_distribution();
+        game.persons[0].card_id = Some(0);
+        for count in [63, 64, 65, 300] {
+            game.add_project_members(count - game.persons.len());
+            game.base.distribution[0] = vec![0, -1, 0, i32::try_from(count)?];
+            let error = game.participants(&Action::Train(0)).unwrap_err();
+            assert_eq!(error.to_string(), "训练人头下标越界");
+            game.base.distribution[0].truncate(3);
+            let error = game.participants(&Action::Train(0)).unwrap_err();
+            assert_eq!(error.to_string(), "卡组与人头槽位不符");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn staff_bonds_keep_full_person_indices_in_a_full_row() -> Result<()> {
+        let mut game = test_game()?;
+        game.add_project_members(256 - game.persons.len());
+        for _ in 0..5 {
+            game.add_person(BasePerson::reporter());
+        }
+        game.reset_distribution();
+        game.base.distribution[0] = vec![260, 259, 258, 257, 256];
+        let members = game.participants(&Action::Train(0))?;
+        assert_eq!(members.staff_bond_targets(), [256, 257, 258, 259, 260]);
+        let mut rng = StdRng::seed_from_u64(19);
+        let before = rng.clone();
+        assert!(game.reward_participants(&members, &mut rng)?.is_empty());
+        assert_eq!(rng, before);
+        assert!(game.persons[256..].iter().all(|staff| staff.friendship == 2));
+        game.base.distribution[0].push(6);
+        let error = game.participants(&Action::Train(0)).err().context("未拒绝超员")?;
+        assert_eq!(error.to_string(), "第 1 格超过五人");
+        Ok(())
+    }
+
+    #[test]
+    fn six_marked_cards_keep_deck_order_and_hint_rng_after_merging_clones() -> Result<()> {
+        let fixture = test_game()?;
+        let mut game = IslandGame::newgame(
+            100101,
+            &[302424, 302464, 302484, 302564, 302604, 302644],
+            fixture.base.inherit.clone(),
+            &fixture.base.race_grades,
+            fixture.data.clone(),
+        )?;
+        game.reset_distribution();
+        game.base.distribution[0] = vec![4, 2, 0, 2];
+        game.base.distribution[1] = vec![3, 0];
+        game.house = vec![5, 1, 4];
+        for slot in 0..6 {
+            set_bond(&mut game, slot, 0);
+            game.persons[slot].is_hint = true;
+        }
+        let built = [10110, 10210, 10300, 10400, 10500, 10610];
+        let speed = game.participants_at(&Action::Train(0), &built)?;
+        assert_eq!(speed.support_mask(), 0b01_0101);
+        assert_eq!(speed.hint_candidates(), [0, 2, 4]);
+        for slot in [6, usize::MAX] {
+            assert!(!speed.has_support(slot));
+            assert!(!speed.is_shining(slot));
+        }
+        let members = game.participants_at(&Action::IslandTrain, &built)?;
+        assert_eq!(members.support_mask(), 0b11_1111);
+        assert_eq!(
+            members.supports().collect::<Vec<_>>(),
+            [
+                (0, Some(0)),
+                (1, None),
+                (2, Some(0)),
+                (3, Some(1)),
+                (4, Some(0)),
+                (5, None)
+            ]
+        );
+        let slots = [0usize, 1, 2, 3, 4, 5];
+        assert_eq!(members.hint_candidates(), slots);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut reference = rng.clone();
+        for _ in 0..32 {
+            let expected = *slots.choose(&mut reference).context("六卡灵感")?;
+            assert_eq!(members.recipients(&mut rng), [expected]);
+            assert_eq!(rng, reference);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_a_seventh_support_even_with_a_matching_person() -> Result<()> {
+        let mut game = test_game()?;
+        game.base.deck.push(game.base.deck[0].clone());
+        game.initialize_roster()?;
+        game.reset_distribution();
+        game.base.distribution[0] = vec![6];
+        let error = game.participants(&Action::Train(0)).err().context("未拒绝超编")?;
+        assert_eq!(error.to_string(), "无人岛支援卡槽超过六个");
+
+        game.persons[6].card_id = Some(0);
+        let error = game.participants(&Action::Train(0)).err().context("未拒绝卡号不符")?;
+        assert_eq!(error.to_string(), "卡组与人头槽位不符");
+        Ok(())
+    }
+
+    #[test]
     fn double_position_counts_once_on_the_island() -> Result<()> {
         let mut game = lineup([301604, 302604, 300624])?;
         set_bond(&mut game, 0, 60);
@@ -563,7 +824,7 @@ mod tests {
         game.base.distribution[1].clear();
         game.house = vec![0];
         let members = game.participants_at(&Action::IslandTrain, &built)?;
-        assert_eq!((members.outside_supports(), members.inside_supports()), (2, 0));
+        assert_eq!(members.support_counts(), (2, 0));
         Ok(())
     }
 
@@ -580,7 +841,7 @@ mod tests {
             game.persons[slot].is_hint = true;
             game.persons[4].is_hint = true;
             let people = game.participants(&Action::Train(0))?;
-            assert_eq!(people.hints(), [4]);
+            assert_eq!(people.hint_candidates(), [4]);
             assert_eq!(game.reward_participants(&people, &mut rng)?, [4]);
             let bonus = if slot == 0 { 3 } else { 1 };
             for index in 0..6 {
@@ -778,21 +1039,63 @@ mod tests {
         game.persons[3].is_hint = true;
         let mut states = [10110, 10210, 10300, 10400, 10500, 10610];
         game.seat_house(&states, &mut rng)?;
-        let members = game.participants_at(&Action::IslandTrain, &states)?;
-        assert_eq!((members.outside_supports(), members.inside_supports()), (3, 3));
+        let setup = game.training_setup(&Action::IslandTrain, 3101, &states)?;
+        assert_eq!(setup.facility, game.data.effects(&states, 3101, 2)?);
+        let members = setup.participants;
+        assert_eq!(members.support_counts(), (3, 3));
         assert_eq!((members.outside_pj(), members.inside_pj(), members.count()), (2, 2, 10));
         assert_eq!((members.shining_count(), members.shining_facilities()), (3, 2));
         assert!(members.is_shining(1));
-        assert_eq!(members.hints(), [3]);
+        assert_eq!(members.hint_candidates(), [3]);
+        let before = rng.clone();
         assert_eq!(members.recipients(&mut rng), [3]);
+        assert_eq!(rng, before);
         assert_eq!(game.participants_at(&Action::Train(0), &states)?.count(), 4);
         states[0] = 10100;
         states[1] = 10200;
         game.seat_house(&states, &mut rng)?;
-        let members = game.participants_at(&Action::IslandTrain, &states)?;
-        assert_eq!((members.count(), members.inside_supports()), (5, 5));
+        let setup = game.training_setup(&Action::IslandTrain, 3101, &states)?;
+        assert_eq!(setup.facility, game.data.effects(&states, 3101, 0)?);
+        let members = setup.participants;
+        assert_eq!((members.count(), members.support_counts().1), (5, 5));
         game.seat_house(&Facilities::INITIAL, &mut rng)?;
         assert!(game.house.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_and_camp_effects_match_the_command_even_with_friendship() -> Result<()> {
+        let mut game = test_game()?;
+        let states = [10152, 10241, 10342, 10431, 10510, 10630];
+        game.reset_distribution();
+        game.base.distribution[0] = vec![0, 4];
+        for slot in [0, 4] {
+            set_bond(&mut game, slot, 80);
+            game.persons[slot].is_hint = false;
+        }
+        for (day, command) in [(56, 101), (61, 3601)] {
+            game.base.turn = day - 1;
+            let setup = game.training_setup(&Action::Train(0), command, &states)?;
+            assert_eq!(setup.participants.shining_facilities(), 1);
+            assert_eq!(setup.facility, game.data.effects(&states, command, 1)?);
+            assert_eq!(setup.participants.all_hints(), command == 3601);
+            let expected: &[usize] = if command == 3601 { &[0, 4] } else { &[] };
+            assert_eq!(setup.participants.hint_candidates(), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn island_checks_facilities_before_house_seats() -> Result<()> {
+        let mut game = test_game()?;
+        game.house = vec![game.persons.len()];
+        let mut states = [10110, 10210, 10300, 10400, 10500, 10610];
+        states.swap(0, 1);
+        let error = game.participants_at(&Action::IslandTrain, &states).unwrap_err();
+        assert_eq!(error.to_string(), "第 1 项训练的设施状态 10210 无效");
+        states.swap(0, 1);
+        let error = game.participants_at(&Action::IslandTrain, &states).unwrap_err();
+        assert_eq!(error.to_string(), "海之家人头下标越界");
         Ok(())
     }
 
@@ -810,7 +1113,7 @@ mod tests {
             }
             for action in [Action::Train(0), Action::IslandTrain] {
                 let members = game.participants_at(&action, &states)?;
-                assert_eq!(members.hints(), marked);
+                assert_eq!(members.hint_candidates(), marked);
                 let claimed = members.recipients(&mut rng);
                 assert_eq!(claimed.len(), 1);
                 assert!(marked.contains(&claimed[0]));
@@ -822,10 +1125,12 @@ mod tests {
         for day in [61, 77] {
             game.base.turn = day - 1;
             let speed = game.participants_at(&Action::Train(0), &states)?;
-            assert_eq!(speed.hints(), [0, 1]);
+            assert_eq!(speed.hint_candidates(), [0, 1]);
+            let before = rng.clone();
             assert_eq!(speed.recipients(&mut rng), [0, 1]);
+            assert_eq!(rng, before);
             let power = game.participants_at(&Action::Train(2), &states)?;
-            assert_eq!(power.hints(), [2, 3]);
+            assert_eq!(power.hint_candidates(), [2, 3]);
             assert_eq!(power.recipients(&mut rng).len(), 1);
         }
         Ok(())
@@ -890,7 +1195,7 @@ mod tests {
         let members = game.participants_at(&Action::IslandTrain, &states)?;
         let actual = game.reward_participants(&members, &mut rng)?;
         assert_eq!(actual.len(), 1);
-        assert!(members.hints().contains(&actual[0]));
+        assert!(members.hint_candidates().contains(&actual[0]));
         for (slot, delta) in [13, 19, 19, 12, 12, 12].into_iter().enumerate() {
             assert_eq!(game.persons[slot].friendship, before[slot] + delta);
             assert_eq!(game.base.deck[slot].friendship, game.persons[slot].friendship);

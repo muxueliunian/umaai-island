@@ -1,0 +1,858 @@
+{
+  "conditions": {
+    "server": "jp",
+    "rayon_threads": 24,
+    "game_threads": 1,
+    "darc": false,
+    "first_seed": 1,
+    "last_seed": 50,
+    "plan_coarse_keep": 24,
+    "plan_coarse_n": 16,
+    "search_n": [
+      32,
+      64,
+      128,
+      256
+    ],
+    "aggregate": "mean_of_four_decks_within_each_seed",
+    "timing": "unprobed",
+    "counts": "fixed_root_sample_only"
+  },
+  "profiles": [
+    {
+      "profile": "default_tucker",
+      "n": 32,
+      "runs": 50,
+      "mean": 53377.2,
+      "score_se": 268.13694795224114,
+      "ms": 923.19192,
+      "p50_ms": 917.69645,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 4492.6,
+        "se": 298.01266101031507,
+        "z": 15.075198432070973,
+        "wins": 49,
+        "ties": 0,
+        "losses": 1
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      }
+    },
+    {
+      "profile": "no_tucker",
+      "n": 32,
+      "runs": 50,
+      "mean": 48427.3,
+      "score_se": 230.9138972846452,
+      "ms": 907.07501,
+      "p50_ms": 897.1320499999999,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 4594.12,
+        "se": 245.68170986718835,
+        "z": 18.69947910442136,
+        "wins": 49,
+        "ties": 0,
+        "losses": 1
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      }
+    },
+    {
+      "profile": "low_lb",
+      "n": 32,
+      "runs": 50,
+      "mean": 42731.32,
+      "score_se": 209.15722323805377,
+      "ms": 1194.271054,
+      "p50_ms": 969.7973,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5415.66,
+        "se": 235.73556200080787,
+        "z": 22.973453619108348,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      }
+    },
+    {
+      "profile": "tight_race",
+      "n": 32,
+      "runs": 50,
+      "mean": 54321.96,
+      "score_se": 240.24089604106177,
+      "ms": 1141.636842,
+      "p50_ms": 975.7185,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 4401.6,
+        "se": 266.7978444364166,
+        "z": 16.4978844161876,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      }
+    },
+    {
+      "profile": "default_tucker",
+      "n": 64,
+      "runs": 50,
+      "mean": 54074.94,
+      "score_se": 248.2528260479955,
+      "ms": 2329.0796760000003,
+      "p50_ms": 1814.62055,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5190.34,
+        "se": 258.54938123843095,
+        "z": 20.074849822260973,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 697.74,
+        "se": 187.93534018325536,
+        "z": 3.7126598931293877,
+        "wins": 35,
+        "ties": 1,
+        "losses": 14
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 697.74,
+        "se": 187.93534018325536,
+        "z": 3.7126598931293877,
+        "wins": 35,
+        "ties": 1,
+        "losses": 14
+      }
+    },
+    {
+      "profile": "no_tucker",
+      "n": 64,
+      "runs": 50,
+      "mean": 49425.6,
+      "score_se": 254.61857187341448,
+      "ms": 2798.213616,
+      "p50_ms": 2957.2112500000003,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5592.42,
+        "se": 232.0485190116718,
+        "z": 24.100218453532587,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 998.3,
+        "se": 216.50810089948607,
+        "z": 4.6109129212835365,
+        "wins": 37,
+        "ties": 0,
+        "losses": 13
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 998.3,
+        "se": 216.50810089948607,
+        "z": 4.6109129212835365,
+        "wins": 37,
+        "ties": 0,
+        "losses": 13
+      }
+    },
+    {
+      "profile": "low_lb",
+      "n": 64,
+      "runs": 50,
+      "mean": 43570.88,
+      "score_se": 238.02792434365125,
+      "ms": 3276.0553720000007,
+      "p50_ms": 3399.23635,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6255.22,
+        "se": 224.06771988369397,
+        "z": 27.916649498851843,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 839.56,
+        "se": 165.58006919398758,
+        "z": 5.070417013876241,
+        "wins": 35,
+        "ties": 0,
+        "losses": 15
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 839.56,
+        "se": 165.58006919398758,
+        "z": 5.070417013876241,
+        "wins": 35,
+        "ties": 0,
+        "losses": 15
+      }
+    },
+    {
+      "profile": "tight_race",
+      "n": 64,
+      "runs": 50,
+      "mean": 54847.16,
+      "score_se": 235.1508302067819,
+      "ms": 2129.9450859999997,
+      "p50_ms": 1857.60365,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 4926.8,
+        "se": 301.4897920226778,
+        "z": 16.34151513703459,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 525.2,
+        "se": 208.41085599833607,
+        "z": 2.520022277554453,
+        "wins": 32,
+        "ties": 0,
+        "losses": 18
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 525.2,
+        "se": 208.41085599833607,
+        "z": 2.520022277554453,
+        "wins": 32,
+        "ties": 0,
+        "losses": 18
+      }
+    },
+    {
+      "profile": "default_tucker",
+      "n": 128,
+      "runs": 50,
+      "mean": 54866.46,
+      "score_se": 244.16865066454974,
+      "ms": 3612.4871959999996,
+      "p50_ms": 3232.80885,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5981.86,
+        "se": 280.02577433850183,
+        "z": 21.361819332991058,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1489.26,
+        "se": 212.26601487140553,
+        "z": 7.0160077245630665,
+        "wins": 40,
+        "ties": 0,
+        "losses": 10
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 791.52,
+        "se": 214.55514155420963,
+        "z": 3.6891215669143684,
+        "wins": 36,
+        "ties": 0,
+        "losses": 14
+      }
+    },
+    {
+      "profile": "no_tucker",
+      "n": 128,
+      "runs": 50,
+      "mean": 49966.66,
+      "score_se": 251.84840210097886,
+      "ms": 2863.2340860000004,
+      "p50_ms": 2763.5323,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6133.48,
+        "se": 259.8111672828902,
+        "z": 23.60745330596849,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1539.36,
+        "se": 176.03133246147763,
+        "z": 8.744806839071508,
+        "wins": 46,
+        "ties": 0,
+        "losses": 4
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 541.06,
+        "se": 201.05880632292633,
+        "z": 2.6910534778117996,
+        "wins": 31,
+        "ties": 0,
+        "losses": 19
+      }
+    },
+    {
+      "profile": "low_lb",
+      "n": 128,
+      "runs": 50,
+      "mean": 44067.88,
+      "score_se": 173.0865317152796,
+      "ms": 2707.674494,
+      "p50_ms": 2683.0171,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6752.22,
+        "se": 255.7781808281447,
+        "z": 26.398733379594884,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1336.56,
+        "se": 184.63283180299172,
+        "z": 7.239015872464904,
+        "wins": 43,
+        "ties": 0,
+        "losses": 7
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 497.0,
+        "se": 205.18127773920767,
+        "z": 2.4222482941728423,
+        "wins": 33,
+        "ties": 0,
+        "losses": 17
+      }
+    },
+    {
+      "profile": "tight_race",
+      "n": 128,
+      "runs": 50,
+      "mean": 55548.2,
+      "score_se": 221.86254799781244,
+      "ms": 3178.7443839999996,
+      "p50_ms": 3170.7302,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5627.84,
+        "se": 313.3779114677969,
+        "z": 17.958636502618738,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1226.24,
+        "se": 226.4913343569142,
+        "z": 5.414070271084374,
+        "wins": 40,
+        "ties": 0,
+        "losses": 10
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 701.04,
+        "se": 199.33710952216865,
+        "z": 3.5168564532738746,
+        "wins": 33,
+        "ties": 0,
+        "losses": 17
+      }
+    },
+    {
+      "profile": "default_tucker",
+      "n": 256,
+      "runs": 50,
+      "mean": 54944.3,
+      "score_se": 234.9431285938565,
+      "ms": 5945.0895420000015,
+      "p50_ms": 5393.7927,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6059.7,
+        "se": 257.07073313921734,
+        "z": 23.572111558566075,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1567.1,
+        "se": 204.3726313599245,
+        "z": 7.667856452071367,
+        "wins": 44,
+        "ties": 0,
+        "losses": 6
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 77.84,
+        "se": 185.25686384045258,
+        "z": 0.42017336570610186,
+        "wins": 29,
+        "ties": 0,
+        "losses": 21
+      }
+    },
+    {
+      "profile": "no_tucker",
+      "n": 256,
+      "runs": 50,
+      "mean": 50523.28,
+      "score_se": 180.09059180629856,
+      "ms": 4551.619164,
+      "p50_ms": 4565.99675,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6690.1,
+        "se": 207.26028641910784,
+        "z": 32.27873566898257,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 2095.98,
+        "se": 177.46388305160883,
+        "z": 11.810741227782453,
+        "wins": 48,
+        "ties": 0,
+        "losses": 2
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 556.62,
+        "se": 179.71498952848782,
+        "z": 3.097237472847341,
+        "wins": 33,
+        "ties": 0,
+        "losses": 17
+      }
+    },
+    {
+      "profile": "low_lb",
+      "n": 256,
+      "runs": 50,
+      "mean": 44473.7,
+      "score_se": 186.38926405536895,
+      "ms": 4758.434722,
+      "p50_ms": 4706.1858,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 7158.04,
+        "se": 194.7351481539237,
+        "z": 36.757822446834815,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1742.38,
+        "se": 173.21875255507032,
+        "z": 10.05884163405493,
+        "wins": 48,
+        "ties": 0,
+        "losses": 2
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 405.82,
+        "se": 146.02218084236102,
+        "z": 2.7791668201292308,
+        "wins": 30,
+        "ties": 0,
+        "losses": 20
+      }
+    },
+    {
+      "profile": "tight_race",
+      "n": 256,
+      "runs": 50,
+      "mean": 55802.82,
+      "score_se": 183.234375818602,
+      "ms": 5337.162642000001,
+      "p50_ms": 5267.927100000001,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5882.46,
+        "se": 274.04049039423023,
+        "z": 21.465660025412987,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1480.86,
+        "se": 207.37563868103538,
+        "z": 7.140954498892282,
+        "wins": 41,
+        "ties": 0,
+        "losses": 9
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 254.62,
+        "se": 173.05823460114604,
+        "z": 1.4712966452410225,
+        "wins": 29,
+        "ties": 1,
+        "losses": 20
+      }
+    }
+  ],
+  "overall": [
+    {
+      "n": 32,
+      "mean": 49714.445,
+      "ms": 1041.5437065,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 4725.995,
+        "se": 157.01281347848197,
+        "z": 30.09942243119973,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 0.0,
+        "se": 0.0,
+        "z": null,
+        "wins": 0,
+        "ties": 50,
+        "losses": 0
+      }
+    },
+    {
+      "n": 64,
+      "mean": 50479.645,
+      "ms": 2633.3234375,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 5491.195,
+        "se": 147.5768356238712,
+        "z": 37.20905775480508,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 765.2,
+        "se": 90.11039403001686,
+        "z": 8.49180616994198,
+        "wins": 45,
+        "ties": 0,
+        "losses": 5
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 765.2,
+        "se": 90.11039403001686,
+        "z": 8.49180616994198,
+        "wins": 45,
+        "ties": 0,
+        "losses": 5
+      }
+    },
+    {
+      "n": 128,
+      "mean": 51112.3,
+      "ms": 3090.5350399999998,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6123.85,
+        "se": 164.92252494639376,
+        "z": 37.13167744667073,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1397.855,
+        "se": 107.76043301211804,
+        "z": 12.971876234413482,
+        "wins": 48,
+        "ties": 0,
+        "losses": 2
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 632.655,
+        "se": 96.53423572938847,
+        "z": 6.55368528294462,
+        "wins": 43,
+        "ties": 0,
+        "losses": 7
+      }
+    },
+    {
+      "n": 256,
+      "mean": 51436.025,
+      "ms": 5148.076517500001,
+      "failed": 0,
+      "island": {
+        "pairs": 50,
+        "delta": 6447.575,
+        "se": 132.8743067349972,
+        "z": 48.523865587189555,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "vs32": {
+        "pairs": 50,
+        "delta": 1721.58,
+        "se": 107.65198260684134,
+        "z": 15.992088193000846,
+        "wins": 50,
+        "ties": 0,
+        "losses": 0
+      },
+      "previous": {
+        "pairs": 50,
+        "delta": 323.725,
+        "se": 84.85876118286076,
+        "z": 3.8148683234063516,
+        "wins": 32,
+        "ties": 0,
+        "losses": 18
+      }
+    }
+  ],
+  "early_stop_sample": {
+    "source": "profiling.json#fixed_profile_ab.roots",
+    "profile": "default_tucker",
+    "seed": 1,
+    "scope": "Four fixed roots per N only. No rollout measurements for the 800 timed games.",
+    "aggregation": "Coarse and fine combined. For each N, saving_rate = 1 - sum(actual) / sum(budget) across four roots.",
+    "roots": [
+      {
+        "n": 128,
+        "turn": 3,
+        "stage": "plan",
+        "actual": 3776,
+        "budget": 3840,
+        "candidates": 72,
+        "eliminated": 1,
+        "saving_rate": 0.016666666666666666
+      },
+      {
+        "n": 128,
+        "turn": 24,
+        "stage": "plan",
+        "actual": 2432,
+        "budget": 3840,
+        "candidates": 72,
+        "eliminated": 22,
+        "saving_rate": 0.36666666666666664
+      },
+      {
+        "n": 128,
+        "turn": 32,
+        "stage": "train",
+        "actual": 1024,
+        "budget": 1152,
+        "candidates": 9,
+        "eliminated": 2,
+        "saving_rate": 0.1111111111111111
+      },
+      {
+        "n": 128,
+        "turn": 65,
+        "stage": "train",
+        "actual": 576,
+        "budget": 1152,
+        "candidates": 9,
+        "eliminated": 8,
+        "saving_rate": 0.5
+      },
+      {
+        "n": 256,
+        "turn": 3,
+        "stage": "plan",
+        "actual": 6208,
+        "budget": 6912,
+        "candidates": 72,
+        "eliminated": 5,
+        "saving_rate": 0.10185185185185185
+      },
+      {
+        "n": 256,
+        "turn": 24,
+        "stage": "plan",
+        "actual": 2688,
+        "budget": 6912,
+        "candidates": 72,
+        "eliminated": 22,
+        "saving_rate": 0.6111111111111112
+      },
+      {
+        "n": 256,
+        "turn": 32,
+        "stage": "train",
+        "actual": 1536,
+        "budget": 2304,
+        "candidates": 9,
+        "eliminated": 5,
+        "saving_rate": 0.3333333333333333
+      },
+      {
+        "n": 256,
+        "turn": 65,
+        "stage": "train",
+        "actual": 576,
+        "budget": 2304,
+        "candidates": 9,
+        "eliminated": 8,
+        "saving_rate": 0.75
+      }
+    ],
+    "weighted_by_budget": [
+      {
+        "n": 128,
+        "root_count": 4,
+        "actual": 7808,
+        "budget": 9984,
+        "candidates": 162,
+        "eliminated": 33,
+        "saving_rate": 0.21794871794871795
+      },
+      {
+        "n": 256,
+        "root_count": 4,
+        "actual": 11008,
+        "budget": 18432,
+        "candidates": 162,
+        "eliminated": 40,
+        "saving_rate": 0.4027777777777778
+      }
+    ]
+  }
+}

@@ -40,6 +40,7 @@ island-launcher  版本查询，尚未配置发布渠道
 | 终端、人工核对 | [main.rs](crates/island-cli/src/main.rs)、[manual.rs](crates/island-cli/src/manual.rs) |
 | 整局集成测试 | [默认、无塔克、指定和轮换卡组](crates/island-core/tests/forward.rs) |
 | 多卡组基准和配对 | [bench](crates/island-tools/src/bench.rs)、[统计](crates/island-tools/src/report.rs)、[归档规则](benchmark/README.md) |
+| [性能剖面](docs/perf_profiling.md) | [固定根](crates/island-tools/src/profile/mod.rs)、[阶段计时](crates/island-tools/src/profile/stages.rs)、[根搜索](crates/island-tools/src/profile/root.rs)、[搜索观测](crates/island-core/src/search/observation.rs)、[分配计数](crates/island-tools/src/profile/allocs.rs) |
 | 只读实录校验 | [协议](docs/capture_schema.md)、[audit-capture](crates/island-tools/src/audit.rs)、[面板复算](crates/island-core/src/game/training/panel.rs) |
 | 二期建设清单对照 | [配对计算](crates/island-sim/src/bench.rs)、[命令行](crates/island-sim/src/bin/compare-plans.rs) |
 
@@ -55,6 +56,7 @@ search  → trainer, value, game
 ```
 
 - `game` 提供不含资产引用的 `Copy` 快照 `EvalState`。建设两节点的设施状态及余额由 `plan_preview` 计算，评价溢出回复由 `review_recovery` 查询。预览、估值和基策均只读，不消耗随机数。
+- [训练计算](crates/island-core/src/game/training/mod.rs)在游戏层生成内部结果 `Training`。成功分支记录五维原值与技能 Pt 增量、体力变化和发展 Pt，失败分支记录失败率与失败时的体力变化。[估值](crates/island-core/src/value/mod.rs)按概率加权，行动结算只应用实际分支。公开的 `IslandGame::training_preview` 先检查准入，再从同一计算结果换算上下层展示值并收集灵感槽位。
 - `IslandValue` 以评分为单位估计局面、动作和事件选项。结合五维边际、技能 Pt、灵感、体力、干劲、牵绊、失败风险、设施、发展 Pt 和岛训券。非递归的 `IslandTrainer` 比较合法候选，平分保留原顺序。T65–72 的库存估值与基策共用截至 T72 的后续非目标赛日数。若余券超过该天数且能用券，基策直接选岛训练。
 - 主局在 `Plan` 按前半与满额节点的两组六项设施状态生成等价代表，保留路线差异。只对推演分支在 `fork_for_rollout` 时开启 `rollout_fast_plan`，后续规划由 `BuildPlan::greedy` 直接构造一份代表，不走 DFS。[规划偏好](crates/island-core/src/config/policy.rs)由五维权重、卡组各擅长人数和灵感权重构成，供游戏层和估值层共用。贪心在六槽内按设施增益除以（100 + 升级费用）选取可负担的边，最后还原两节点的等价代表。根动作与主局都调用 `apply_decision`。
 - `IslandSearchTrainer` 在整局的多候选行动和规划点执行并行、严格的 RACE，单候选直取，事件交给基策。仅当规划候选超过 K 时，先按估值保留至多 2K，再用小预算 RACE 按均值保留 K 个，恢复原序后精搜并映射回原下标。[默认配置](data/island_config.toml)取 K=24，粗筛预算 16，精搜预算 32。CLI 预算为零时直接跑基策。
@@ -96,6 +98,9 @@ search  → trainer, value, game
 ## 离线工具
 
 - `bench` 通过 `std::thread::scope` 在每档内并发跑局，各局用同一个种子值分别初始化规则流与决策流，按种子排序后汇总。搜索默认一次跑一局，保留局内并行。`compare` 校验档位、衣装与有序卡组后按种子逐局相减，`--common-seeds` 在每档内取交集。
+- 普通 `bench` 只计整局墙钟。[阶段推进](crates/island-core/src/game/traits.rs)用空观察者执行 `stage_body`，`profile-stages` 用[计时观察者](crates/island-core/src/game/stage.rs)调用同一实现。阶段内训练员借用候选切片，公开的 `Game::list_actions` 返回自有列表。
+- `profile-root` 沿基策推进，按游戏回合和阶段同时定位决策根，在原动作表上重置决策流并重放选择。`bench --search-stats` 沿整局搜索轨迹按局汇总。两者按需启用 RACE 探针，均要求关闭 D-ARC。
+- 仅在 [island-tools](crates/island-tools/Cargo.toml) 启用 `profile-allocs` 特性时安装全进程计数分配器。该构建的所有子命令都承担计数开销。普通版计时与分配检查分开运行，见[复现说明](docs/perf_profiling.md)。
 - `audit-capture` 按服别和可选的局级 `card_levels` 建局，台服先调用 `use_taiwan_training()`。`panel_preview` 在临时副本上读取行动前条件，复用训练计算。`race_fans_preview` 复用报名时的名次与粉丝估算，跳过资格检查。实测与预测只在统计时比较，不推进主局。
 
 ## 引擎与剧本约束

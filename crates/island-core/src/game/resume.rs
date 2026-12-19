@@ -9,7 +9,7 @@ use umaai_core::gamedata::{EventChoice, EventData};
 use umasim::game::{Game, Trainer};
 use umasim::search::FlatSearchGame;
 
-use super::{Action, BuildPlan, IslandGame, Stage};
+use super::{Action, BuildPlan, IslandGame, Stage, StageOperation};
 use crate::config::SCENARIO_CONFIG_FILE;
 use crate::{IslandConfig, IslandData, IslandTrainer, build_game, testing};
 
@@ -34,6 +34,7 @@ struct MatchingPlans(IslandTrainer);
 
 impl Trainer<IslandGame> for MatchingPlans {
     fn select_action(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<usize> {
+        assert_eq!(actions, game.list_actions()?.as_slice());
         if game.stage != Stage::Plan {
             return self.0.select_action(game, actions, rng);
         }
@@ -164,6 +165,40 @@ fn resumed_roots_match_every_stage_through_turn_78() -> Result<()> {
     assert_eq!(submissions, [(3, 2), (12, 12), (24, 24), (36, 36), (48, 48)]);
     assert_eq!(reviews, [(12, 1), (24, 2), (36, 3), (48, 4), (60, 5)]);
     assert_eq!((actions_taken, game.turn() + 1, game.stage), (78, 78, Stage::End));
+    Ok(())
+}
+
+#[test]
+fn greedy_plan_still_checks_the_trainers_selection() -> Result<()> {
+    struct Outside;
+    impl Trainer<IslandGame> for Outside {
+        fn select_action(&self, game: &IslandGame, actions: &[Action], _: &mut StdRng) -> Result<usize> {
+            assert!(matches!(actions, [Action::Plan(_)]));
+            assert_eq!(actions, game.list_actions()?.as_slice());
+            Ok(actions.len())
+        }
+
+        fn select_choice(&self, _: &IslandGame, _: &[Vec<EventChoice>], _: &mut StdRng) -> Result<usize> {
+            Ok(0)
+        }
+    }
+
+    let (mut game, trainer, mut decision) = start()?;
+    while game.stage != Stage::Plan {
+        game.run_stage(&trainer, &mut decision)?;
+        assert!(game.next());
+    }
+    let mut branch = game.fork_for_rollout(42);
+    let before = branch.clone();
+    let initial = decision.clone();
+    let mut operations = Vec::new();
+    let error = branch
+        .profile_stage(&Outside, &mut decision, |op, _| operations.push(op))
+        .unwrap_err();
+    assert!(error.to_string().contains("训练员返回的动作下标越界"));
+    assert_eq!(operations, [StageOperation::ListActions, StageOperation::SelectAction]);
+    assert_eq!(branch, before);
+    assert_eq!(decision, initial);
     Ok(())
 }
 

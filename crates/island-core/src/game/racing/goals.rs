@@ -89,5 +89,37 @@ pub(super) fn deadline(taiwan: bool, uma: u32, day: u8) -> Result<Option<Deadlin
     Ok(route(taiwan, uma, day)?.deadlines.get(&day).copied())
 }
 
+/// 读取截至下一场固定目标赛的粉丝要求，包含目标日的限期。同日多场取最低报名门槛。
+pub(super) fn fan_requirement(
+    taiwan: bool,
+    uma: u32,
+    today: u8,
+    program_minimum: impl Fn(u32) -> Result<u32>,
+) -> Result<u32> {
+    if today > 72 {
+        return Ok(0);
+    }
+    let career = route(taiwan, uma, today)?;
+    let next = career
+        .targets
+        .range(today..=72)
+        .find(|(_, targets)| targets.iter().any(|t| t.determine_race == 0));
+    let end = next.map_or(72, |(&day, _)| day);
+    let mut required = 0;
+    for (_, deadline) in career.deadlines.range(today..=end) {
+        if let Deadline::Fans(count) = *deadline {
+            required = required.max(count);
+        }
+    }
+    if let Some((_, targets)) = next {
+        let mut minimum = u32::MAX;
+        for target in targets.iter().filter(|t| t.determine_race == 0) {
+            minimum = minimum.min(program_minimum(target.program)?);
+        }
+        required = required.max(minimum);
+    }
+    Ok(required)
+}
+
 #[cfg(test)]
 mod tests;

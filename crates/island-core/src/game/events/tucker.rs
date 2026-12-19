@@ -44,7 +44,7 @@ fn draw_repeat(repeat: u8, great: u8, mut draw: impl FnMut() -> u8) -> TuckerRep
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Specialty {
     // 仅在实际与塔克同训时按卡组槽位记录，不能用岛训练的全队牵绊名单代替。
-    shared: Vec<u8>,
+    shared: Option<[u8; 6]>,
     event: u8,
 }
 
@@ -207,17 +207,18 @@ impl IslandGame {
         }
         let slot = self.tucker_slot()?;
         let mut present = false;
-        let mut shared = vec![0; self.base.deck.len()];
+        let mut shared = [0; 6];
         let bonus = Tucker::shared_bonus(&self.base.deck[slot], self.card_unlocked(slot))?;
+        let slots = shared.get_mut(..self.base.deck.len()).context("同训卡槽越界")?;
         for i in partners {
             present |= i == slot;
             if self.persons.get(i).context("同训人头越界")?.person_type == PersonType::Card {
-                *shared.get_mut(i).context("同训卡槽越界")? = bonus;
+                *slots.get_mut(i).context("同训卡槽越界")? = bonus;
             }
         }
         if present {
             ensure!(self.tucker.queued.is_none(), "塔克训练后事件重复登记");
-            self.tucker.next.shared = shared;
+            self.tucker.next.shared = Some(shared);
             self.tucker.queued = Some(slot);
         }
         Ok(())
@@ -341,7 +342,8 @@ impl IslandGame {
             return 10_000;
         }
         let bonus = &self.tucker.active;
-        let shared = u32::from(bonus.shared.get(slot).copied().unwrap_or_default());
+        let shared = bonus.shared.as_ref().and_then(|slots| slots.get(slot));
+        let shared = u32::from(shared.copied().unwrap_or_default());
         let event = u32::from(bonus.event);
         if self.rules.multiply_specialty {
             (100 + shared) * (100 + event)
@@ -368,7 +370,7 @@ impl IslandGame {
         let (_, outing) = self.next_outing(self.day()?)?;
         let mut value = self.scaled_tucker_reward(&outing.reward);
         if let Some((rarity, levels)) = outing.hint() {
-            value.hint_level = i32::from(super::hints::capped_gain(self.hints.level(20365, rarity), levels));
+            value.hint_level = i32::from(self.hints.gain(20365, rarity, levels));
         }
         if outing.development.is_some() {
             value.status_pt[5] += 3;

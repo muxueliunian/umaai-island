@@ -4,6 +4,7 @@
 //! 阶段机、人头与剧本资产。游戏契约集中在 [`traits`]，搜索适配由搜索模块负责。
 
 pub mod action;
+mod bounded;
 mod commands;
 mod construction;
 mod events;
@@ -31,6 +32,7 @@ use umasim::game::base::{BaseGame, BasePerson, RuleStreams};
 use umasim::game::{Game, InheritInfo, Trainer};
 
 pub use action::Action;
+pub(crate) use commands::Admission;
 pub use commands::HomeCommands;
 use construction::Construction;
 pub(crate) use construction::PlanPreview;
@@ -42,8 +44,9 @@ pub(crate) use racing::test_race_panel;
 pub use racing::{Aptitudes, CareerFailure, RaceGoal, RaceProgram, RaceRecord};
 pub(crate) use rewards::apply_layer;
 use roster::Participants;
-pub use stage::Stage;
+pub use stage::{Stage, StageOperation};
 pub use training::{PanelContext, PanelInput, PanelSeat, TrainingPreview};
+pub(crate) use training::{Training, TrainingFailure};
 
 use crate::IslandConfig;
 use crate::config::{EventRules, PlanningWeights};
@@ -449,14 +452,22 @@ impl IslandGame {
     }
 
     /// 主循环与搜索分支共用同一套阶段结算。
-    fn stage_body<T: Trainer<Self>>(&mut self, trainer: &T, decision: &mut StdRng) -> Result<()> {
+    fn stage_body<T: Trainer<Self>>(
+        &mut self,
+        trainer: &T,
+        decision: &mut StdRng,
+        observer: &mut impl stage::Observer,
+    ) -> Result<()> {
+        ensure!(self.strategy.is_some(), "策略流缺失：应先调用 set_rule_master");
         let day = self.day()?;
         match self.stage {
             Stage::Begin if self.outcome == TurnOutcome::Pending => self.with_rule_streams(|game, streams| {
                 game.before_panel(day, &mut streams.event)?;
                 game.prepare_roster(&mut streams.turn_fixed)?;
                 for event in game.generate_events(&mut streams.event) {
-                    game.run_event(&event, trainer, decision, &mut streams.event)?;
+                    observer.observe(StageOperation::Event, || {
+                        game.run_event(&event, trainer, decision, &mut streams.event)
+                    })?;
                 }
                 game.outcome = TurnOutcome::Ready;
                 Ok(())
@@ -464,7 +475,9 @@ impl IslandGame {
             Stage::End if self.outcome != TurnOutcome::Settled => self.with_rule_streams(|game, streams| {
                 game.end_events(day, &mut streams.event)?;
                 for event in std::mem::take(&mut game.base.unresolved_events) {
-                    game.run_event(&event, trainer, decision, &mut streams.event)?;
+                    observer.observe(StageOperation::Event, || {
+                        game.run_event(&event, trainer, decision, &mut streams.event)
+                    })?;
                 }
                 game.outcome = TurnOutcome::Settled;
                 Ok(())
@@ -482,10 +495,13 @@ impl IslandGame {
                 {
                     return self.record_missed_target(day);
                 }
-                let actions = self.list_actions()?;
-                let selection = trainer.select_action(self, &actions, decision)?;
+                let candidates = observer.observe(StageOperation::ListActions, || self.decision_actions())?;
+                let actions = candidates.as_slice();
+                let selection = observer.observe(StageOperation::SelectAction, || {
+                    trainer.select_action(self, actions, decision)
+                })?;
                 let action = actions.get(selection).context("训练员返回的动作下标越界")?;
-                self.apply_decision(action)
+                observer.observe(StageOperation::ApplyDecision, || self.apply_decision(action))
             }
             Stage::CheckPoint => self.checkpoint(day),
         }

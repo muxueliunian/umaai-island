@@ -147,6 +147,11 @@ fn same_day_targets_have_distinct_entry_and_placement_requirements() -> Result<(
     assert!(game.set_target_race_grade(44, 1).is_err());
     assert_eq!(game, before);
 
+    // 两场均可报名时沿用目标顺序，不按节目编号排序。
+    game.set_fan_count(44, 20_000)?;
+    assert_eq!(game.target_programs()?, [(168, 3), (76, 2)]);
+    assert_eq!(game.prepare_entry(44, &Action::TargetRace)?.program.id, 168);
+
     for (id, other, max_rank, fans) in [(168, 76, 3, 7500), (76, 168, 2, 20_000)] {
         let mut branch = game.clone();
         branch.set_target_branch(44, Some(id))?;
@@ -393,6 +398,23 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
 }
 
 #[test]
+fn optional_entry_prefers_grade_then_id_without_reordering_the_list() -> Result<()> {
+    let mut game = panel(100101, 24)?;
+    game.set_fan_count(24, 1_000)?;
+    game.set_race_filter(24, 1)?;
+    game.set_race_entries(24, &[1107, 652, 625])?;
+    assert_eq!(optional_ids(&game)?, [625, 652, 1107]);
+    assert_eq!(game.prepare_entry(24, &Action::Race)?.program.id, 625);
+
+    game.set_race_entries(24, &[1107, 652])?;
+    let before = game.clone();
+    assert_eq!(optional_ids(&game)?, [652, 1107]);
+    assert_eq!(game.prepare_entry(24, &Action::Race)?.program.id, 1107);
+    assert_eq!(game, before);
+    Ok(())
+}
+
+#[test]
 fn optional_entry_accepts_missing_offers_and_fans_but_respects_known_constraints() -> Result<()> {
     let mut game = panel(109001, 20)?;
     assert_eq!(game.view().fans, Some(0));
@@ -516,6 +538,54 @@ fn fan_shortfall_checks_deadlines_and_the_next_fixed_target_without_drawing() ->
     game.fans = None;
     assert_eq!(game.fan_shortfall()?, 0);
     assert!(panel(109001, 20)?.fan_shortfall()? >= 3_000);
+    Ok(())
+}
+
+#[test]
+fn fan_shortfall_matches_daily_checks_across_deadlines_branches_and_ura() -> Result<()> {
+    fn daily_requirement(game: &IslandGame) -> Result<u32> {
+        let mut required = 0;
+        for day in game.day()?..=72 {
+            if let Some(Deadline::Fans(count)) = game.deadline(day)? {
+                required = required.max(count);
+            }
+            let mut thresholds = Vec::new();
+            for target in game.race_targets(day)? {
+                if target.determine_race == 0 {
+                    thresholds.push(game.program(target.program)?.need_fans);
+                }
+            }
+            if let Some(minimum) = thresholds.into_iter().min() {
+                return Ok(required.max(minimum));
+            }
+        }
+        Ok(required)
+    }
+
+    let mut game = test_game()?;
+    // 105201 有连续粉丝限期和多场固定目标，108101 的末期只剩条件目标。
+    for (taiwan, uma) in [(false, 105201), (true, 108101), (false, 109201), (true, 109001)] {
+        game.taiwan_training = taiwan;
+        game.base.uma.uma_id = uma;
+        for day in 1..=78 {
+            game.base.turn = day - 1;
+            let required = daily_requirement(&game)?;
+            for fans in [0, required.saturating_sub(1), required, required + 1] {
+                game.fans = Some(fans);
+                let expected = required.saturating_sub(fans);
+                assert_eq!(game.fan_shortfall()?, expected, "{uma} T{day} fans={fans}");
+            }
+        }
+    }
+
+    // 用缺失衣装确认空窗口和未知粉丝不会读取目标路线。
+    game.base.uma.uma_id = 0;
+    game.base.turn = 72;
+    assert_eq!(game.fan_shortfall()?, 0);
+    game.base.turn = 71;
+    assert!(game.fan_shortfall().is_err());
+    game.fans = None;
+    assert_eq!(game.fan_shortfall()?, 0);
     Ok(())
 }
 

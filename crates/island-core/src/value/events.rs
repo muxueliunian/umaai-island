@@ -144,7 +144,7 @@ impl Board<'_> {
     }
 
     pub(super) fn race(&self, action: &Action) -> Result<f64> {
-        let preview = self.game.race_preview(action)?;
+        let preview = self.previews.race_preview(action)?;
         let mut score = self.development(preview.development, false)?;
         let key = if *action == Action::Race {
             // 只在已经通过适性和资格检查的节目中取实际报名档位。

@@ -10,6 +10,29 @@ use super::{Facilities, check_ids};
 const NORMAL: [u16; 5] = [101, 105, 102, 103, 106];
 const TARGETS: [u16; 7] = [1, 2, 3, 4, 5, 30, 10];
 
+// 状态末两位包含等级和路线。加载顺序和查询下标共用同一份合法后缀，首行是未建设状态。
+const OUTDOOR_SUFFIXES: [u16; 9] = [0, 10, 20, 31, 32, 41, 42, 51, 52];
+const HOUSE_SUFFIXES: [u16; 4] = [0, 10, 20, 30];
+const OUTDOOR_INDEX: [u8; 100] = row_index(&OUTDOOR_SUFFIXES);
+const HOUSE_INDEX: [u8; 100] = row_index(&HOUSE_SUFFIXES);
+
+const fn row_index(suffixes: &[u16]) -> [u8; 100] {
+    let mut index = [u8::MAX; 100];
+    let mut row = 0;
+    while row < suffixes.len() {
+        index[suffixes[row] as usize] = row as u8;
+        row += 1;
+    }
+    index
+}
+
+fn state_row<'a, T>(rows: &'a [T], initial: u16, state: u16, index: &[u8; 100]) -> Option<&'a T> {
+    // 从本槽初态相减会排除其他槽位，未登记的后缀由行数组的边界检查拒绝。
+    let suffix = state.checked_sub(initial)?;
+    let row = index.get(usize::from(suffix))?;
+    rows.get(usize::from(*row))
+}
+
 // 类别 375 的岛训练效果文案指定的目标，亦为对应合宿指令无设施时的非零收益项。
 const ISLAND_TARGETS: [&[usize]; 5] = [&[0, 2, 5], &[1, 3, 5], &[1, 2, 5], &[0, 2, 3, 5], &[0, 4, 5]];
 
@@ -17,8 +40,8 @@ const ISLAND_TARGETS: [&[usize]; 5] = [&[0, 2, 5], &[1, 3, 5], &[1, 2, 5], &[0, 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Tables")]
 pub struct Training {
-    outdoor: [BTreeMap<u16, Outdoor>; 5],
-    houses: BTreeMap<u16, House>,
+    outdoor: [[Outdoor; OUTDOOR_SUFFIXES.len()]; 5],
+    houses: [House; HOUSE_SUFFIXES.len()],
     island: [i32; 7],
     camp: [[[i32; 7]; 2]; 5],
     wisdom_failure: i32,
@@ -56,9 +79,7 @@ impl Training {
     /// 接受五项普通指令、3101、3601–3605。状态与槽位不符、指令未知或友情设施超过六种时报错。
     pub fn effects(&self, states: &[u16; 6], command: u16, friendship_facilities: usize) -> Result<TrainingEffects> {
         ensure!(friendship_facilities <= 6, "友情设施数越界 {friendship_facilities}");
-        let house = self
-            .houses
-            .get(&states[5])
+        let house = state_row(&self.houses, Facilities::INITIAL[5], states[5], &HOUSE_INDEX)
             .with_context(|| format!("未知海之家状态 {}", states[5]))?;
         let mut result = TrainingEffects {
             appearance: house.appearance,
@@ -93,8 +114,7 @@ impl Training {
         }
         for (slot, by_state) in self.outdoor.iter().enumerate() {
             let state = states[slot];
-            let row = by_state
-                .get(&state)
+            let row = state_row(by_state, Facilities::INITIAL[slot], state, &OUTDOOR_INDEX)
                 .with_context(|| format!("第 {} 项训练的设施状态 {state} 无效", slot + 1))?;
             result.specialty[slot] = row.specialty[usize::from(camp.is_some())];
             if island_or_camp {
@@ -289,18 +309,16 @@ impl TryFrom<Tables> for Training {
 
     fn try_from(tables: Tables) -> Result<Self> {
         let mut rows = FacilityRows::new(tables.facility_effect)?;
-        let mut outdoor = std::array::from_fn(|_| BTreeMap::new());
-        for (slot, index) in outdoor.iter_mut().enumerate() {
+        let mut outdoor = std::array::from_fn(|_| std::array::from_fn(|_| Outdoor::default()));
+        for (slot, by_state) in outdoor.iter_mut().enumerate() {
             let initial = Facilities::INITIAL[slot];
-            index.insert(initial, Outdoor::default());
-            for suffix in [10, 20, 31, 32, 41, 42, 51, 52] {
-                let state = initial + suffix;
-                index.insert(state, Outdoor::read(&mut rows, slot, state)?);
+            for (row, suffix) in by_state.iter_mut().zip(OUTDOOR_SUFFIXES).skip(1) {
+                *row = Outdoor::read(&mut rows, slot, initial + suffix)?;
             }
         }
-        let mut houses = BTreeMap::from([(10600, House::default())]);
-        for state in [10610, 10620, 10630] {
-            houses.insert(state, House::read(&mut rows, state)?);
+        let mut houses = std::array::from_fn(|_| House::default());
+        for (row, suffix) in houses.iter_mut().zip(HOUSE_SUFFIXES).skip(1) {
+            *row = House::read(&mut rows, Facilities::INITIAL[5] + suffix)?;
         }
         ensure!(rows.0.is_empty(), "facility_effect 存在未识别的效果");
 
@@ -381,6 +399,55 @@ impl ShimaRows {
 mod tests {
     use super::*;
     use crate::{IslandData, testing};
+
+    #[test]
+    fn state_lookup_matches_full_ids_in_every_slot() -> Result<()> {
+        let data = IslandData::load(testing::data_dir())?;
+        for (slot, initial) in Facilities::INITIAL.into_iter().enumerate() {
+            for state in 0..=u16::MAX {
+                let suffix = state % 100;
+                let (found, valid) = if slot == 5 {
+                    (
+                        state_row(&HOUSE_SUFFIXES, initial, state, &HOUSE_INDEX),
+                        matches!(suffix, 0 | 10 | 20 | 30),
+                    )
+                } else {
+                    (
+                        state_row(&OUTDOOR_SUFFIXES, initial, state, &OUTDOOR_INDEX),
+                        matches!(suffix, 0 | 10 | 20 | 31 | 32 | 41 | 42 | 51 | 52),
+                    )
+                };
+                let expected = (state / 100 == initial / 100 && valid).then_some(suffix);
+                assert_eq!(found.copied(), expected, "slot={slot}, state={state}");
+                if expected.is_some() {
+                    let mut states = Facilities::INITIAL;
+                    states[slot] = state;
+                    let effects = data.effects(&states, 101, 0)?;
+                    if slot == 5 {
+                        assert_eq!(effects.appearance > 0, suffix != 0);
+                    } else {
+                        assert_eq!(effects.specialty[slot] > 0, suffix % 10 == 1);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effects_report_the_first_invalid_input_in_query_order() -> Result<()> {
+        let data = IslandData::load(testing::data_dir())?;
+        let mut states = [10210, 10230, 0, u16::MAX, 10510, 10631];
+        let error = |states: &[u16; 6], command, count| data.effects(states, command, count).unwrap_err().to_string();
+        assert_eq!(error(&states, 3606, 7), "友情设施数越界 7");
+        assert_eq!(error(&states, 3606, 0), "未知海之家状态 10631");
+        states[5] = 10630;
+        assert_eq!(error(&states, 3606, 0), "未知训练指令 3606");
+        assert_eq!(error(&states, 3605, 0), "第 1 项训练的设施状态 10210 无效");
+        states[0] = 10110;
+        assert_eq!(error(&states, 101, 0), "第 2 项训练的设施状态 10230 无效");
+        Ok(())
+    }
 
     #[test]
     fn island_uses_current_states_and_friendship_facility_count() -> Result<()> {

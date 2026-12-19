@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use island_core::config::SCENARIO_CONFIG_FILE;
+use island_core::search::ObservedSearch;
 use island_core::{IslandConfig, IslandData, IslandGame, IslandSearchTrainer, IslandTrainer};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -35,24 +36,32 @@ struct Options {
     runs: u32,
     threads: Option<usize>,
     search_n: Option<usize>,
+    search_stats: bool,
     darc: Option<bool>,
     overlay: Option<PathBuf>,
     out: Option<PathBuf>,
 }
 
-impl Options {
-    fn parse(args: &[String]) -> Result<Self> {
-        let mut options = Self {
+impl Default for Options {
+    fn default() -> Self {
+        Self {
             profile: "all".into(),
             trainer: Trainer::Island,
             seed: 1,
             runs: 1,
             threads: None,
             search_n: None,
+            search_stats: false,
             darc: None,
             overlay: None,
             out: None,
-        };
+        }
+    }
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Self> {
+        let mut options = Self::default();
         let mut seen = BTreeSet::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -75,6 +84,7 @@ impl Options {
                 "--seed" => options.seed = value()?.parse().context("--seed 应为非负整数")?,
                 "--runs" => options.runs = value()?.parse().context("--runs 应为正整数")?,
                 "--threads" => options.threads = Some(value()?.parse().context("--threads 应为正整数")?),
+                "--search-stats" => options.search_stats = true,
                 "--search-n" => options.search_n = Some(value()?.parse().context("--search-n 应为非负整数")?),
                 "--darc" | "--no-darc" => {
                     ensure!(options.darc.is_none(), "--darc 与 --no-darc 互斥");
@@ -87,7 +97,8 @@ impl Options {
         }
         ensure!(options.runs > 0 && options.threads != Some(0), "局数和线程数必须为正");
         ensure!(
-            options.trainer == Trainer::Search || (options.search_n.is_none() && options.darc.is_none()),
+            options.trainer == Trainer::Search
+                || (!options.search_stats && options.search_n.is_none() && options.darc.is_none()),
             "搜索参数只适用于 --trainer search"
         );
         options
@@ -136,6 +147,7 @@ struct Experiment {
     data: Arc<IslandData>,
     config: IslandConfig,
     settings: Settings,
+    search_stats: bool,
 }
 
 impl Experiment {
@@ -162,6 +174,10 @@ impl Experiment {
             !searching || engine.search.max_depth == 0,
             "无人岛搜索要求 max_depth = 0"
         );
+        ensure!(
+            !options.search_stats || (searching && !config.search.darc_enabled),
+            "--search-stats 要求正预算且关闭 D-ARC"
+        );
         // RACE 在局内并行，默认只派一局，显式 --threads 控制局间并发。
         let threads = match (options.threads, searching) {
             (Some(n), _) => n,
@@ -182,7 +198,12 @@ impl Experiment {
             island_config,
             island_overlay,
         };
-        Ok(Self { data, config, settings })
+        Ok(Self {
+            data,
+            config,
+            settings,
+            search_stats: options.search_stats,
+        })
     }
 
     fn game(&self, deck: &Deck) -> Result<IslandGame> {
@@ -202,8 +223,12 @@ impl Experiment {
         let start = Instant::now();
         game.set_rule_master(seed);
         let mut rng = StdRng::seed_from_u64(seed);
+        let mut search_stats = None;
         match self.settings.trainer {
             Trainer::Random => game.run_full_game(&RandomTrainer, &mut rng)?,
+            Trainer::Search if self.search_stats => {
+                search_stats = Some(ObservedSearch::run_game(self.config.clone(), &mut game, &mut rng)?);
+            }
             Trainer::Search if self.settings.search_n > 0 => {
                 game.run_full_game(&IslandSearchTrainer::new(self.config.clone())?, &mut rng)?;
             }
@@ -211,7 +236,7 @@ impl Experiment {
                 game.run_full_game(&IslandTrainer::new(self.config.clone()), &mut rng)?;
             }
         }
-        Run::finish(seed, &game, start.elapsed())
+        Run::finish(seed, &game, start.elapsed(), search_stats)
     }
 
     fn measure<'a>(&self, deck: &'a Deck) -> Result<Profile<'a>> {
@@ -242,6 +267,32 @@ impl Experiment {
     }
 }
 
+/// 单一档位的日服初始局面和生效配置，装配过程与整局评测相同。
+pub(super) struct Fixture {
+    pub(super) deck: Deck,
+    pub(super) game: IslandGame,
+    pub(super) config: IslandConfig,
+}
+
+impl Fixture {
+    pub(super) fn load(root: &Path, profile: &str, search_n: Option<usize>) -> Result<Self> {
+        ensure!(profile != "all", "诊断命令一次只能选择一个档位");
+        let options = Options {
+            trainer: Trainer::Search,
+            search_n,
+            darc: Some(false),
+            ..Options::default()
+        };
+        let experiment = Experiment::load(root, &options)?;
+        let deck = decks(root, profile)?.pop().context("缺少指定档位")?;
+        Ok(Self {
+            game: experiment.game(&deck)?,
+            deck,
+            config: experiment.config,
+        })
+    }
+}
+
 #[derive(Serialize)]
 struct Report<'a> {
     settings: Settings,
@@ -260,15 +311,22 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         settings: experiment.settings,
         profiles,
     };
-    let json = serde_json::to_string_pretty(&report)?;
-    if let Some(path) = options.out {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&path, json).with_context(|| format!("写入 {} 失败", path.display()))?;
+    write_report(options.out.as_deref(), &report)?;
+    if options.out.is_some() {
         for profile in report.profiles {
             profile.print()?;
         }
+    }
+    Ok(())
+}
+
+pub(super) fn write_report(out: Option<&Path>, report: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_string_pretty(report)?;
+    if let Some(path) = out {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, json).with_context(|| format!("写入 {} 失败", path.display()))?;
     } else {
         println!("{json}");
     }

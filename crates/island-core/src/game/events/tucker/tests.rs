@@ -227,6 +227,37 @@ fn repeats_without_ordinary_partners_and_misses_without_a_successful_session() -
 }
 
 #[test]
+fn shared_specialty_checks_actual_slots_before_registering_once() -> Result<()> {
+    let fixture = test_game()?;
+    let mut game = IslandGame::newgame(
+        102902,
+        &[302574, 302604],
+        fixture.base.inherit.clone(),
+        &fixture.base.race_grades,
+        fixture.data.clone(),
+    )?;
+    game.friend.out_state = FriendOutState::UnClicked;
+    game.queue_tucker_training([1].into_iter())?;
+    assert_eq!(game.tucker.next.shared, None);
+
+    // 短卡组后的工作人员不占卡槽。若误标为支援卡，即使塔克没参训也要报错。
+    game.persons[2].person_type = PersonType::Card;
+    let err = game.queue_tucker_training([2].into_iter()).unwrap_err();
+    assert_eq!(err.to_string(), "同训卡槽越界");
+    assert_eq!(game.tucker, Tucker::default());
+
+    game.queue_tucker_training([1, 0, 1].into_iter())?;
+    assert_eq!(game.tucker.next.shared, Some([0, 60, 0, 0, 0, 0]));
+    let queued = game.tucker.clone();
+    let err = game.queue_tucker_training([0, usize::MAX].into_iter()).unwrap_err();
+    assert_eq!(err.to_string(), "同训人头越界");
+    let err = game.queue_tucker_training([0].into_iter()).unwrap_err();
+    assert_eq!(err.to_string(), "塔克训练后事件重复登记");
+    assert_eq!(game.tucker, queued);
+    Ok(())
+}
+
+#[test]
 fn tucker_actual_level_controls_unlock_and_outing_at_fixed_limit_break() -> Result<()> {
     let mut game = first_slot(302574)?;
     game.use_taiwan_training()?;
@@ -238,7 +269,7 @@ fn tucker_actual_level_controls_unlock_and_outing_at_fixed_limit_break() -> Resu
         assert_eq!(branch.progress()?.view().deck_id, 3);
         assert_eq!(branch.tucker_outing_preview()?.1, development);
         branch.queue_tucker_training([0, 1].into_iter())?;
-        assert_eq!(branch.tucker.next.shared[1], passive);
+        assert_eq!(branch.tucker.next.shared, Some([0, passive, 0, 0, 0, 0]));
     }
     Ok(())
 }

@@ -208,7 +208,7 @@ impl IslandGame {
     pub fn panel_preview(&self, input: &PanelInput, command_id: u16) -> Result<TrainingPreview> {
         let game = self.panel_copy(input)?;
         let action = input.command(command_id)?;
-        Ok(game.calculate(&action)?.preview)
+        game.display_training(&action)
     }
 }
 
@@ -262,6 +262,20 @@ mod tests {
         assert_eq!(actual.upper, [0, 0, 0, 0, 0, 1]);
         assert_eq!((actual.development, actual.failure_rate), (75, 0));
         assert_eq!(game, before);
+        Ok(())
+    }
+
+    #[test]
+    fn island_layers_use_the_panel_status_even_at_odd_limits() -> Result<()> {
+        let (game, mut input) = fixture(302424)?;
+        input.context.seats[5].cards = vec![1, 2, 3, 4, 5];
+        input.five_status = [1199, 1201, 2737, i32::MAX, 1200];
+        input.five_status_limit = [2000, 1201, 2737, i32::MAX, 1203];
+        let preview = game.panel_preview(&input, 3101)?;
+        // 速跨 1200，耐力根在奇数上限归偶，智封顶。技能 Pt 不折半。
+        assert_eq!(preview.raw_gain, [13, -1, -1, -1, 2, 21]);
+        assert_eq!(preview.lower, [7, 0, 0, 0, 1, 20]);
+        assert_eq!(preview.upper, [0, 0, 0, 0, 0, 1]);
         Ok(())
     }
 

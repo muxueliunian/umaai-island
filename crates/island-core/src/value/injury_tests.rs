@@ -19,14 +19,22 @@ fn panel() -> Result<IslandGame> {
     Ok(game)
 }
 
+fn preview_failure(game: &IslandGame, slot: u8) -> Result<TrainingFailure> {
+    let preview = game.training_preview(&Action::Train(slot))?;
+    Ok(TrainingFailure {
+        rate: preview.failure_rate,
+        vitality: preview.failure_vitality,
+    })
+}
+
 #[test]
 fn failure_matches_all_ten_pairs_and_is_smooth_through_thirty_percent() -> Result<()> {
     let game = panel()?;
     let saved = game.clone();
     let value = IslandValue::default();
     let board = value.action_board(&game)?;
-    let mut preview = game.training_preview(&Action::Train(0))?;
-    assert_eq!(preview.failure_rate, 39);
+    let failure = preview_failure(&game, 0)?;
+    assert_eq!(failure.rate, 39);
     let light = board.marginal(0, 1210, 1204) - board.mood(1) - 0.33 * board.cure();
     let mut severe = board.recover(10) - board.mood(3) - 0.50 * board.cure();
     for a in 0..5 {
@@ -39,10 +47,10 @@ fn failure_matches_all_ten_pairs_and_is_smooth_through_thirty_percent() -> Resul
     }
     assert!((severe - light).abs() > 1.0);
     for rate in [0, 1, 29, 30, 31, 39, 99, 100] {
-        preview.failure_rate = rate;
         let p = f64::from(rate) / 100.0;
         let expected = (1.0 - p) * light + p * severe;
-        assert!((board.failure(0, &preview)? - expected).abs() < 1e-9, "{rate}%");
+        let actual = board.failure(0, TrainingFailure { rate, ..failure })?;
+        assert!((actual - expected).abs() < 1e-9, "{rate}%");
     }
     assert_eq!(game, saved);
     Ok(())
@@ -51,7 +59,7 @@ fn failure_matches_all_ten_pairs_and_is_smooth_through_thirty_percent() -> Resul
 #[test]
 fn injury_prices_only_lost_mood_luck_and_new_illness() -> Result<()> {
     let mut game = panel()?;
-    let preview = game.training_preview(&Action::Train(0))?;
+    let failure = preview_failure(&game, 0)?;
     let value = IslandValue::new(IslandTrainerConfig {
         status_weights: [0.0; 5],
         vital_weight: 0.0,
@@ -75,7 +83,8 @@ fn injury_prices_only_lost_mood_luck_and_new_illness() -> Result<()> {
             ..Default::default()
         };
         let board = value.action_board(&game)?;
-        assert!((board.failure(0, &preview)? - expected).abs() < 1e-9);
+        let actual = board.failure(0, failure)?;
+        assert!((actual - expected).abs() < 1e-9);
     }
     Ok(())
 }
@@ -84,9 +93,10 @@ fn injury_prices_only_lost_mood_luck_and_new_illness() -> Result<()> {
 fn wisdom_failure_has_no_injury_cost() -> Result<()> {
     let mut game = panel()?;
     game.uma.vital = 10;
-    let preview = game.training_preview(&Action::Train(4))?;
+    let failure = preview_failure(&game, 4)?;
     let value = IslandValue::default();
     let board = value.action_board(&game)?;
-    assert_eq!(board.failure(4, &preview)?, board.recover(5));
+    let actual = board.failure(4, failure)?;
+    assert_eq!(actual, board.recover(5));
     Ok(())
 }

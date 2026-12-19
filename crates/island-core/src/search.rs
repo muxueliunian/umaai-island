@@ -3,6 +3,9 @@
 
 mod game;
 mod luck;
+mod observation;
+
+pub use observation::{ObservedSearch, RaceSample, RootSample, SearchTotals};
 
 use std::sync::Arc;
 
@@ -11,7 +14,7 @@ use rand::rngs::StdRng;
 use rand::{RngCore, SeedableRng};
 use umaai_core::gamedata::{EventChoice, EventData};
 use umasim::game::{Game, Trainer};
-use umasim::search::{FlatSearch, RaceFinish, RiskConfig, SearchConfig, SearchScheme};
+use umasim::search::{FlatSearch, RaceFinish, RiskConfig, RolloutOutcome, SearchConfig, SearchOutput, SearchScheme};
 
 use self::luck::History;
 use crate::{Action, IslandConfig, IslandGame, IslandSearchConfig, IslandTrainer, IslandValue, Stage};
@@ -33,6 +36,21 @@ umasim::define_terminal_record!(
 );
 
 impl IslandTerminal {
+    /// 以同一个分支种子推进规则和决策，返回 RACE 使用的评分与终局。缺少有效终局统计时报错。
+    pub fn simulate(
+        search: &FlatSearch<IslandGame>,
+        game: &IslandGame,
+        action: &Action,
+        seed: u64,
+    ) -> Result<RolloutOutcome<Self>> {
+        let outcome = search.simulate_common_extract(game, action, seed, seed, Self::of)?;
+        ensure!(
+            outcome.terminal.pt.is_finite() && outcome.terminal.official_score.is_finite(),
+            "无法提取终局评分"
+        );
+        Ok(outcome)
+    }
+
     // 引擎的提取回调不可返回 Result，缺表时由采样闭包在归约前拒绝该次推演。
     fn of(game: &IslandGame) -> Self {
         let uma = game.uma();
@@ -76,6 +94,10 @@ struct RiskRequest<'a> {
 impl IslandSearchTrainer {
     /// 校验剧本参数并构造并行 RACE 搜索器。零预算应直接使用 [`IslandTrainer`]。
     pub fn new(config: IslandConfig) -> Result<Self> {
+        Self::build(config, |policy| policy)
+    }
+
+    fn build(config: IslandConfig, attach: impl FnOnce(Policy) -> Policy) -> Result<Self> {
         config.validate()?;
         let scope = &config.search;
         let engine = SearchConfig {
@@ -115,13 +137,19 @@ impl IslandSearchTrainer {
             value: IslandValue::new(config.trainer),
         };
         Ok(Self {
-            policy: Arc::new(policy),
+            policy: Arc::new(attach(policy)),
             history: History::new()?,
         })
     }
 
     // 只对建设阶段限宽。纯估值取前 2K，再以每候选 plan_coarse_n 次 RACE 取前 K。
-    fn shortlist(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<Vec<usize>> {
+    fn shortlist(
+        &self,
+        game: &IslandGame,
+        actions: &[Action],
+        rng: &mut StdRng,
+        coarse: impl FnOnce(SearchOutput<usize, IslandTerminalStats>),
+    ) -> Result<Vec<usize>> {
         let keep = self.policy.scope.plan_coarse_keep;
         if game.stage() != Stage::Plan.into() || actions.len() <= keep {
             return Ok((0..actions.len()).collect());
@@ -133,11 +161,13 @@ impl IslandSearchTrainer {
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
         ranked.truncate(keep.saturating_mul(2));
         let indices: Vec<_> = ranked.iter().map(|&(index, _)| index).collect();
-        let out = run_race(&self.policy.coarse, game, actions, &indices, rng, None)?.output;
+        let mut out = run_race(&self.policy.coarse, game, actions, &indices, rng, None)?.output;
         ensure!(out.action_results.len() == ranked.len(), "粗筛候选与结果不匹配");
-        for ((_, score), result) in ranked.iter_mut().zip(out.action_results) {
+        for ((_, score), result) in ranked.iter_mut().zip(&out.action_results) {
             *score = result.mean();
         }
+        out.actions = indices;
+        coarse(out);
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut selected: Vec<_> = ranked.into_iter().take(keep).map(|(index, _)| index).collect();
         selected.sort_unstable();
@@ -150,7 +180,17 @@ impl IslandSearchTrainer {
         actions: &[Action],
         rng: &mut StdRng,
     ) -> Result<RaceFinish<IslandTerminalStats>> {
-        let indices = self.shortlist(game, actions, rng)?;
+        self.decide_with(game, actions, rng, drop)
+    }
+
+    fn decide_with(
+        &self,
+        game: &IslandGame,
+        actions: &[Action],
+        rng: &mut StdRng,
+        coarse: impl FnOnce(SearchOutput<usize, IslandTerminalStats>),
+    ) -> Result<RaceFinish<IslandTerminalStats>> {
+        let indices = self.shortlist(game, actions, rng, coarse)?;
         let policy = &self.policy;
         let risk = if let Some(recheck) = &policy.recheck {
             let subset = indices
@@ -172,6 +212,23 @@ impl IslandSearchTrainer {
         finished.output.actions = indices;
         Ok(finished)
     }
+
+    fn choose(
+        &self,
+        game: &IslandGame,
+        actions: &[Action],
+        rng: &mut StdRng,
+        coarse: impl FnOnce(SearchOutput<usize, IslandTerminalStats>),
+        fine: impl FnOnce(SearchOutput<usize, IslandTerminalStats>),
+    ) -> Result<usize> {
+        if actions.len() == 1 {
+            return Ok(0);
+        }
+        let out = self.decide_with(game, actions, rng, coarse)?.output;
+        let index = *out.actions.get(out.best_action_idx).context("搜索结果下标越界")?;
+        fine(out);
+        Ok(index)
+    }
 }
 
 fn run_race(
@@ -185,12 +242,7 @@ fn run_race(
     let primed = search.sample_race_first(game, indices.len(), rng, move |g, i, seed| {
         let index = *indices.get(i).context("搜索子集下标越界")?;
         let action = actions.get(index).context("根动作下标越界")?;
-        let outcome = search.simulate_common_extract(g, action, seed, seed, IslandTerminal::of)?;
-        ensure!(
-            outcome.terminal.pt.is_finite() && outcome.terminal.official_score.is_finite(),
-            "无法提取终局评分"
-        );
-        Ok(outcome)
+        IslandTerminal::simulate(search, g, action, seed)
     })?;
     match risk {
         Some(request) => request
@@ -232,14 +284,7 @@ fn reestimate(
 
 impl Trainer<IslandGame> for IslandSearchTrainer {
     fn select_action(&self, game: &IslandGame, actions: &[Action], rng: &mut StdRng) -> Result<usize> {
-        if actions.len() == 1 {
-            return Ok(0);
-        }
-        let out = self.decide(game, actions, rng)?.output;
-        out.actions
-            .get(out.best_action_idx)
-            .copied()
-            .context("搜索结果下标越界")
+        self.choose(game, actions, rng, drop, drop)
     }
 
     fn select_choice(&self, game: &IslandGame, choices: &[Vec<EventChoice>], rng: &mut StdRng) -> Result<usize> {

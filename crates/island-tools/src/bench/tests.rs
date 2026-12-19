@@ -15,6 +15,7 @@ fn invalid_flags_and_seed_overflow_fail_before_simulation() {
         &["--seed", "-1"],
         &["--seed", "18446744073709551615", "--runs", "2"],
         &["--trainer", "unknown"],
+        &["--search-stats"],
         &["--trainer", "random", "--search-n", "1"],
         &["--trainer", "search", "--darc", "--no-darc"],
         &["--seed", "1", "--seed", "1"],
@@ -72,6 +73,12 @@ fn search_arguments_override_the_loaded_configuration() -> Result<()> {
     assert!(exp.settings.island_overlay.is_some());
     opts.search_n = Some(0);
     assert!(!Experiment::load(&root, &opts)?.settings.darc_enabled);
+    opts.search_stats = true;
+    assert!(Experiment::load(&root, &opts).is_err());
+    opts.search_n = Some(3);
+    assert!(Experiment::load(&root, &opts).is_err());
+    opts.darc = Some(false);
+    assert!(Experiment::load(&root, &opts)?.search_stats);
     opts.overlay = Some(root.join("absent.toml"));
     assert!(Experiment::load(&root, &opts).is_err());
     Ok(())
@@ -85,6 +92,7 @@ fn island_run_counts_odd_speed_and_even_wisdom_caps_and_keeps_raw_limits() -> Re
     let selected = decks(&root, "no_tucker")?;
     let profile = serde_json::to_value(experiment.measure(&selected[0])?)?;
     let run = &profile["runs"][0];
+    assert!(run.get("search_stats").is_none());
     assert_eq!(run["career_failed"], false);
     assert_eq!(run["five_status_limit"], json!([2737, 2245, 2200, 2000, 1400]));
     assert_eq!(run["five_status"][0], 2736);
@@ -112,5 +120,30 @@ fn parallel_results_match_serial_runs_except_for_timing() -> Result<()> {
         Ok(profile)
     };
     assert_eq!(sample("1")?, sample("2")?);
+    Ok(())
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn search_stats_round_trip_without_changing_non_timing_fields() -> Result<()> {
+    let root = testing::repo_root();
+    let opts = parse(&["--trainer", "search", "--search-n", "1", "--no-darc", "--search-stats"])?;
+    let mut experiment = Experiment::load(&root, &opts)?;
+    experiment.config.search.plan_coarse_n = 1;
+    let deck = decks(&root, "default_tucker")?.pop().context("缺少默认档位")?;
+    let mut observed = serde_json::to_value(experiment.one(&deck, 1)?)?;
+    let _: Run = serde_json::from_value(observed.clone())?;
+    let stats = observed
+        .as_object_mut()
+        .and_then(|row| row.remove("search_stats"))
+        .context("缺少搜索统计")?;
+    assert_eq!(stats["failed"], 0);
+    assert_eq!(stats["planned"], stats["succeeded"]);
+    assert!(stats["fine"]["calls"].as_u64().context("缺少精搜次数")? > 1);
+    experiment.search_stats = false;
+    let mut plain = serde_json::to_value(experiment.one(&deck, 1)?)?;
+    observed["elapsed_ms"].take();
+    plain["elapsed_ms"].take();
+    assert_eq!(observed, plain);
     Ok(())
 }

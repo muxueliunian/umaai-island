@@ -606,11 +606,11 @@ mod tests {
     }
 
     #[test]
-    fn greedy_follows_deck_status_and_hint_preferences() -> Result<()> {
+    fn greedy_follows_deck_status_and_skilled_preferences() -> Result<()> {
         let data = IslandData::load(testing::data_dir())?;
         let states = [10120, 10220, 10320, 10420, 10520, 10630];
         let mut trainer = crate::IslandTrainerConfig {
-            hint_weight: 0.0,
+            skilled_weight: 0.0,
             ..Default::default()
         };
         for slot in 0..5 {
@@ -624,7 +624,7 @@ mod tests {
             assert_eq!(plan, plan.compile(&data, &states, 400)?.representative(200)?);
         }
         trainer.status_weights[4] = 2.0;
-        trainer.hint_weight = 1.0;
+        trainer.skilled_weight = 1.0;
         let weights = PlanningWeights::new(&trainer, &[0; 7]);
         let plan = BuildPlan::greedy(&data, &states, 100, 300, &weights)?;
         assert_eq!(plan.targets()[0], 10532);
@@ -642,7 +642,7 @@ mod tests {
         let window = data.plans().get(3, 5)?;
         let (half, target) = (window.half(), window.target());
         let trainer = crate::IslandTrainerConfig {
-            hint_weight: 0.0,
+            skilled_weight: 0.0,
             ..Default::default()
         };
         let weights = PlanningWeights::new(&trainer, &[1, 0, 0, 1, 3, 1, 0]);

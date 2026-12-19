@@ -295,11 +295,89 @@ mod tests {
         assert_eq!(IslandConfig::parse("", None)?, defaults);
         assert_eq!(IslandConfig::parse("sample_order=[0]", None)?.trainer, defaults.trainer);
         assert_eq!(defaults.trainer.pt_favor_rate, 1.0);
+        assert_eq!(defaults.trainer.hint_weight, 0.4);
+        assert_eq!(defaults.trainer.skilled_weight, 0.4);
+        assert_eq!(defaults.trainer.house_upgrade_weight, 1.0);
         assert_eq!(defaults.search.pt_favor_rate, None);
         assert!(!defaults.search.darc_enabled);
         let engine = umaai::Config::load_from_data_root(crate::testing::data_dir(), None)?;
         assert_eq!(engine.search.search_n, defaults.search.search_n);
         assert_eq!(engine.search.pt_favor_rate, defaults.trainer.pt_favor_rate);
+        Ok(())
+    }
+
+    #[test]
+    fn default_facility_values_match_the_original_formula_bit_for_bit() -> Result<()> {
+        use crate::data::{Facilities, Upgrade};
+
+        let data = crate::IslandData::load(crate::testing::data_dir())?;
+        let graph = data.facilities();
+        let mut states = Facilities::INITIAL.to_vec();
+        let mut checked = 0;
+        let defaults = IslandTrainerConfig::default();
+        while let Some(state) = states.pop() {
+            let slot = graph.slot(state)?;
+            states.extend(graph.upgrades(state)?.iter().map(Upgrade::target));
+            let level = f64::from(state / 10 % 10);
+            for count in 0..=6 {
+                let mut counts = [0; 7];
+                counts[slot] = count;
+                let actual = PlanningWeights::new(&defaults, &counts).facility(slot, state);
+                let expected = if level == 0.0 {
+                    0.0
+                } else if slot == 5 {
+                    6.0 + 3.2 * (level - 1.0)
+                } else {
+                    let branch = match state % 10 {
+                        1 => 0.55,
+                        2 => 0.4,
+                        _ => 0.0,
+                    };
+                    let training = 1.0 + 0.25 * f64::from(count);
+                    (2.0 + 0.8 * (level - 1.0) + branch * (level - 2.0)) * training
+                };
+                assert_eq!(actual.to_bits(), expected.to_bits(), "state={state} count={count}");
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 49);
+        Ok(())
+    }
+
+    #[test]
+    fn hint_and_skilled_weights_are_independent() -> Result<()> {
+        let defaults = PlanningWeights::new(&IslandTrainerConfig::default(), &[0; 7]);
+        let hint = IslandConfig::parse("", Some("trainer.hint_weight=0.0"))?.trainer;
+        assert_eq!(hint.hint_weight, 0.0);
+        assert_eq!(PlanningWeights::new(&hint, &[0; 7]), defaults);
+
+        let trainer = IslandConfig::parse("", Some("trainer.skilled_weight=1.0"))?.trainer;
+        assert_eq!(trainer.hint_weight, 0.4);
+        let skilled = PlanningWeights::new(&trainer, &[0; 7]);
+        for state in [10100, 10110, 10120, 10131, 10141, 10151] {
+            assert_eq!(skilled.facility(0, state), defaults.facility(0, state));
+        }
+        for state in [10132, 10142, 10152] {
+            assert!(skilled.facility(0, state) > defaults.facility(0, state));
+        }
+        assert_eq!(skilled.facility(5, 10630), defaults.facility(5, 10630));
+        Ok(())
+    }
+
+    #[test]
+    fn house_weight_scales_only_upgrades_after_opening() -> Result<()> {
+        let defaults = PlanningWeights::new(&IslandTrainerConfig::default(), &[0; 7]);
+        for factor in [0.0, 0.5, 3.0] {
+            let overlay = format!("trainer.house_upgrade_weight={factor:?}");
+            let trainer = IslandConfig::parse("trainer.skilled_weight=0.0", Some(&overlay))?.trainer;
+            assert_eq!(trainer.skilled_weight, 0.0);
+            let weights = PlanningWeights::new(&trainer, &[0; 7]);
+            assert_eq!(weights.facility(5, 10600), 0.0);
+            assert_eq!(weights.facility(5, 10610), 6.0);
+            assert_eq!(weights.facility(5, 10620), 6.0 + 3.2 * factor);
+            assert_eq!(weights.facility(5, 10630), 6.0 + 6.4 * factor);
+            assert_eq!(weights.facility(0, 10131), defaults.facility(0, 10131));
+        }
         Ok(())
     }
 
@@ -332,6 +410,14 @@ mod tests {
     }
 
     #[test]
+    fn valid_overlay_cannot_hide_invalid_planning_defaults() {
+        let overlay = "trainer.skilled_weight=0.4\ntrainer.house_upgrade_weight=1.0";
+        for base in ["trainer.skilled_weight=nan", "trainer.house_upgrade_weight=3.01"] {
+            assert!(IslandConfig::parse(base, Some(overlay)).is_err(), "{base}");
+        }
+    }
+
+    #[test]
     fn invalid_policy_parameters_are_rejected_in_both_layers() {
         for text in [
             "min_race_aptitude=0",
@@ -343,6 +429,16 @@ mod tests {
             "trainer.status_weights=[1.0,1.0,nan,1.0,1.0]",
             "trainer.cap_discount=1.01",
             "trainer.hint_weight=-0.1",
+            "trainer.skilled_weight=-0.1",
+            "trainer.skilled_weight=1.01",
+            "trainer.skilled_weight=nan",
+            "trainer.skilled_weight=inf",
+            "trainer.skilled_weight=-inf",
+            "trainer.house_upgrade_weight=-0.1",
+            "trainer.house_upgrade_weight=3.01",
+            "trainer.house_upgrade_weight=nan",
+            "trainer.house_upgrade_weight=inf",
+            "trainer.house_upgrade_weight=-inf",
             "trainer.pt_favor_rate=0.0",
             "trainer.vital_curve=inf",
             "trainer.failure_penalty=-1.0",

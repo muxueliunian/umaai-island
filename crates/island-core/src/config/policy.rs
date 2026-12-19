@@ -24,6 +24,12 @@ pub struct IslandTrainerConfig {
     pub bond_weight: f64,
     /// 灵感折算收益保留的比例。
     pub hint_weight: f64,
+    /// 训练设施熟练路线的每级收益系数，取值 0 至 1。
+    #[serde(deserialize_with = "read_skilled")]
+    pub skilled_weight: f64,
+    /// 海之家从 Lv2 起的升级收益倍率，取值 0 至 3。
+    #[serde(deserialize_with = "read_house_upgrade")]
+    pub house_upgrade_weight: f64,
     /// 发展 Pt 达标进度的分值系数。
     pub development_weight: f64,
     /// 设施升级的长期收益系数。
@@ -47,6 +53,8 @@ impl Default for IslandTrainerConfig {
             motivation_weight: 100.0,
             bond_weight: 4.0,
             hint_weight: 0.4,
+            skilled_weight: 0.4,
+            house_upgrade_weight: 1.0,
             development_weight: 1.2,
             facility_weight: 100.0,
             ticket_weight: 200.0,
@@ -60,14 +68,16 @@ impl Default for IslandTrainerConfig {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlanningWeights {
     training: [f64; 5],
-    hint: f64,
+    skilled: f64,
+    house_upgrade: f64,
 }
 
 impl PlanningWeights {
     pub(crate) fn new(config: &IslandTrainerConfig, counts: &[i32; 7]) -> Self {
         Self {
             training: std::array::from_fn(|i| config.status_weights[i] * (1.0 + 0.25 * f64::from(counts[i]))),
-            hint: config.hint_weight,
+            skilled: config.skilled_weight,
+            house_upgrade: config.house_upgrade_weight,
         }
     }
 
@@ -78,15 +88,32 @@ impl PlanningWeights {
             return 0.0;
         }
         if slot == 5 {
-            return 6.0 + 3.2 * (level - 1.0);
+            return 6.0 + 3.2 * (level - 1.0) * self.house_upgrade;
         }
         let branch = match state % 10 {
             1 => 0.55,
-            2 => self.hint,
+            2 => self.skilled,
             _ => 0.0,
         };
         (2.0 + 0.8 * (level - 1.0) + branch * (level - 2.0)) * self.training[slot]
     }
+}
+
+const SKILLED_MAX: f64 = 1.0;
+const HOUSE_UPGRADE_MAX: f64 = 3.0;
+
+fn check_weight(key: &str, value: f64, max: f64) -> Result<f64> {
+    ensure!((0.0..=max).contains(&value), "trainer.{key} 应在 [0, {max}]");
+    Ok(value)
+}
+
+// 在覆盖合并前检查默认层，避免同名覆盖掩盖非法值。
+fn read_skilled<'de, D: serde::Deserializer<'de>>(de: D) -> Result<f64, D::Error> {
+    check_weight("skilled_weight", f64::deserialize(de)?, SKILLED_MAX).map_err(serde::de::Error::custom)
+}
+
+fn read_house_upgrade<'de, D: serde::Deserializer<'de>>(de: D) -> Result<f64, D::Error> {
+    check_weight("house_upgrade_weight", f64::deserialize(de)?, HOUSE_UPGRADE_MAX).map_err(serde::de::Error::custom)
 }
 
 fn validate_rate(section: &str, rate: f64) -> Result<()> {
@@ -103,8 +130,13 @@ impl IslandTrainerConfig {
                 "trainer.status_weights[{index}] 应为有限非负数"
             );
         }
-        for (key, value) in [("cap_discount", self.cap_discount), ("hint_weight", self.hint_weight)] {
-            ensure!((0.0..=1.0).contains(&value), "trainer.{key} 应在 [0, 1]");
+        for (key, value, max) in [
+            ("cap_discount", self.cap_discount, 1.0),
+            ("hint_weight", self.hint_weight, 1.0),
+            ("skilled_weight", self.skilled_weight, SKILLED_MAX),
+            ("house_upgrade_weight", self.house_upgrade_weight, HOUSE_UPGRADE_MAX),
+        ] {
+            check_weight(key, value, max)?;
         }
         for (key, value) in [
             ("vital_weight", self.vital_weight),
@@ -193,6 +225,8 @@ field_overlay!(TrainerOverlay => IslandTrainerConfig {
     motivation_weight: f64,
     bond_weight: f64,
     hint_weight: f64,
+    skilled_weight: f64,
+    house_upgrade_weight: f64,
     development_weight: f64,
     facility_weight: f64,
     ticket_weight: f64,

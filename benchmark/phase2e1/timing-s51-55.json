@@ -1,0 +1,161 @@
+{
+  "stats": {
+    "candidate": "step3",
+    "n": 20,
+    "seeds": [
+      51,
+      55
+    ],
+    "search_n": 128,
+    "rayon_threads": 24,
+    "threads": 1,
+    "source": "Val bench, first five seed pairs per deck. Old batch ran first.",
+    "old_ms_mean": 3111.58613,
+    "new_ms_mean": 3157.82884,
+    "ratio_of_means": 1.014861459097711,
+    "mean_ratio": 1.0211488735321517,
+    "median_ratio": 1.0353312322977892
+  },
+  "pairs": [
+    {
+      "profile": "default_tucker",
+      "seed": 51,
+      "old_ms": 2904.391,
+      "new_ms": 3149.4658000000004,
+      "ratio": 1.0843807875730231
+    },
+    {
+      "profile": "default_tucker",
+      "seed": 52,
+      "old_ms": 2861.3925,
+      "new_ms": 3095.5735999999997,
+      "ratio": 1.0818416557672532
+    },
+    {
+      "profile": "default_tucker",
+      "seed": 53,
+      "old_ms": 2903.0114,
+      "new_ms": 3513.1449,
+      "ratio": 1.2101726159256556
+    },
+    {
+      "profile": "default_tucker",
+      "seed": 54,
+      "old_ms": 3369.3051,
+      "new_ms": 3166.8497,
+      "ratio": 0.9399118233608468
+    },
+    {
+      "profile": "default_tucker",
+      "seed": 55,
+      "old_ms": 2833.9548,
+      "new_ms": 2949.5664,
+      "ratio": 1.0407951460623155
+    },
+    {
+      "profile": "no_tucker",
+      "seed": 51,
+      "old_ms": 3354.7915000000003,
+      "new_ms": 3299.4274,
+      "ratio": 0.9834970071910578
+    },
+    {
+      "profile": "no_tucker",
+      "seed": 52,
+      "old_ms": 3108.7231,
+      "new_ms": 2908.6577,
+      "ratio": 0.9356438661262562
+    },
+    {
+      "profile": "no_tucker",
+      "seed": 53,
+      "old_ms": 3098.996,
+      "new_ms": 2843.0274,
+      "ratio": 0.9174027330141762
+    },
+    {
+      "profile": "no_tucker",
+      "seed": 54,
+      "old_ms": 2933.5026,
+      "new_ms": 3149.612,
+      "ratio": 1.0736694080312048
+    },
+    {
+      "profile": "no_tucker",
+      "seed": 55,
+      "old_ms": 2847.8514999999998,
+      "new_ms": 3221.0481,
+      "ratio": 1.131044964949893
+    },
+    {
+      "profile": "low_lb",
+      "seed": 51,
+      "old_ms": 3509.0326,
+      "new_ms": 3111.1524,
+      "ratio": 0.8866125666658098
+    },
+    {
+      "profile": "low_lb",
+      "seed": 52,
+      "old_ms": 2969.6524000000004,
+      "new_ms": 2966.423,
+      "ratio": 0.9989125326587043
+    },
+    {
+      "profile": "low_lb",
+      "seed": 53,
+      "old_ms": 2920.0905000000002,
+      "new_ms": 3120.5492,
+      "ratio": 1.0686481121047446
+    },
+    {
+      "profile": "low_lb",
+      "seed": 54,
+      "old_ms": 3404.3985000000002,
+      "new_ms": 3321.6839999999997,
+      "ratio": 0.9757036375148208
+    },
+    {
+      "profile": "low_lb",
+      "seed": 55,
+      "old_ms": 3679.7057999999997,
+      "new_ms": 2871.9915,
+      "ratio": 0.7804948699974874
+    },
+    {
+      "profile": "tight_race",
+      "seed": 51,
+      "old_ms": 3008.6367,
+      "new_ms": 3487.0242,
+      "ratio": 1.159004741250414
+    },
+    {
+      "profile": "tight_race",
+      "seed": 52,
+      "old_ms": 3006.1378,
+      "new_ms": 3388.6133,
+      "ratio": 1.127231526113008
+    },
+    {
+      "profile": "tight_race",
+      "seed": 53,
+      "old_ms": 3355.2444,
+      "new_ms": 3212.1331999999998,
+      "ratio": 0.957347011740784
+    },
+    {
+      "profile": "tight_race",
+      "seed": 54,
+      "old_ms": 3067.3304,
+      "new_ms": 3177.2676,
+      "ratio": 1.0358413296461315
+    },
+    {
+      "profile": "tight_race",
+      "seed": 55,
+      "old_ms": 3095.574,
+      "new_ms": 3203.3654,
+      "ratio": 1.0348211349494472
+    }
+  ]
+}

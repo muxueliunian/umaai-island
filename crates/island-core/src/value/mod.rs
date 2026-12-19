@@ -29,8 +29,39 @@ pub(crate) struct Board<'a> {
     planning: PlanningWeights,
     day: u8,
     later_ticket_days: u8,
+    margins: [StatusMargin; 5],
     pt: f64,
     hint: f64,
+}
+
+// 每轴只看本局已积累的原值。以一期长度平滑开局，避免把初始属性当作单回合增量。
+struct StatusMargin {
+    available: i32,
+    projection: f64,
+}
+
+impl StatusMargin {
+    fn forecast(game: &IslandGame, state: EvalState, day: u8) -> [Self; 5] {
+        // 按好评及正常结局的最低档估计预留量，奖励按 1200 以上向下归偶。
+        let reviews = state.window.map_or(0, |window| {
+            [(12, 4), (24, 10), (36, 14), (48, 20), (60, 24)]
+                .into_iter()
+                .filter(|&(end, _)| end >= window.check_point_turn())
+                .map(|(_, gain)| gain)
+                .sum::<i32>()
+        });
+        let reserve = reviews + if day < 78 { 44 } else { 0 };
+        let limits = game.reachable_status_limits();
+        let horizon = f64::from(78 - day) / (f64::from(day) + 12.0);
+        std::array::from_fn(|i| Self {
+            available: limits[i] - reserve,
+            projection: (f64::from(game.uma().five_status[i]) * horizon).max(160.0),
+        })
+    }
+
+    fn taper(&self, status: i32) -> f64 {
+        (f64::from(self.available - status) / self.projection).clamp(0.0, 1.0)
+    }
 }
 
 impl IslandValue {
@@ -44,10 +75,12 @@ impl IslandValue {
         ensure!(day <= 78, "游戏回合越界");
         let rules = &Data::get()?.consts;
         let pt = f64::from(rules.pt_score_rate * game.uma().flags.pt_score_rate_factor()) * self.weights.pt_favor_rate;
+        let state = game.eval_state();
         Ok(Board {
             game,
             previews: Admission::new(game),
-            state: game.eval_state(),
+            state,
+            margins: StatusMargin::forecast(game, state, day),
             weights: &self.weights,
             planning: PlanningWeights::new(&self.weights, &game.card_type_count),
             day,
@@ -136,17 +169,20 @@ impl Board<'_> {
 
     // 接近上限时给后续评价会、结局等固定奖励留余量。实际增量先由游戏规则截断。
     fn marginal(&self, i: usize, before: i32, after: i32) -> f64 {
-        let room = self.game.uma().five_status_limit[i] - before.max(after);
-        let taper = (f64::from(room) / 160.0).clamp(0.0, 1.0);
+        let taper = self.margins[i].taper(before.max(after));
         let discount = self.weights.cap_discount + (1.0 - self.weights.cap_discount) * taper;
         f64::from(status_point(after) - status_point(before)) * self.weights.status_weights[i] * discount
     }
 
     fn vital(&self, amount: i32) -> f64 {
         let value = f64::from(amount.max(0));
-        let curve = value.min(50.0) * self.weights.vital_curve
-            + (value - 50.0).clamp(0.0, 20.0) * 0.7
-            + (value - 70.0).max(0.0) * 0.25;
+        // 约 50 体力进入安全训练区，每多 20 体力可再负担一次训练。
+        // 最后几回合只计还能用掉的储备。所有体力变化共用同一条曲线。
+        let remaining = 77_u8.saturating_sub(self.day).div_ceil(2);
+        let usable = 20.0 * f64::from(remaining.saturating_sub(1).min(2));
+        let curve = value.min(50.0) * 0.7
+            + (value - 50.0).clamp(0.0, usable) * self.weights.vital_curve
+            + (value - 50.0 - usable).max(0.0) * 0.25;
         let premium = match self.day {
             34..=36 | 58..=60 | 70..=72 => 1.6,
             77.. => 0.0,
@@ -258,6 +294,39 @@ mod tests {
 
     use super::*;
     use crate::game::{HomeCommands, test_game, test_race_panel};
+
+    #[test]
+    fn status_margin_uses_reachable_caps_and_time_equally_on_all_axes() -> Result<()> {
+        let mut game = test_game()?;
+        game.uma.five_status = [1300; 5];
+        game.uma.five_status_limit = [1801; 5];
+        let mut state = game.eval_state();
+        let early = StatusMargin::forecast(&game, state, 12);
+        state.window = None;
+        let late = StatusMargin::forecast(&game, state, 70);
+        for (first, last) in early.iter().zip(late) {
+            assert_eq!(first.available, 1800 - 72 - 44);
+            assert!(first.taper(1320) < last.taper(1320));
+            assert_eq!(first.taper(first.available), 0.0);
+            assert_eq!(last.taper(1320), 1.0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_values_safe_training_capacity_and_respects_the_limit() -> Result<()> {
+        let mut game = test_game()?;
+        game.uma.vital = 30;
+        game.uma.max_vital = 100;
+        let value = IslandValue::default();
+        let mut board = value.action_board(&game)?;
+        assert!(board.recover(50) > 10.0 * board.recover(5));
+        assert_eq!(board.recover(70), board.recover(100));
+        assert!(board.vital(90) - board.vital(80) > board.vital(100) - board.vital(90));
+        board.day = 77;
+        assert_eq!(board.recover(50), 0.0);
+        Ok(())
+    }
 
     #[test]
     fn prepared_race_and_training_keep_independent_checks_in_either_order() -> Result<()> {

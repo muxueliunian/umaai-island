@@ -1,6 +1,39 @@
 # 本地验收与回归计划
 
-## 当前验收 · 阶段 2D
+## 当前验收 · 阶段 2E-1
+
+2026-12-19，[冻结版](../benchmark/README.md#2e-1-基策筛选)通过[基策和 N=128 搜索的盲测](../benchmark/phase2e1/paired.md)。[验收记录](../benchmark/phase2e1/verification.json)汇总运行环境、检查参数、堆分配、台服实录和计时顺序。
+
+- **工作区**　格式检查、全目标 Clippy、Rust 文档构建和 `deslop-please` 均通过。Clippy 与文档构建均启用 `-D warnings`。调试模式执行 `cargo test --workspace --offline --locked -- --include-ignored`，294 项全部通过。
+- **Release**　[分配测试](../crates/island-tools/tests/baselines.rs)单独运行并通过。已按 2E-1 冻结版重录 `benchmark/baselines/island-s1-100.json` 与 `benchmark/baselines/search-n32-no-darc-s1-20.json`（旧版 `f1788c1` 对照保留于 `benchmark/phase2e1/reference/` 与 `benchmark/baselines/search-n128-no-darc-s51-100.json`），随后全工作区执行 `cargo test --workspace --release --offline --locked -- --include-ignored`，298 项（含全部 3 项快照回归测试）全部通过。分配检查后已重建普通 Release。
+
+### 固定根堆分配
+
+固定 `default_tucker`、种子 1、Train 阶段，关闭 D-ARC。两处的 `action_board` 和 `select_action` 都是零分配，`list_actions` 各分配 1 次。按 `allocs + reallocs` 计次，每项独立测量。
+
+| 根 | 单次推演分配 | 申请字节 | 6 个公开预览的分配次数 | 单个预览上限 |
+|---|---:|---:|---|---:|
+| T32 | 498 | 26,186 | 0 / 0 / 0 / 0 / 0 / 0 | 0 |
+| T65 | 249 | 13,756 | 1 / 0 / 0 / 0 / 0 / 1 | 1 |
+
+T32 本轮要求严格少于 650 次、至多 36,000 字节。复用[性能剖面](perf_profiling.md)的命令时，将 T32 的参数设为 `--max-rollout-allocs 649`。T65 只限制单个预览的分配次数。
+
+### 台服实录
+
+两批分别复算 745 和 1,042 个训练面板，跳过输入不全的 26 和 41 帧。第二批三局均按卡位与突破档核对实际支援卡等级。共 1,787 个面板的五维、技能 Pt、体力、失败率和发展 Pt 九项误差均为零。另计 82 场比赛，新增粉丝的平均绝对误差为 2,078.01，最大绝对误差为 24,645。
+
+### 估值范围与核验
+
+[三步筛选](../benchmark/README.md#2e-1-基策筛选)以当时实际保留版为对照。第 1 步岛训券调整全部回退，第 2 步从原版起算，第 3 步叠加在第 2 步上。冻结版仅调整估值，不改游戏规则、随机流、搜索或推演中的贪心规划。
+
+- [属性与体力](../crates/island-core/src/value/mod.rs)按当前面板、回合和可见建设窗口估计五轴剩余空间，预留低档评价会与正常结局奖励。五轴同式，不显式使用岛训券库存。整笔增量按终点余量折价，接近上限时可能出现增量稍大、估值略低的情况。[`vital_curve`](../crates/island-core/src/config/policy.rs) 现作用于 50 体力以上、余下训练还能用掉的至多 40 点储备。配置键和值不变，字段文档已同步。
+- [建设计划](../crates/island-core/src/value/resources.rs)区分前半和满额建成，结合主轴余量、路线和 Lv5 副属性可达性估值。提前收益未预判合宿延期。各设施单独用本期预算估算未来升级负担，未联合求解多设施预算。主轴接近上限时，灵感等附带收益也可能被低估。
+
+[逐局分数](../benchmark/phase2e1/wave1.json)按同一种子内四档等权后配对核验，基策 50 对、N=64 搜索 20 对。Wave 1 小样本计时及 Wave 2 新旧比较的耗时均来自常规评测，未按同机 A/B 交替运行，不能据此判定性能变化。
+
+<a id="当前验收--阶段-2d"></a>
+
+## 历史验收 · 阶段 2D
 
 2026-12-19 工作区常规测试 287 项通过、3 项忽略，含忽略项 290 项全过。格式、Clippy、Rust 文档链接、`deslop-please` 和 Release 构建均通过。测试覆盖通用帧的回合与终局输出，以及 [umasim 的 272 条训练算例](umasim-comparison.md)。
 

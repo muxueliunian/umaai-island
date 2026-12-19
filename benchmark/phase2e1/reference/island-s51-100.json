@@ -1,0 +1,6059 @@
+{
+  "settings": {
+    "scenario_id": 11,
+    "server": "jp",
+    "trainer": "island",
+    "seed": 51,
+    "runs": 50,
+    "threads": 1,
+    "search_n": 0,
+    "darc_enabled": false,
+    "inherit": {
+      "blue_count": [
+        15,
+        3,
+        0,
+        0,
+        0
+      ],
+      "extra_count": [
+        0,
+        30,
+        0,
+        0,
+        30,
+        30
+      ]
+    },
+    "race_grades": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4,
+      0,
+      3,
+      4,
+      3,
+      3,
+      4,
+      3,
+      3,
+      2,
+      3,
+      1,
+      1,
+      3,
+      4,
+      3,
+      4,
+      2,
+      2,
+      1,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      3,
+      3,
+      3,
+      3,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      1,
+      2,
+      3,
+      1,
+      1,
+      2,
+      1,
+      2,
+      1,
+      1,
+      2,
+      1,
+      1,
+      3,
+      3,
+      3,
+      3,
+      3,
+      1,
+      2,
+      1,
+      1,
+      1,
+      2,
+      1
+    ],
+    "island_config": "# 兼容旧版轮训配置，按零基编号表示速、耐、力、根、智。\r\nsample_order = [0, 1, 2, 3, 4]\r\nmin_race_aptitude = 6 # 自选赛的场地和距离最低适性，1–8 对应 G–S\r\n\r\n# 离线模拟假设，以下四项为 0–100 的整数百分比。\r\n[events]\r\nunlock_low = 5     # 塔克已首遇，牵绊不足 60\r\nunlock_high = 50   # 牵绊达到 60\r\nrepeat = 40        # 成功同训后再次触发\r\ngreat = 10         # 触发后额外提升干劲\r\nmultiply_specialty = true  # +60 与 +20 乘算 1.92，false 改为加算 1.80\r\n\r\n[tucker_choices]\r\nrecover_on_unlock = false\r\nrecover_on_third = false\r\ngain_development = [true, true, true, true, true]\r\n\r\n# 仅计已学技能，不根据技能 Pt 和灵感等级推算。\r\n[learned_skills]\r\nspeed = 0\r\nacceleration = 0\r\nrecovery = 0\r\n\r\n# 基策估值以终局评分为单位。\r\n[trainer]\r\nstatus_weights = [1.0, 1.0, 1.0, 1.0, 1.0] # 速、耐、力、根、智\r\ncap_discount = 0.25 # 接近上限时保留的边际收益比例\r\npt_favor_rate = 1.0 # 只按官方折算计入技能 Pt\r\nvital_weight = 3.0\r\nvital_curve = 1.5\r\nmotivation_weight = 100.0\r\nbond_weight = 4.0\r\nhint_weight = 0.4\r\ndevelopment_weight = 1.2\r\nfacility_weight = 100.0\r\nticket_weight = 200.0\r\ntucker_weight = 5.0\r\nfailure_penalty = 250.0\r\n\r\n# 无人岛搜索以此段为准。覆盖层可单独启用 D-ARC，建设决策只按均值排序。\r\n[search]\r\nsearch_n = 32 # 设为 0 时只使用手写基策\r\n# pt_favor_rate = 1.0 # 省略时继承 trainer.pt_favor_rate\r\nplan_coarse_n = 16\r\nplan_coarse_keep = 24\r\ndarc_enabled = false\r\n\r\n# 仅覆盖需要调整的字段，其余沿用引擎默认值。\r\n[search.risk]\r\nalpha = 0.15\r\nlambda_max = 0.35\r\nmin_turn = 12\r\n",
+    "island_overlay": null
+  },
+  "profiles": [
+    {
+      "profile": "default_tucker",
+      "uma_id": 100101,
+      "cards": [
+        302424,
+        302464,
+        302484,
+        302564,
+        302574,
+        302644
+      ],
+      "runs": [
+        {
+          "seed": 51,
+          "official_score": 46952,
+          "skill_pt": 5731,
+          "five_status": [
+            2736,
+            1504,
+            1632,
+            1186,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 3.1653
+        },
+        {
+          "seed": 52,
+          "official_score": 48229,
+          "skill_pt": 5906,
+          "five_status": [
+            2736,
+            1532,
+            1690,
+            1224,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9232
+        },
+        {
+          "seed": 53,
+          "official_score": 46524,
+          "skill_pt": 5743,
+          "five_status": [
+            2736,
+            1350,
+            1538,
+            1294,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.94
+        },
+        {
+          "seed": 54,
+          "official_score": 47920,
+          "skill_pt": 5954,
+          "five_status": [
+            2736,
+            1546,
+            1566,
+            1204,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0523
+        },
+        {
+          "seed": 55,
+          "official_score": 48990,
+          "skill_pt": 5845,
+          "five_status": [
+            2736,
+            1544,
+            1948,
+            1094,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9022
+        },
+        {
+          "seed": 56,
+          "official_score": 49970,
+          "skill_pt": 5891,
+          "five_status": [
+            2736,
+            1630,
+            1874,
+            1234,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9696
+        },
+        {
+          "seed": 57,
+          "official_score": 49616,
+          "skill_pt": 6019,
+          "five_status": [
+            2736,
+            1608,
+            1912,
+            1153,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9810000000000001
+        },
+        {
+          "seed": 58,
+          "official_score": 48070,
+          "skill_pt": 5977,
+          "five_status": [
+            2736,
+            1480,
+            1696,
+            1170,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9555
+        },
+        {
+          "seed": 59,
+          "official_score": 50737,
+          "skill_pt": 6355,
+          "five_status": [
+            2736,
+            1580,
+            1904,
+            1194,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9975999999999999
+        },
+        {
+          "seed": 60,
+          "official_score": 51301,
+          "skill_pt": 6153,
+          "five_status": [
+            2736,
+            1580,
+            2018,
+            1250,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9867000000000001
+        },
+        {
+          "seed": 61,
+          "official_score": 49520,
+          "skill_pt": 6026,
+          "five_status": [
+            2736,
+            1536,
+            1900,
+            1160,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9594
+        },
+        {
+          "seed": 62,
+          "official_score": 47482,
+          "skill_pt": 5801,
+          "five_status": [
+            2736,
+            1484,
+            1732,
+            1113,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9198999999999999
+        },
+        {
+          "seed": 63,
+          "official_score": 46149,
+          "skill_pt": 5461,
+          "five_status": [
+            2736,
+            1388,
+            1536,
+            1232,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9288000000000001
+        },
+        {
+          "seed": 64,
+          "official_score": 50650,
+          "skill_pt": 6051,
+          "five_status": [
+            2736,
+            1638,
+            1938,
+            1214,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9271
+        },
+        {
+          "seed": 65,
+          "official_score": 52309,
+          "skill_pt": 6189,
+          "five_status": [
+            2736,
+            1688,
+            2196,
+            1117,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.4058
+        },
+        {
+          "seed": 66,
+          "official_score": 46342,
+          "skill_pt": 5516,
+          "five_status": [
+            2672,
+            1534,
+            1690,
+            1107,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.5176
+        },
+        {
+          "seed": 67,
+          "official_score": 50414,
+          "skill_pt": 6013,
+          "five_status": [
+            2736,
+            1526,
+            1924,
+            1284,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9342
+        },
+        {
+          "seed": 68,
+          "official_score": 48502,
+          "skill_pt": 5823,
+          "five_status": [
+            2736,
+            1536,
+            1820,
+            1147,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0951
+        },
+        {
+          "seed": 69,
+          "official_score": 48017,
+          "skill_pt": 5804,
+          "five_status": [
+            2736,
+            1504,
+            1730,
+            1162,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9238999999999999
+        },
+        {
+          "seed": 70,
+          "official_score": 47996,
+          "skill_pt": 5928,
+          "five_status": [
+            2736,
+            1462,
+            1668,
+            1218,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9226
+        },
+        {
+          "seed": 71,
+          "official_score": 50988,
+          "skill_pt": 5873,
+          "five_status": [
+            2714,
+            1782,
+            1954,
+            1230,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8848
+        },
+        {
+          "seed": 72,
+          "official_score": 47534,
+          "skill_pt": 5731,
+          "five_status": [
+            2736,
+            1548,
+            1538,
+            1308,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8441
+        },
+        {
+          "seed": 73,
+          "official_score": 50244,
+          "skill_pt": 6214,
+          "five_status": [
+            2736,
+            1558,
+            1862,
+            1246,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8727
+        },
+        {
+          "seed": 74,
+          "official_score": 46595,
+          "skill_pt": 5530,
+          "five_status": [
+            2736,
+            1360,
+            1668,
+            1220,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8805
+        },
+        {
+          "seed": 75,
+          "official_score": 48941,
+          "skill_pt": 5701,
+          "five_status": [
+            2736,
+            1428,
+            1816,
+            1073,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9541000000000001
+        },
+        {
+          "seed": 76,
+          "official_score": 50173,
+          "skill_pt": 6084,
+          "five_status": [
+            2736,
+            1622,
+            1850,
+            1292,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9280999999999999
+        },
+        {
+          "seed": 77,
+          "official_score": 52185,
+          "skill_pt": 6166,
+          "five_status": [
+            2736,
+            1658,
+            2134,
+            1131,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9261
+        },
+        {
+          "seed": 78,
+          "official_score": 49743,
+          "skill_pt": 5938,
+          "five_status": [
+            2736,
+            1682,
+            1890,
+            1116,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8938
+        },
+        {
+          "seed": 79,
+          "official_score": 47657,
+          "skill_pt": 5833,
+          "five_status": [
+            2736,
+            1496,
+            1686,
+            1152,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8668
+        },
+        {
+          "seed": 80,
+          "official_score": 50306,
+          "skill_pt": 5920,
+          "five_status": [
+            2736,
+            1588,
+            1976,
+            1178,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9679000000000001
+        },
+        {
+          "seed": 81,
+          "official_score": 50328,
+          "skill_pt": 6053,
+          "five_status": [
+            2736,
+            1550,
+            1846,
+            1394,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0205
+        },
+        {
+          "seed": 82,
+          "official_score": 49285,
+          "skill_pt": 6153,
+          "five_status": [
+            2736,
+            1460,
+            1764,
+            1260,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9583
+        },
+        {
+          "seed": 83,
+          "official_score": 47517,
+          "skill_pt": 5801,
+          "five_status": [
+            2736,
+            1468,
+            1760,
+            1098,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0953
+        },
+        {
+          "seed": 84,
+          "official_score": 50534,
+          "skill_pt": 5909,
+          "five_status": [
+            2736,
+            1684,
+            1904,
+            1193,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9393
+        },
+        {
+          "seed": 85,
+          "official_score": 51279,
+          "skill_pt": 6159,
+          "five_status": [
+            2736,
+            1646,
+            1800,
+            1500,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9351
+        },
+        {
+          "seed": 86,
+          "official_score": 48506,
+          "skill_pt": 5821,
+          "five_status": [
+            2736,
+            1526,
+            1712,
+            1254,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8936000000000001
+        },
+        {
+          "seed": 87,
+          "official_score": 45625,
+          "skill_pt": 5635,
+          "five_status": [
+            2736,
+            1408,
+            1682,
+            993,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9066000000000001
+        },
+        {
+          "seed": 88,
+          "official_score": 49166,
+          "skill_pt": 5887,
+          "five_status": [
+            2736,
+            1428,
+            1826,
+            1382,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8697
+        },
+        {
+          "seed": 89,
+          "official_score": 47807,
+          "skill_pt": 5746,
+          "five_status": [
+            2736,
+            1504,
+            1644,
+            1256,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9167
+        },
+        {
+          "seed": 90,
+          "official_score": 51990,
+          "skill_pt": 6103,
+          "five_status": [
+            2736,
+            1680,
+            2012,
+            1318,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9018
+        },
+        {
+          "seed": 91,
+          "official_score": 44832,
+          "skill_pt": 5456,
+          "five_status": [
+            2736,
+            1394,
+            1590,
+            1037,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8893
+        },
+        {
+          "seed": 92,
+          "official_score": 49325,
+          "skill_pt": 5777,
+          "five_status": [
+            2736,
+            1516,
+            1810,
+            1350,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9100999999999999
+        },
+        {
+          "seed": 93,
+          "official_score": 51389,
+          "skill_pt": 6157,
+          "five_status": [
+            2736,
+            1604,
+            1914,
+            1406,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9094
+        },
+        {
+          "seed": 94,
+          "official_score": 42670,
+          "skill_pt": 5188,
+          "five_status": [
+            2474,
+            1384,
+            1448,
+            1286,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9085
+        },
+        {
+          "seed": 95,
+          "official_score": 46838,
+          "skill_pt": 5702,
+          "five_status": [
+            2736,
+            1576,
+            1576,
+            1131,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9374
+        },
+        {
+          "seed": 96,
+          "official_score": 46688,
+          "skill_pt": 5663,
+          "five_status": [
+            2736,
+            1424,
+            1600,
+            1147,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9058999999999999
+        },
+        {
+          "seed": 97,
+          "official_score": 48934,
+          "skill_pt": 5776,
+          "five_status": [
+            2736,
+            1526,
+            1728,
+            1282,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0303
+        },
+        {
+          "seed": 98,
+          "official_score": 47359,
+          "skill_pt": 5812,
+          "five_status": [
+            2736,
+            1506,
+            1548,
+            1191,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9873
+        },
+        {
+          "seed": 99,
+          "official_score": 49960,
+          "skill_pt": 6027,
+          "five_status": [
+            2736,
+            1568,
+            1900,
+            1170,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9787000000000001
+        },
+        {
+          "seed": 100,
+          "official_score": 51832,
+          "skill_pt": 6211,
+          "five_status": [
+            2736,
+            1686,
+            2112,
+            1162,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.1393
+        }
+      ],
+      "summary": {
+        "mean": 48838.4,
+        "se": 288.9007343114834,
+        "p50": 48965.5,
+        "p90": 51309.8,
+        "five_status_mean": [
+          2729.04,
+          1538.2,
+          1789.24,
+          1210.26,
+          1400.0
+        ],
+        "cap_hit_rate": [
+          0.94,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "skill_pt_mean": 5884.24,
+        "period_pass_rate": 1.0,
+        "failure_rate": 0.0,
+        "elapsed_ms_mean": 1.009196
+      }
+    },
+    {
+      "profile": "no_tucker",
+      "uma_id": 100101,
+      "cards": [
+        302424,
+        302464,
+        302484,
+        302564,
+        302604,
+        302644
+      ],
+      "runs": [
+        {
+          "seed": 51,
+          "official_score": 41285,
+          "skill_pt": 5450,
+          "five_status": [
+            2736,
+            1037,
+            1484,
+            863,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9276
+        },
+        {
+          "seed": 52,
+          "official_score": 44026,
+          "skill_pt": 5686,
+          "five_status": [
+            2736,
+            1162,
+            1636,
+            981,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8973
+        },
+        {
+          "seed": 53,
+          "official_score": 42173,
+          "skill_pt": 5330,
+          "five_status": [
+            2736,
+            1014,
+            1342,
+            1158,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8474
+        },
+        {
+          "seed": 54,
+          "official_score": 42135,
+          "skill_pt": 5417,
+          "five_status": [
+            2736,
+            1092,
+            1468,
+            918,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8306
+        },
+        {
+          "seed": 55,
+          "official_score": 44866,
+          "skill_pt": 5735,
+          "five_status": [
+            2736,
+            1121,
+            1650,
+            1121,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8484
+        },
+        {
+          "seed": 56,
+          "official_score": 44333,
+          "skill_pt": 5638,
+          "five_status": [
+            2736,
+            1149,
+            1658,
+            1084,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8421000000000001
+        },
+        {
+          "seed": 57,
+          "official_score": 41713,
+          "skill_pt": 5366,
+          "five_status": [
+            2736,
+            1012,
+            1384,
+            1051,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8542
+        },
+        {
+          "seed": 58,
+          "official_score": 42705,
+          "skill_pt": 5588,
+          "five_status": [
+            2736,
+            1123,
+            1422,
+            976,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8458
+        },
+        {
+          "seed": 59,
+          "official_score": 42363,
+          "skill_pt": 5514,
+          "five_status": [
+            2736,
+            1067,
+            1550,
+            887,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8545999999999999
+        },
+        {
+          "seed": 60,
+          "official_score": 42203,
+          "skill_pt": 5436,
+          "five_status": [
+            2736,
+            1060,
+            1446,
+            927,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8635
+        },
+        {
+          "seed": 61,
+          "official_score": 44702,
+          "skill_pt": 5602,
+          "five_status": [
+            2736,
+            1094,
+            1518,
+            1069,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8267
+        },
+        {
+          "seed": 62,
+          "official_score": 43186,
+          "skill_pt": 5553,
+          "five_status": [
+            2736,
+            1065,
+            1518,
+            1034,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8794000000000001
+        },
+        {
+          "seed": 63,
+          "official_score": 43220,
+          "skill_pt": 5520,
+          "five_status": [
+            2736,
+            1050,
+            1616,
+            1028,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8331000000000001
+        },
+        {
+          "seed": 64,
+          "official_score": 43420,
+          "skill_pt": 5353,
+          "five_status": [
+            2736,
+            1124,
+            1580,
+            1048,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9816
+        },
+        {
+          "seed": 65,
+          "official_score": 44604,
+          "skill_pt": 5701,
+          "five_status": [
+            2736,
+            1216,
+            1614,
+            1071,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0626
+        },
+        {
+          "seed": 66,
+          "official_score": 39975,
+          "skill_pt": 5137,
+          "five_status": [
+            2736,
+            1001,
+            1314,
+            832,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9757
+        },
+        {
+          "seed": 67,
+          "official_score": 45341,
+          "skill_pt": 5714,
+          "five_status": [
+            2736,
+            1180,
+            1636,
+            1164,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9586
+        },
+        {
+          "seed": 68,
+          "official_score": 41121,
+          "skill_pt": 5293,
+          "five_status": [
+            2736,
+            1022,
+            1378,
+            1003,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8593000000000001
+        },
+        {
+          "seed": 69,
+          "official_score": 42641,
+          "skill_pt": 5526,
+          "five_status": [
+            2736,
+            1107,
+            1500,
+            962,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9533
+        },
+        {
+          "seed": 70,
+          "official_score": 42757,
+          "skill_pt": 5611,
+          "five_status": [
+            2736,
+            1024,
+            1436,
+            1042,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9515
+        },
+        {
+          "seed": 71,
+          "official_score": 42617,
+          "skill_pt": 5421,
+          "five_status": [
+            2736,
+            1155,
+            1512,
+            860,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8354
+        },
+        {
+          "seed": 72,
+          "official_score": 44131,
+          "skill_pt": 5524,
+          "five_status": [
+            2736,
+            1172,
+            1750,
+            893,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8164
+        },
+        {
+          "seed": 73,
+          "official_score": 44324,
+          "skill_pt": 5634,
+          "five_status": [
+            2736,
+            1078,
+            1690,
+            1088,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8276
+        },
+        {
+          "seed": 74,
+          "official_score": 42009,
+          "skill_pt": 5378,
+          "five_status": [
+            2736,
+            993,
+            1418,
+            1075,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8298
+        },
+        {
+          "seed": 75,
+          "official_score": 44343,
+          "skill_pt": 5663,
+          "five_status": [
+            2736,
+            1202,
+            1670,
+            988,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8014
+        },
+        {
+          "seed": 76,
+          "official_score": 43352,
+          "skill_pt": 5529,
+          "five_status": [
+            2736,
+            1172,
+            1618,
+            924,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8264
+        },
+        {
+          "seed": 77,
+          "official_score": 42476,
+          "skill_pt": 5328,
+          "five_status": [
+            2736,
+            1107,
+            1636,
+            935,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8117000000000001
+        },
+        {
+          "seed": 78,
+          "official_score": 41166,
+          "skill_pt": 5375,
+          "five_status": [
+            2736,
+            1028,
+            1386,
+            936,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8191
+        },
+        {
+          "seed": 79,
+          "official_score": 42004,
+          "skill_pt": 5258,
+          "five_status": [
+            2736,
+            1048,
+            1510,
+            971,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8047
+        },
+        {
+          "seed": 80,
+          "official_score": 43383,
+          "skill_pt": 5509,
+          "five_status": [
+            2736,
+            1140,
+            1420,
+            1118,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8616999999999999
+        },
+        {
+          "seed": 81,
+          "official_score": 45373,
+          "skill_pt": 5595,
+          "five_status": [
+            2736,
+            1159,
+            1610,
+            1202,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8519000000000001
+        },
+        {
+          "seed": 82,
+          "official_score": 43898,
+          "skill_pt": 5738,
+          "five_status": [
+            2736,
+            1151,
+            1586,
+            978,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0048
+        },
+        {
+          "seed": 83,
+          "official_score": 46563,
+          "skill_pt": 5883,
+          "five_status": [
+            2736,
+            1304,
+            1814,
+            1071,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9107
+        },
+        {
+          "seed": 84,
+          "official_score": 44931,
+          "skill_pt": 5616,
+          "five_status": [
+            2736,
+            1260,
+            1668,
+            1031,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8553999999999999
+        },
+        {
+          "seed": 85,
+          "official_score": 42984,
+          "skill_pt": 5598,
+          "five_status": [
+            2736,
+            1136,
+            1648,
+            869,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8611
+        },
+        {
+          "seed": 86,
+          "official_score": 42279,
+          "skill_pt": 5382,
+          "five_status": [
+            2736,
+            1151,
+            1364,
+            997,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8516
+        },
+        {
+          "seed": 87,
+          "official_score": 40615,
+          "skill_pt": 5264,
+          "five_status": [
+            2736,
+            1046,
+            1378,
+            868,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8249000000000001
+        },
+        {
+          "seed": 88,
+          "official_score": 44321,
+          "skill_pt": 5773,
+          "five_status": [
+            2736,
+            1146,
+            1608,
+            990,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8254999999999999
+        },
+        {
+          "seed": 89,
+          "official_score": 45384,
+          "skill_pt": 5978,
+          "five_status": [
+            2736,
+            1146,
+            1602,
+            1102,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.839
+        },
+        {
+          "seed": 90,
+          "official_score": 41289,
+          "skill_pt": 5326,
+          "five_status": [
+            2736,
+            1013,
+            1400,
+            1015,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8472
+        },
+        {
+          "seed": 91,
+          "official_score": 43071,
+          "skill_pt": 5440,
+          "five_status": [
+            2736,
+            1062,
+            1512,
+            1103,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8685
+        },
+        {
+          "seed": 92,
+          "official_score": 45637,
+          "skill_pt": 5883,
+          "five_status": [
+            2736,
+            1192,
+            1728,
+            1066,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8867
+        },
+        {
+          "seed": 93,
+          "official_score": 44103,
+          "skill_pt": 5713,
+          "five_status": [
+            2736,
+            1117,
+            1414,
+            1178,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8287
+        },
+        {
+          "seed": 94,
+          "official_score": 42405,
+          "skill_pt": 5297,
+          "five_status": [
+            2736,
+            1067,
+            1578,
+            1032,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8698999999999999
+        },
+        {
+          "seed": 95,
+          "official_score": 41028,
+          "skill_pt": 5313,
+          "five_status": [
+            2736,
+            1005,
+            1384,
+            999,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8704000000000001
+        },
+        {
+          "seed": 96,
+          "official_score": 43117,
+          "skill_pt": 5512,
+          "five_status": [
+            2736,
+            1106,
+            1642,
+            901,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7889
+        },
+        {
+          "seed": 97,
+          "official_score": 42591,
+          "skill_pt": 5554,
+          "five_status": [
+            2736,
+            1002,
+            1540,
+            1002,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7736999999999999
+        },
+        {
+          "seed": 98,
+          "official_score": 41386,
+          "skill_pt": 5217,
+          "five_status": [
+            2736,
+            1063,
+            1408,
+            970,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7945
+        },
+        {
+          "seed": 99,
+          "official_score": 44338,
+          "skill_pt": 5620,
+          "five_status": [
+            2736,
+            1156,
+            1612,
+            993,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9142
+        },
+        {
+          "seed": 100,
+          "official_score": 42449,
+          "skill_pt": 5587,
+          "five_status": [
+            2736,
+            1039,
+            1522,
+            958,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0751000000000002
+        }
+      ],
+      "summary": {
+        "mean": 43126.72,
+        "se": 206.36188352365022,
+        "p50": 43027.5,
+        "p90": 44972.0,
+        "five_status_mean": [
+          2736.0,
+          1102.72,
+          1535.56,
+          1006.64,
+          1400.0
+        ],
+        "cap_hit_rate": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "skill_pt_mean": 5521.56,
+        "period_pass_rate": 1.0,
+        "failure_rate": 0.0,
+        "elapsed_ms_mean": 0.8694039999999997
+      }
+    },
+    {
+      "profile": "low_lb",
+      "uma_id": 100101,
+      "cards": [
+        302420,
+        302460,
+        302480,
+        302560,
+        302570,
+        302640
+      ],
+      "runs": [
+        {
+          "seed": 51,
+          "official_score": 35625,
+          "skill_pt": 4346,
+          "five_status": [
+            2182,
+            1342,
+            1268,
+            950,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8084
+        },
+        {
+          "seed": 52,
+          "official_score": 36956,
+          "skill_pt": 4486,
+          "five_status": [
+            2280,
+            1288,
+            1288,
+            1012,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7722
+        },
+        {
+          "seed": 53,
+          "official_score": 37622,
+          "skill_pt": 4641,
+          "five_status": [
+            2230,
+            1292,
+            1270,
+            1127,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7613
+        },
+        {
+          "seed": 54,
+          "official_score": 34263,
+          "skill_pt": 4271,
+          "five_status": [
+            2210,
+            1183,
+            1137,
+            860,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7502
+        },
+        {
+          "seed": 55,
+          "official_score": 37675,
+          "skill_pt": 4436,
+          "five_status": [
+            2386,
+            1230,
+            1312,
+            1018,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.799
+        },
+        {
+          "seed": 56,
+          "official_score": 37297,
+          "skill_pt": 4572,
+          "five_status": [
+            2166,
+            1382,
+            1326,
+            1089,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8401
+        },
+        {
+          "seed": 57,
+          "official_score": 36823,
+          "skill_pt": 4502,
+          "five_status": [
+            2286,
+            1232,
+            1338,
+            967,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8354
+        },
+        {
+          "seed": 58,
+          "official_score": 36795,
+          "skill_pt": 4519,
+          "five_status": [
+            2300,
+            1286,
+            1272,
+            938,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7641
+        },
+        {
+          "seed": 59,
+          "official_score": 37734,
+          "skill_pt": 4572,
+          "five_status": [
+            2350,
+            1274,
+            1390,
+            946,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7575999999999999
+        },
+        {
+          "seed": 60,
+          "official_score": 37186,
+          "skill_pt": 4547,
+          "five_status": [
+            2300,
+            1288,
+            1336,
+            945,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7624
+        },
+        {
+          "seed": 61,
+          "official_score": 35865,
+          "skill_pt": 4478,
+          "five_status": [
+            2218,
+            1206,
+            1386,
+            858,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7313000000000001
+        },
+        {
+          "seed": 62,
+          "official_score": 37571,
+          "skill_pt": 4519,
+          "five_status": [
+            2186,
+            1400,
+            1462,
+            970,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8508
+        },
+        {
+          "seed": 63,
+          "official_score": 34518,
+          "skill_pt": 4236,
+          "five_status": [
+            2168,
+            1212,
+            1097,
+            1053,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7515999999999999
+        },
+        {
+          "seed": 64,
+          "official_score": 36588,
+          "skill_pt": 4426,
+          "five_status": [
+            2178,
+            1370,
+            1306,
+            1029,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7336
+        },
+        {
+          "seed": 65,
+          "official_score": 39155,
+          "skill_pt": 4815,
+          "five_status": [
+            2328,
+            1398,
+            1492,
+            960,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7515999999999999
+        },
+        {
+          "seed": 66,
+          "official_score": 36165,
+          "skill_pt": 4395,
+          "five_status": [
+            2132,
+            1274,
+            1404,
+            1003,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.721
+        },
+        {
+          "seed": 67,
+          "official_score": 36283,
+          "skill_pt": 4412,
+          "five_status": [
+            2076,
+            1294,
+            1358,
+            1092,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7541
+        },
+        {
+          "seed": 68,
+          "official_score": 34858,
+          "skill_pt": 4309,
+          "five_status": [
+            2104,
+            1260,
+            1185,
+            1014,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7746
+        },
+        {
+          "seed": 69,
+          "official_score": 34790,
+          "skill_pt": 4280,
+          "five_status": [
+            2108,
+            1266,
+            1210,
+            967,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.745
+        },
+        {
+          "seed": 70,
+          "official_score": 36644,
+          "skill_pt": 4533,
+          "five_status": [
+            2044,
+            1398,
+            1352,
+            1077,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7714
+        },
+        {
+          "seed": 71,
+          "official_score": 36836,
+          "skill_pt": 4478,
+          "five_status": [
+            2232,
+            1356,
+            1352,
+            928,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7905
+        },
+        {
+          "seed": 72,
+          "official_score": 37885,
+          "skill_pt": 4637,
+          "five_status": [
+            2260,
+            1304,
+            1310,
+            1095,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7493000000000001
+        },
+        {
+          "seed": 73,
+          "official_score": 39044,
+          "skill_pt": 4561,
+          "five_status": [
+            2422,
+            1302,
+            1354,
+            1068,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.766
+        },
+        {
+          "seed": 74,
+          "official_score": 37836,
+          "skill_pt": 4527,
+          "five_status": [
+            2390,
+            1236,
+            1274,
+            1034,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.757
+        },
+        {
+          "seed": 75,
+          "official_score": 38894,
+          "skill_pt": 4498,
+          "five_status": [
+            2334,
+            1210,
+            1288,
+            1104,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7506999999999999
+        },
+        {
+          "seed": 76,
+          "official_score": 36794,
+          "skill_pt": 4466,
+          "five_status": [
+            2100,
+            1350,
+            1362,
+            1108,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7742
+        },
+        {
+          "seed": 77,
+          "official_score": 37966,
+          "skill_pt": 4610,
+          "five_status": [
+            2174,
+            1370,
+            1428,
+            1099,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7631
+        },
+        {
+          "seed": 78,
+          "official_score": 37484,
+          "skill_pt": 4467,
+          "five_status": [
+            2412,
+            1264,
+            1246,
+            929,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7653
+        },
+        {
+          "seed": 79,
+          "official_score": 37585,
+          "skill_pt": 4663,
+          "five_status": [
+            2240,
+            1290,
+            1310,
+            1059,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7742
+        },
+        {
+          "seed": 80,
+          "official_score": 36690,
+          "skill_pt": 4420,
+          "five_status": [
+            2072,
+            1386,
+            1520,
+            942,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.761
+        },
+        {
+          "seed": 81,
+          "official_score": 40977,
+          "skill_pt": 4908,
+          "five_status": [
+            2246,
+            1446,
+            1578,
+            1254,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7818999999999999
+        },
+        {
+          "seed": 82,
+          "official_score": 36931,
+          "skill_pt": 4524,
+          "five_status": [
+            2370,
+            1148,
+            1290,
+            959,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7801
+        },
+        {
+          "seed": 83,
+          "official_score": 35078,
+          "skill_pt": 4485,
+          "five_status": [
+            1914,
+            1344,
+            1516,
+            866,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7883
+        },
+        {
+          "seed": 84,
+          "official_score": 38088,
+          "skill_pt": 4529,
+          "five_status": [
+            2230,
+            1344,
+            1442,
+            1070,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7537
+        },
+        {
+          "seed": 85,
+          "official_score": 37182,
+          "skill_pt": 4562,
+          "five_status": [
+            2216,
+            1306,
+            1350,
+            1053,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7557
+        },
+        {
+          "seed": 86,
+          "official_score": 34552,
+          "skill_pt": 4361,
+          "five_status": [
+            2164,
+            1160,
+            1175,
+            951,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7861
+        },
+        {
+          "seed": 87,
+          "official_score": 37567,
+          "skill_pt": 4519,
+          "five_status": [
+            2162,
+            1356,
+            1632,
+            943,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7508
+        },
+        {
+          "seed": 88,
+          "official_score": 36341,
+          "skill_pt": 4408,
+          "five_status": [
+            2204,
+            1163,
+            1238,
+            1160,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7672
+        },
+        {
+          "seed": 89,
+          "official_score": 38191,
+          "skill_pt": 4563,
+          "five_status": [
+            2336,
+            1370,
+            1336,
+            1016,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7542
+        },
+        {
+          "seed": 90,
+          "official_score": 36258,
+          "skill_pt": 4420,
+          "five_status": [
+            2284,
+            1206,
+            1316,
+            910,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7398
+        },
+        {
+          "seed": 91,
+          "official_score": 35245,
+          "skill_pt": 4294,
+          "five_status": [
+            2210,
+            1324,
+            1158,
+            963,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7555
+        },
+        {
+          "seed": 92,
+          "official_score": 37341,
+          "skill_pt": 4490,
+          "five_status": [
+            2140,
+            1378,
+            1398,
+            1082,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.751
+        },
+        {
+          "seed": 93,
+          "official_score": 37777,
+          "skill_pt": 4555,
+          "five_status": [
+            2362,
+            1286,
+            1250,
+            995,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7592
+        },
+        {
+          "seed": 94,
+          "official_score": 33349,
+          "skill_pt": 4186,
+          "five_status": [
+            1964,
+            1224,
+            1190,
+            1014,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7764
+        },
+        {
+          "seed": 95,
+          "official_score": 34594,
+          "skill_pt": 4204,
+          "five_status": [
+            2062,
+            1296,
+            1364,
+            919,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7397
+        },
+        {
+          "seed": 96,
+          "official_score": 39115,
+          "skill_pt": 4634,
+          "five_status": [
+            2392,
+            1256,
+            1362,
+            1133,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7556
+        },
+        {
+          "seed": 97,
+          "official_score": 37024,
+          "skill_pt": 4518,
+          "five_status": [
+            2150,
+            1360,
+            1350,
+            1076,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7557
+        },
+        {
+          "seed": 98,
+          "official_score": 37789,
+          "skill_pt": 4570,
+          "five_status": [
+            2378,
+            1386,
+            1202,
+            960,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7496999999999999
+        },
+        {
+          "seed": 99,
+          "official_score": 38049,
+          "skill_pt": 4556,
+          "five_status": [
+            2308,
+            1197,
+            1388,
+            1096,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7582
+        },
+        {
+          "seed": 100,
+          "official_score": 38070,
+          "skill_pt": 4641,
+          "five_status": [
+            2352,
+            1322,
+            1448,
+            886,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.7413
+        }
+      ],
+      "summary": {
+        "mean": 36938.9,
+        "se": 206.82792265996562,
+        "p50": 37103.0,
+        "p90": 38261.3,
+        "five_status_mean": [
+          2226.24,
+          1296.3,
+          1332.32,
+          1010.94,
+          1400.0
+        ],
+        "cap_hit_rate": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "skill_pt_mean": 4490.98,
+        "period_pass_rate": 1.0,
+        "failure_rate": 0.0,
+        "elapsed_ms_mean": 0.7657420000000001
+      }
+    },
+    {
+      "profile": "tight_race",
+      "uma_id": 109001,
+      "cards": [
+        302424,
+        302464,
+        302484,
+        302564,
+        302574,
+        302644
+      ],
+      "runs": [
+        {
+          "seed": 51,
+          "official_score": 46398,
+          "skill_pt": 5570,
+          "five_status": [
+            2736,
+            1304,
+            1664,
+            1302,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9137000000000001
+        },
+        {
+          "seed": 52,
+          "official_score": 49005,
+          "skill_pt": 6048,
+          "five_status": [
+            2736,
+            1402,
+            1828,
+            1302,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8812
+        },
+        {
+          "seed": 53,
+          "official_score": 49864,
+          "skill_pt": 6017,
+          "five_status": [
+            2736,
+            1270,
+            1802,
+            1604,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8883
+        },
+        {
+          "seed": 54,
+          "official_score": 46877,
+          "skill_pt": 5733,
+          "five_status": [
+            2736,
+            1316,
+            1714,
+            1163,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8697
+        },
+        {
+          "seed": 55,
+          "official_score": 51238,
+          "skill_pt": 5946,
+          "five_status": [
+            2736,
+            1464,
+            2166,
+            1206,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8827
+        },
+        {
+          "seed": 56,
+          "official_score": 48421,
+          "skill_pt": 5841,
+          "five_status": [
+            2736,
+            1410,
+            1814,
+            1266,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8601000000000001
+        },
+        {
+          "seed": 57,
+          "official_score": 51669,
+          "skill_pt": 6206,
+          "five_status": [
+            2736,
+            1422,
+            2200,
+            1244,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.4848000000000001
+        },
+        {
+          "seed": 58,
+          "official_score": 48270,
+          "skill_pt": 5857,
+          "five_status": [
+            2736,
+            1346,
+            1822,
+            1286,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.903
+        },
+        {
+          "seed": 59,
+          "official_score": 53177,
+          "skill_pt": 6435,
+          "five_status": [
+            2736,
+            1458,
+            2196,
+            1410,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8902
+        },
+        {
+          "seed": 60,
+          "official_score": 49709,
+          "skill_pt": 5947,
+          "five_status": [
+            2730,
+            1324,
+            2006,
+            1286,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8886000000000001
+        },
+        {
+          "seed": 61,
+          "official_score": 50456,
+          "skill_pt": 5962,
+          "five_status": [
+            2736,
+            1378,
+            2074,
+            1326,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8938
+        },
+        {
+          "seed": 62,
+          "official_score": 49546,
+          "skill_pt": 6033,
+          "five_status": [
+            2736,
+            1334,
+            1902,
+            1346,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9188999999999999
+        },
+        {
+          "seed": 63,
+          "official_score": 47685,
+          "skill_pt": 5638,
+          "five_status": [
+            2736,
+            1306,
+            1750,
+            1342,
+            1368
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            false
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9041
+        },
+        {
+          "seed": 64,
+          "official_score": 53641,
+          "skill_pt": 6306,
+          "five_status": [
+            2736,
+            1636,
+            2200,
+            1402,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9958
+        },
+        {
+          "seed": 65,
+          "official_score": 52530,
+          "skill_pt": 6350,
+          "five_status": [
+            2736,
+            1558,
+            2200,
+            1226,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8719
+        },
+        {
+          "seed": 66,
+          "official_score": 49469,
+          "skill_pt": 5928,
+          "five_status": [
+            2736,
+            1378,
+            1950,
+            1264,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8814
+        },
+        {
+          "seed": 67,
+          "official_score": 55088,
+          "skill_pt": 6494,
+          "five_status": [
+            2736,
+            1446,
+            2200,
+            1744,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8468
+        },
+        {
+          "seed": 68,
+          "official_score": 47869,
+          "skill_pt": 5614,
+          "five_status": [
+            2736,
+            1324,
+            1848,
+            1292,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8495
+        },
+        {
+          "seed": 69,
+          "official_score": 49527,
+          "skill_pt": 5983,
+          "five_status": [
+            2736,
+            1380,
+            1902,
+            1330,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.838
+        },
+        {
+          "seed": 70,
+          "official_score": 48857,
+          "skill_pt": 5987,
+          "five_status": [
+            2736,
+            1292,
+            1774,
+            1446,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8688
+        },
+        {
+          "seed": 71,
+          "official_score": 50115,
+          "skill_pt": 5815,
+          "five_status": [
+            2732,
+            1486,
+            1958,
+            1350,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8476
+        },
+        {
+          "seed": 72,
+          "official_score": 46603,
+          "skill_pt": 5716,
+          "five_status": [
+            2736,
+            1280,
+            1534,
+            1400,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8563000000000001
+        },
+        {
+          "seed": 73,
+          "official_score": 53272,
+          "skill_pt": 6458,
+          "five_status": [
+            2736,
+            1436,
+            2072,
+            1576,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0329
+        },
+        {
+          "seed": 74,
+          "official_score": 46019,
+          "skill_pt": 5554,
+          "five_status": [
+            2736,
+            1234,
+            1664,
+            1222,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.1055
+        },
+        {
+          "seed": 75,
+          "official_score": 49919,
+          "skill_pt": 5746,
+          "five_status": [
+            2736,
+            1274,
+            1968,
+            1218,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9742999999999999
+        },
+        {
+          "seed": 76,
+          "official_score": 49025,
+          "skill_pt": 5865,
+          "five_status": [
+            2736,
+            1418,
+            1902,
+            1294,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8559
+        },
+        {
+          "seed": 77,
+          "official_score": 52224,
+          "skill_pt": 6209,
+          "five_status": [
+            2736,
+            1512,
+            2200,
+            1222,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8564
+        },
+        {
+          "seed": 78,
+          "official_score": 48334,
+          "skill_pt": 5866,
+          "five_status": [
+            2736,
+            1426,
+            1782,
+            1232,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.852
+        },
+        {
+          "seed": 79,
+          "official_score": 47648,
+          "skill_pt": 5809,
+          "five_status": [
+            2736,
+            1328,
+            1722,
+            1308,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8458
+        },
+        {
+          "seed": 80,
+          "official_score": 50353,
+          "skill_pt": 5954,
+          "five_status": [
+            2736,
+            1392,
+            2110,
+            1218,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8607
+        },
+        {
+          "seed": 81,
+          "official_score": 51849,
+          "skill_pt": 6276,
+          "five_status": [
+            2736,
+            1416,
+            2010,
+            1502,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8506
+        },
+        {
+          "seed": 82,
+          "official_score": 49946,
+          "skill_pt": 6072,
+          "five_status": [
+            2736,
+            1330,
+            1994,
+            1264,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8522
+        },
+        {
+          "seed": 83,
+          "official_score": 49771,
+          "skill_pt": 6052,
+          "five_status": [
+            2736,
+            1390,
+            1958,
+            1332,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8832
+        },
+        {
+          "seed": 84,
+          "official_score": 52348,
+          "skill_pt": 6097,
+          "five_status": [
+            2736,
+            1550,
+            2084,
+            1478,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8945
+        },
+        {
+          "seed": 85,
+          "official_score": 49698,
+          "skill_pt": 5909,
+          "five_status": [
+            2736,
+            1420,
+            1856,
+            1454,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.8936000000000001
+        },
+        {
+          "seed": 86,
+          "official_score": 50782,
+          "skill_pt": 5912,
+          "five_status": [
+            2736,
+            1468,
+            2022,
+            1360,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9386000000000001
+        },
+        {
+          "seed": 87,
+          "official_score": 51400,
+          "skill_pt": 6161,
+          "five_status": [
+            2736,
+            1454,
+            2090,
+            1328,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9491
+        },
+        {
+          "seed": 88,
+          "official_score": 51029,
+          "skill_pt": 5949,
+          "five_status": [
+            2736,
+            1372,
+            2070,
+            1442,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9343
+        },
+        {
+          "seed": 89,
+          "official_score": 50630,
+          "skill_pt": 5962,
+          "five_status": [
+            2736,
+            1438,
+            1994,
+            1394,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9129999999999999
+        },
+        {
+          "seed": 90,
+          "official_score": 50521,
+          "skill_pt": 5955,
+          "five_status": [
+            2736,
+            1424,
+            2070,
+            1226,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9052
+        },
+        {
+          "seed": 91,
+          "official_score": 44247,
+          "skill_pt": 5522,
+          "five_status": [
+            2736,
+            1224,
+            1506,
+            1109,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0417
+        },
+        {
+          "seed": 92,
+          "official_score": 49298,
+          "skill_pt": 5781,
+          "five_status": [
+            2736,
+            1290,
+            1860,
+            1516,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9384
+        },
+        {
+          "seed": 93,
+          "official_score": 53176,
+          "skill_pt": 6212,
+          "five_status": [
+            2736,
+            1454,
+            2076,
+            1676,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 1.0778
+        },
+        {
+          "seed": 94,
+          "official_score": 42730,
+          "skill_pt": 5285,
+          "five_status": [
+            2434,
+            1238,
+            1676,
+            1248,
+            1330
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9529
+        },
+        {
+          "seed": 95,
+          "official_score": 47438,
+          "skill_pt": 5650,
+          "five_status": [
+            2736,
+            1314,
+            1820,
+            1250,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9575
+        },
+        {
+          "seed": 96,
+          "official_score": 50523,
+          "skill_pt": 5951,
+          "five_status": [
+            2736,
+            1370,
+            2106,
+            1244,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9414
+        },
+        {
+          "seed": 97,
+          "official_score": 50003,
+          "skill_pt": 5996,
+          "five_status": [
+            2736,
+            1362,
+            1924,
+            1334,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9164000000000001
+        },
+        {
+          "seed": 98,
+          "official_score": 47833,
+          "skill_pt": 5899,
+          "five_status": [
+            2736,
+            1424,
+            1632,
+            1268,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9076000000000001
+        },
+        {
+          "seed": 99,
+          "official_score": 50160,
+          "skill_pt": 6039,
+          "five_status": [
+            2736,
+            1316,
+            1914,
+            1428,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9168
+        },
+        {
+          "seed": 100,
+          "official_score": 51866,
+          "skill_pt": 6258,
+          "five_status": [
+            2736,
+            1478,
+            2140,
+            1268,
+            1400
+          ],
+          "five_status_limit": [
+            2737,
+            2245,
+            2200,
+            2000,
+            1400
+          ],
+          "cap_hits": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "career_failed": false,
+          "periods_passed": 5,
+          "elapsed_ms": 0.9099
+        }
+      ],
+      "summary": {
+        "mean": 49761.12,
+        "se": 335.59428084932483,
+        "p50": 49891.5,
+        "p90": 52594.6,
+        "five_status_mean": [
+          2729.76,
+          1385.32,
+          1934.52,
+          1338.96,
+          1397.96
+        ],
+        "cap_hit_rate": [
+          0.94,
+          0.0,
+          0.1,
+          0.0,
+          0.96
+        ],
+        "skill_pt_mean": 5956.5,
+        "period_pass_rate": 1.0,
+        "failure_rate": 0.0,
+        "elapsed_ms_mean": 0.9198680000000004
+      }
+    }
+  ]
+}

@@ -64,19 +64,56 @@ impl Board<'_> {
         self.weights.facility_weight * self.horizon() * self.planning.facility(slot, state)
     }
 
+    // 与训练表 Outdoor::read 的 Lv5 副属性顺序一致。海之家不参与此映射。
+    const SECONDARY: [usize; 5] = [2, 3, 1, 2, 0];
+
+    fn secondary_value(&self, slot: usize, target: u16, window: PlanWindow) -> f64 {
+        let missing = 5 - target / 10 % 10;
+        let later = (60 - window.check_point_turn()) / 12;
+        if missing > u16::from(later) {
+            return 0.0;
+        }
+        let axis = Self::SECONDARY[slot];
+        let room = self.margins[axis].taper(self.game.uma().five_status[axis]);
+        // 每期只能升一级。按本期预算估算还需占用多少期的额度。
+        // 未分支时按较省的路线估计，本能每级多一格，末级另需一格。
+        let cells = missing * (1 + u16::from(target % 10 == 1)) + u16::from(missing > 0);
+        let commitment = f64::from(cells * 100) / f64::from(window.target());
+        self.weights.status_weights[axis] * room / (1.0 + commitment)
+    }
+
     pub(super) fn plan(&self, plan: &BuildPlan) -> Result<f64> {
         let preview = self.game.plan_preview(plan)?;
+        let window = self.state.window.context("缺少建设窗口")?;
+        let periods = 1 + (60 - window.check_point_turn()) / 12;
+        // 前半建成可多享受两条线之间的进度区间，满额后两类设施都持续生效。
+        let lead = f64::from(window.target() - window.half()) / f64::from(window.target()) / f64::from(periods);
         let mut score = 0.0;
-        // 按槽位累加，前半和满额建成状态相同的计划取得完全相同的分数。
         for (slot, target) in preview.target.into_iter().enumerate() {
             let from = self.state.facilities[slot];
             if from == target {
                 continue;
             }
-            let early = preview.half[slot] == target;
-            let gain = self.facility(slot, target) - self.facility(slot, from);
-            score += gain * if early { 1.2 } else { 1.0 };
+            let timing = if preview.half[slot] == target { 1.0 + lead } else { 1.0 };
+            let mut gain = self.planning.facility(slot, target) - self.planning.facility(slot, from);
+            if slot < Self::SECONDARY.len() {
+                let room = self.margins[slot].taper(self.game.uma().five_status[slot]);
+                // 本能在分支后的每次升级都增加主属性基础值。海之家提供全局收益。
+                if target % 10 == 1 {
+                    gain += self.weights.status_weights[slot];
+                }
+                gain *= room;
+                // 提前建成只影响本期生效的副属性，不提前兑现以后几期的升级。
+                let secondary = self.secondary_value(slot, target, window);
+                if target / 10 % 10 == 5 {
+                    gain += secondary;
+                } else {
+                    score += secondary;
+                }
+            }
+            score += gain * timing;
         }
+        score *= self.weights.facility_weight * self.horizon();
         Ok(score - self.weights.development_weight * f64::from(preview.remaining))
     }
 
@@ -143,6 +180,46 @@ mod tests {
     use crate::{IslandTrainer, IslandValue, Stage};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
+
+    #[test]
+    fn planned_secondary_matches_both_routes_and_respects_capacity() -> Result<()> {
+        let data = crate::IslandData::load(crate::testing::data_dir())?;
+        let final_window = data.planning_window(0, 5)?;
+        let game = test_game()?;
+        let value = IslandValue::default();
+        let mut board = value.action_board(&game)?;
+        for (slot, axis) in Board::SECONDARY.into_iter().enumerate() {
+            for route in [1, 2] {
+                let mut states = crate::data::Facilities::INITIAL;
+                states[slot] += 50 + route;
+                assert_eq!(data.effects(&states, 3101, 0)?.bonus[axis], 1);
+                let target = states[slot];
+                assert!(board.secondary_value(slot, target, final_window) > 0.0);
+                let available = board.margins[axis].available;
+                board.margins[axis].available = game.uma().five_status[axis];
+                assert_eq!(board.secondary_value(slot, target, final_window), 0.0);
+                board.margins[axis].available = available;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn planned_secondary_needs_enough_windows_and_competes_for_budget() -> Result<()> {
+        let data = crate::IslandData::load(crate::testing::data_dir())?;
+        let game = test_game()?;
+        let value = IslandValue::default();
+        let board = value.action_board(&game)?;
+        let tight = data.planning_window(0, 3)?;
+        let ample = data.planning_window(3, 3)?;
+        let late = data.planning_window(3, 4)?;
+        let potential = board.secondary_value(0, 10131, tight);
+        assert!(potential > 0.0);
+        assert!(board.secondary_value(0, 10132, tight) > potential);
+        assert!(board.secondary_value(0, 10131, ample) > potential);
+        assert_eq!(board.secondary_value(0, 10131, late), 0.0);
+        Ok(())
+    }
 
     #[test]
     fn progress_is_monotone_across_both_lines_and_overflow() -> Result<()> {

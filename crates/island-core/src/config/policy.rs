@@ -16,7 +16,7 @@ pub struct IslandTrainerConfig {
     pub pt_favor_rate: f64,
     /// 体力的边际分值。
     pub vital_weight: f64,
-    /// 低体力区间的体力边际倍率。
+    /// 超过 50 体力后，余下训练可用的至多 40 点体力储备的边际倍率。
     pub vital_curve: f64,
     /// 每级干劲的分值。
     pub motivation_weight: f64,

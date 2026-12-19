@@ -1,0 +1,173 @@
+{
+  "date": "2026-12-19",
+  "reference": "f1788c1",
+  "candidate": "step3 (steps 2 and 3)",
+  "environment": {
+    "os": "Windows 11 Pro 10.0.26300",
+    "cpu": "i7-12800HX",
+    "logical_processors": 24,
+    "pwsh": "7.6.9",
+    "python": "3.12.10",
+    "rust": "1.99.0",
+    "cargo": "1.99.0",
+    "rayon_num_threads": 24,
+    "cargo_net_offline": true
+  },
+  "checks": {
+    "fmt": {"command": "cargo --offline --locked fmt --all --check","exit": 0},
+    "clippy": {"command": "cargo clippy --workspace --all-targets --offline --locked -- -D warnings","exit": 0},
+    "doc": {"env": {"RUSTDOCFLAGS": "-D warnings"}, "command": "cargo doc --workspace --no-deps --offline --locked","exit": 0},
+    "debug": {
+      "command": "cargo test --workspace --offline --locked -- --include-ignored",
+      "exit": 0,
+      "passed": 294,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0
+    },
+    "deslop": {"command": "./target/check-tools/bin/deslop-please.exe --lang rust","exit": 0},
+    "alloc-test": {
+      "command": "cargo test --release --offline --locked -p island-tools --features profile-allocs --test baselines training_previews_and_rollout_stay_within_allocation_limits -- --exact",
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 3,
+      "scope": "仅运行 Release 分配测试。2C 旧基策与 N=32 的三个快照测试未运行。"
+    },
+    "alloc-build": {"command": "cargo build --release --offline --locked -p island-tools --features profile-allocs","exit": 0},
+    "restore": {"command": "cargo build --release --offline --locked -p island-tools","exit": 0}
+  },
+  "audit_capture": {
+    "server": "tw",
+    "command": "audit-capture",
+    "batches": [
+      {
+        "batch": 1,
+        "exit": 0,
+        "skipped_frames": 26,
+        "mismatched_panels": 0,
+        "five_status": [
+          {"n": 745,"mae": 0.0,"max": 0},
+          {"n": 745,"mae": 0.0,"max": 0},
+          {"n": 745,"mae": 0.0,"max": 0},
+          {"n": 745,"mae": 0.0,"max": 0},
+          {"n": 745,"mae": 0.0,"max": 0}
+        ],
+        "skill_pt": {"n": 745,"mae": 0.0,"max": 0},
+        "vital": {"n": 745,"mae": 0.0,"max": 0},
+        "failure_rate": {"n": 745,"mae": 0.0,"max": 0},
+        "development": {"n": 745,"mae": 0.0,"max": 0},
+        "fans_gained": {"n": 34,"mae": 3516.529411764706,"max": 24645},
+        "fans_gained_winners": {"n": 25,"mae": 384.4,"max": 1395}
+      },
+      {
+        "batch": 2,
+        "exit": 0,
+        "skipped_frames": 41,
+        "mismatched_panels": 0,
+        "five_status": [
+          {"n": 1042,"mae": 0.0,"max": 0},
+          {"n": 1042,"mae": 0.0,"max": 0},
+          {"n": 1042,"mae": 0.0,"max": 0},
+          {"n": 1042,"mae": 0.0,"max": 0},
+          {"n": 1042,"mae": 0.0,"max": 0}
+        ],
+        "skill_pt": {"n": 1042,"mae": 0.0,"max": 0},
+        "vital": {"n": 1042,"mae": 0.0,"max": 0},
+        "failure_rate": {"n": 1042,"mae": 0.0,"max": 0},
+        "development": {"n": 1042,"mae": 0.0,"max": 0},
+        "fans_gained": {"n": 48,"mae": 1059.0625,"max": 15463},
+        "fans_gained_winners": {"n": 40,"mae": 328.35,"max": 2325},
+        "actual_card_levels_by_run": [[50,30,18,15,50,50],[50,18,18,50,50,50],[30,50,50,30,50,50]]
+      }
+    ],
+    "units": "跳过数按帧计。训练按面板计，五维按速、耐、力、根、智排列。粉丝另按场次计。",
+    "fans_gained": {"n": 82,"mae": 2078.012195121951,"max": 24645}
+  },
+  "profile_allocs": {
+    "profile": "default_tucker",
+    "seed": 1,
+    "stage": "train",
+    "darc_enabled": false,
+    "feature": "profile-allocs",
+    "build": "Release",
+    "unit": "单次调用，次数为 allocs + reallocs，字节为累计申请量。各操作独立测量。",
+    "requirements": {"action_board": 0,"select_action": 0,"list_actions": 1,"rollout_T32_calls_lt": 650,"rollout_T32_bytes_max": 36000},
+    "samples": [
+      {
+        "turn": 32,
+        "exit": 0,
+        "repeat": 1,
+        "rollout_calls": 498,
+        "limits": {"max_preview_allocs": 0,"max_rollout_allocs": 649,"max_rollout_bytes": 36000},
+        "action_board": {"allocs": 0,"bytes": 0,"reallocs": 0},
+        "select_action": {"allocs": 0,"bytes": 0,"reallocs": 0},
+        "list_actions": {"allocs": 1,"bytes": 144,"reallocs": 0},
+        "rollout": {"allocs": 441,"bytes": 26186,"reallocs": 57},
+        "training_preview": [
+          {"action": "训练0","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 0},
+          {"action": "训练1","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 1},
+          {"action": "训练2","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 2},
+          {"action": "训练3","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 3},
+          {"action": "训练4","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 4},
+          {"action": "岛训练","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 7}
+        ]
+      },
+      {
+        "turn": 65,
+        "exit": 0,
+        "repeat": 1,
+        "rollout_calls": 249,
+        "limits": {"max_preview_allocs": 1,"max_rollout_allocs": null,"max_rollout_bytes": null},
+        "action_board": {"allocs": 0,"bytes": 0,"reallocs": 0},
+        "select_action": {"allocs": 0,"bytes": 0,"reallocs": 0},
+        "list_actions": {"allocs": 1,"bytes": 144,"reallocs": 0},
+        "rollout": {"allocs": 216,"bytes": 13756,"reallocs": 33},
+        "training_preview": [
+          {"action": "训练0","counts": {"allocs": 1,"bytes": 8,"reallocs": 0},"index": 0},
+          {"action": "训练1","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 1},
+          {"action": "训练2","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 2},
+          {"action": "训练3","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 3},
+          {"action": "训练4","counts": {"allocs": 0,"bytes": 0,"reallocs": 0},"index": 4},
+          {"action": "岛训练","counts": {"allocs": 1,"bytes": 8,"reallocs": 0},"index": 7}
+        ]
+      }
+    ]
+  },
+  "wave2_n128": {
+    "server": "jp",
+    "search_n": 128,
+    "darc_enabled": false,
+    "build": "ordinary Release",
+    "probes": false,
+    "game_threads": 1,
+    "profiles": 4,
+    "runs_per_profile": 50,
+    "reference_train": "2D 归档复用，不重跑",
+    "batch_order": [
+      {"version": "base","seed": 51,"games": 200,"exit": 0,"wall_seconds": 677.4959},
+      {"version": "step3","seed": 51,"games": 200,"exit": 0,"wall_seconds": 628.5719},
+      {"version": "step3","seed": 1,"games": 200,"exit": 0,"wall_seconds": 613.5145}
+    ],
+    "timing": {
+      "candidate": "step3",
+      "n": 20,
+      "seeds": [51,55],
+      "search_n": 128,
+      "rayon_threads": 24,
+      "threads": 1,
+      "source": "Val bench, first five seed pairs per deck. Old batch ran first.",
+      "old_ms_mean": 3111.58613,
+      "new_ms_mean": 3157.82884,
+      "ratio_of_means": 1.014861459097711,
+      "mean_ratio": 1.0211488735321517,
+      "median_ratio": 1.0353312322977892,
+      "percent_change_of_means": 1.4861459097710972
+    },
+    "timing_detail": "timing-s51-55.json",
+    "timing_note": "四档各五对，取自验证集，先旧后新，非交替。耗时变化按新版均值除以旧版均值再减一。"
+  }
+}

@@ -4,7 +4,8 @@
 python -I -B -X utf8 scripts/export_race_calendar.py --jp <日服主表> --tw <台服主表> [--check]
 
 适性行依次为衣装编号、场地数组、距离数组。赛事行依次为 program_id、grade、
-need_fan_count、entry_num、零基场地、零基距离、race_permission、年内半月序号。
+need_fan_count、entry_num、零基场地、零基距离、race_permission、年内半月序号、
+头名基础粉丝、第 3/4/9 名基础粉丝数组。各名次直接取表值，兼容特殊赛制。
 同一编号在两服的导出字段全部一致才存入 shared，其余各自独立。
 """
 
@@ -29,11 +30,16 @@ APTITUDES = """
 
 PROGRAMS = """
     SELECT p.id, r.grade, p.need_fan_count, r.entry_num, c.ground,
-           c.distance, p.race_permission, p.month, p.half
+           c.distance, p.race_permission, p.month, p.half,
+           f1.fan_count, f3.fan_count, f4.fan_count, f9.fan_count
     FROM single_mode_program p
     LEFT JOIN race_instance i ON i.id = p.race_instance_id
     LEFT JOIN race r ON r.id = i.race_id
     LEFT JOIN race_course_set c ON c.id = r.course_set
+    LEFT JOIN single_mode_fan_count f1 ON f1.fan_set_id = p.fan_set_id AND f1."order" = 1
+    LEFT JOIN single_mode_fan_count f3 ON f3.fan_set_id = p.fan_set_id AND f3."order" = 3
+    LEFT JOIN single_mode_fan_count f4 ON f4.fan_set_id = p.fan_set_id AND f4."order" = 4
+    LEFT JOIN single_mode_fan_count f9 ON f9.fan_set_id = p.fan_set_id AND f9."order" = 9
     ORDER BY p.id
 """
 
@@ -66,16 +72,19 @@ def aptitudes(db: sqlite3.Connection, outfits: set[int]) -> dict:
 def programs(db: sqlite3.Connection) -> dict:
     result = {}
     for row in db.execute(PROGRAMS):
-        pid, grade, fans, size, ground, meters, permission, month, half = row
+        pid, grade, fans, size, ground, meters, permission, month, half, base, third, fourth, ninth = row
         if None in row or pid <= 0 or pid in result or fans < 0 or size <= 0:
             raise ValueError(f"赛事记录缺失、重复或越界 {row}")
         if ground not in (1, 2) or meters <= 0 or month not in range(1, 13) or half not in (1, 2):
             raise ValueError(f"赛事场地、距离或日期无效 {row}")
+        if not all(isinstance(v, int) for v in row[9:]) or not 0 < ninth <= fourth <= third <= base <= 0xFFFFFFFF:
+            raise ValueError(f"赛事基础粉丝无效 {row}")
         # 5..9 包括 URA 等剧本专用比赛，仅按原始编号保留，不能列入自选赛。
         if permission not in range(1, 10) or grade not in (100, 200, 300, 400, 700, 800, 900, 1000):
             raise ValueError(f"未知赛事参赛条件或等级 {row}")
         distance = sum(meters > limit for limit in (1400, 1800, 2400))
-        result[pid] = [pid, grade, fans, size, ground - 1, distance, permission, (month - 1) * 2 + half]
+        result[pid] = [pid, grade, fans, size, ground - 1, distance, permission, (month - 1) * 2 + half,
+                       base, [third, fourth, ninth]]
     print(f"赛事 {len(result)} 场")
     return result
 

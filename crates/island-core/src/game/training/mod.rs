@@ -112,7 +112,7 @@ impl IslandGame {
             fans: self.fans,
             friend_counts: self.support_history.friend_counts,
         };
-        let effects = SupportEffects::resolve(&self.base.deck, &self.data, self.taiwan_training, &conditions, island)?;
+        let effects = SupportEffects::resolve(&self.base.deck, &self.card_effects, &conditions, island)?;
         let heads = if island {
             5 * i32::from(participants.outside_supports())
                 + i32::from(participants.inside_supports())

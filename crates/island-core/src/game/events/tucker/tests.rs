@@ -227,6 +227,23 @@ fn repeats_without_ordinary_partners_and_misses_without_a_successful_session() -
 }
 
 #[test]
+fn tucker_actual_level_controls_unlock_and_outing_at_fixed_limit_break() -> Result<()> {
+    let mut game = first_slot(302574)?;
+    game.use_taiwan_training()?;
+    reach(&mut game, 8, &mut StdRng::seed_from_u64(83))?;
+    game.friend.out_state = FriendOutState::AfterUnlock;
+    for (level, passive, development) in [(29, 0, 30), (30, 60, 30), (40, 60, 30), (41, 60, 80)] {
+        let mut branch = game.clone();
+        branch.set_card_levels([level, 50, 50, 50, 50, 50])?;
+        assert_eq!(branch.progress()?.view().deck_id, 3);
+        assert_eq!(branch.tucker_outing_preview()?.1, development);
+        branch.queue_tucker_training([0, 1].into_iter())?;
+        assert_eq!(branch.tucker.next.shared[1], passive);
+    }
+    Ok(())
+}
+
+#[test]
 fn tucker_card_level_controls_recovery_and_development_while_only_ssr_has_the_passive() -> Result<()> {
     let mut rng = StdRng::seed_from_u64(8);
     for (card, stamina, recovery, points, shared) in [

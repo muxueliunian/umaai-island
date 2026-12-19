@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use island_core::IslandGame;
 use serde::{Deserialize, Serialize};
 use umaai_core::Data;
@@ -202,24 +202,39 @@ struct Comparison {
     failure_rate_delta: f64,
 }
 
-fn paired(base: Samples, candidate: Samples) -> Result<BTreeMap<String, Comparison>> {
+fn paired(base: Samples, candidate: Samples, common_seeds: bool) -> Result<BTreeMap<String, Comparison>> {
     let base = base.ordered().context("基准无效")?;
     let candidate = candidate.ordered().context("候选无效")?;
     ensure!(base.len() == candidate.len(), "两侧档位数不一致");
+    for (a, b) in base.iter().zip(&candidate) {
+        let name = &a.profile;
+        ensure!(name == &b.profile, "档位不匹配 {name} 与 {}", b.profile);
+        ensure!(a.uma_id == b.uma_id && a.cards == b.cards, "{name} 马娘或卡组不匹配");
+    }
     let mut results = BTreeMap::new();
     for (a, b) in base.into_iter().zip(candidate) {
         let name = a.profile;
-        ensure!(name == b.profile, "档位不匹配 {name} 与 {}", b.profile);
-        ensure!(a.uma_id == b.uma_id && a.cards == b.cards, "{name} 马娘或卡组不匹配");
-        let pairs = a.runs.len();
-        ensure!(pairs == b.runs.len(), "{name} 两侧局数不一致");
-        let mut differences = Vec::with_capacity(pairs);
+        if !common_seeds {
+            ensure!(a.runs.len() == b.runs.len(), "{name} 两侧局数不一致");
+        }
+        let mut differences = Vec::with_capacity(a.runs.len().min(b.runs.len()));
         let mut failures = 0_i64;
-        for (x, y) in a.runs.iter().zip(b.runs) {
+        // 两侧已按种子排序。只在全量校验后才允许跳过未配对记录。
+        let mut right = b.runs.iter().peekable();
+        for x in a.runs {
+            if common_seeds {
+                while right.next_if(|y| y.seed < x.seed).is_some() {}
+                if right.peek().is_none_or(|y| y.seed != x.seed) {
+                    continue;
+                }
+            }
+            let y = right.next().context("候选缺少配对记录")?;
             ensure!(x.seed == y.seed, "{name} 种子不匹配 {} 与 {}", x.seed, y.seed);
             differences.push(f64::from(y.official_score) - f64::from(x.official_score));
             failures += i64::from(y.career_failed) - i64::from(x.career_failed);
         }
+        let pairs = differences.len();
+        ensure!(pairs > 0, "{name} 没有共同种子");
         let (delta, se) = estimate(&differences)?;
         let z = se.filter(|s| *s > 0.0).map(|s| delta / s);
         ensure!(z.is_none_or(f64::is_finite), "{name} z 溢出");
@@ -242,8 +257,28 @@ fn paired(base: Samples, candidate: Samples) -> Result<BTreeMap<String, Comparis
     Ok(results)
 }
 
-pub(super) fn compare(base: &str, candidate: &str) -> Result<()> {
-    let results = paired(Samples::read(base)?, Samples::read(candidate)?)?;
+fn compare_args(args: &[String]) -> Result<(&str, &str, bool)> {
+    let mut common_seeds = false;
+    let mut paths = Vec::new();
+    for arg in args {
+        if arg == "--common-seeds" {
+            ensure!(!common_seeds, "重复参数 {arg}");
+            common_seeds = true;
+        } else {
+            ensure!(!arg.starts_with("--") && !arg.is_empty(), "无效参数 {arg}");
+            paths.push(arg.as_str());
+        }
+    }
+    let [base, candidate] = paths.as_slice() else {
+        bail!("用法：compare [--common-seeds] <基准.json> <候选.json>");
+    };
+    Ok((base, candidate, common_seeds))
+}
+
+/// 按档位和种子比较两份基准，默认严格配对，指定 `--common-seeds` 时仅统计每档交集。
+pub(super) fn compare(args: &[String]) -> Result<()> {
+    let (base, candidate, common_seeds) = compare_args(args)?;
+    let results = paired(Samples::read(base)?, Samples::read(candidate)?, common_seeds)?;
     println!("{}", serde_json::to_string_pretty(&results)?);
     Ok(())
 }

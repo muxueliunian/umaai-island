@@ -1,6 +1,8 @@
 //! 无人岛基策的只读估值。五维使用引擎原值和官方查分表，其他资源折为同量纲的边际分。
 
 mod events;
+#[cfg(test)]
+mod injury_tests;
 mod resources;
 
 use anyhow::{Context, Result, ensure};
@@ -188,31 +190,22 @@ impl Board<'_> {
         if slot == 4 {
             return Ok(self.recover(preview.failure_vitality));
         }
-        let severe = preview.failure_rate >= 30;
-        let mut loss = self.recover(preview.failure_vitality + if severe { 10 } else { 0 })
-            + self.motivation(if severe { -2 } else { -1 });
         let uma = self.game.uma();
-        if severe && uma.flags.lucky_count == 0 && uma.flags.ill.is_empty() {
-            loss -= self.cure();
-        }
-        for (i, &before) in uma.five_status.iter().enumerate() {
-            let fixed = match (i == slot, severe) {
-                (true, true) => -10,
-                (true, false) => -5,
-                _ => 0,
-            };
-            let score = |delta| -> Result<f64> {
+        let on_hit = self.flags(&self.game.bad_trainer_flags()) - self.flags(&uma.flags);
+        let mut expected = 0.0;
+        for (chance, injury) in IslandGame::injury_branches(slot, preview.failure_rate)? {
+            let stats = injury.expected_stats(|i, delta| {
+                let before = uma.five_status[i];
                 let after = apply_layer(before, uma.five_status_limit[i], delta)?;
                 Ok(self.marginal(i, before, after))
-            };
-            // 重伤额外无放回抽两项，每项概率 2/5，可与主项叠加后一次扣减。
-            loss += if severe {
-                0.6 * score(fixed)? + 0.4 * score(fixed - 10)?
-            } else {
-                score(fixed)?
-            };
+            })?;
+            let effect = stats
+                + self.recover(preview.failure_vitality + injury.vitality)
+                + self.motivation(injury.motivation)
+                + injury.bad_trainer * on_hit;
+            expected += chance * effect;
         }
-        Ok(loss)
+        Ok(expected)
     }
 
     fn partners(&self, preview: &TrainingPreview, island: bool) -> Result<f64> {

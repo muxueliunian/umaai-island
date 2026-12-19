@@ -25,6 +25,22 @@ fn conditions(participants: &Participants) -> TrainingConditions<'_> {
     }
 }
 
+fn full_level(game: &IslandGame, card: &SupportCard, state: &TrainingConditions<'_>) -> Result<Resolved> {
+    let panel = game.data.card_effects(card.card_id, card.rank, None, false)?;
+    resolve_card(&game.base.deck, card, &panel, state, SPEED)
+}
+
+fn dynamic(
+    card: &SupportCard,
+    deck: &[SupportCard],
+    state: &TrainingConditions<'_>,
+    position: Position,
+) -> Result<CardTrainingEffect> {
+    let mut effect = CardTrainingEffect::default();
+    unique::resolve(card, deck, state, position, &mut effect)?;
+    Ok(effect)
+}
+
 #[test]
 fn five_high_motivation_cards_at_worst_mood_still_complete_training() -> Result<()> {
     let fixture = test_game()?;
@@ -47,7 +63,7 @@ fn five_high_motivation_cards_at_worst_mood_still_complete_training() -> Result<
     game.base.uma.vital = 100;
     let speed = Action::Train(0);
     let group = game.participants(&speed)?;
-    let effects = SupportEffects::resolve(&game.base.deck, &game.data, false, &conditions(&group), false)?;
+    let effects = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), false)?;
     assert_eq!(effects.factors[0].motivation, 420);
     game.base.uma.motivation = 2;
     assert!(game.training_preview(&speed)?.lower[0] > 0);
@@ -84,8 +100,8 @@ fn region_controls_unlock_and_friendship_uses_two_factors() -> Result<()> {
     let game = test_game()?;
     let participants = Participants::default();
     let resolve = |card: &SupportCard, tw| {
-        let passive = game.data.passive(card.card_id);
-        resolve_card(&game.base.deck, card, passive, tw, &conditions(&participants), SPEED)
+        let panel = game.data.card_effects(card.card_id, card.rank, None, tw)?;
+        resolve_card(&game.base.deck, card, &panel, &conditions(&participants), SPEED)
     };
     let guts = SupportCard::new(300194)?;
     let card = resolve(&guts, false)?;
@@ -126,7 +142,7 @@ fn learned_skills_are_separate_counts_with_per_card_limits() -> Result<()> {
             (LearnedSkills::new(u16::MAX, u16::MAX, u16::MAX), limit),
         ] {
             state.learned_skills = skills;
-            let result = resolve_card(&game.base.deck, &card, game.data.passive(id), false, &state, SPEED)?;
+            let result = full_level(&game, &card, &state)?;
             let mut bonus = card.card_value().bonus;
             if target < 5 {
                 bonus[target] += value;
@@ -144,21 +160,11 @@ fn locked_dynamic_effect_is_skipped_until_the_taiwan_level_threshold() -> Result
     let participants = Participants::default();
     let mut state = conditions(&participants);
     state.learned_skills = LearnedSkills::new(3, 0, 0);
-    // 当前 116 型没有解锁差异，注入 Lv40 门槛验证地区与突破档分支。
-    let gate = Passive {
-        tw_unlock: 40,
-        ..Passive::default()
-    };
-    for (rank, expected) in [(0, 0), (1, 0), (2, 3), (4, 3)] {
-        let card = SupportCard::new(302270 + rank)?;
-        assert_eq!(
-            resolve_card(&game.base.deck, &card, gate, true, &state, SPEED)?.bonus[4],
-            expected
-        );
-        assert_eq!(
-            resolve_card(&game.base.deck, &card, gate, false, &state, SPEED)?.bonus[4],
-            3
-        );
+    let card = SupportCard::new(302274)?;
+    for (level, expected) in [(1, 0), (29, 0), (30, 3), (50, 3)] {
+        let panel = game.data.card_effects(30227, 4, Some(level), true)?;
+        let actual = resolve_card(&game.base.deck, &card, &panel, &state, SPEED)?;
+        assert_eq!(actual.bonus[4], panel.regular.bonus[4] + expected);
     }
     Ok(())
 }
@@ -168,9 +174,9 @@ fn maximum_and_current_vitality_use_different_units_and_rounding() -> Result<()>
     let game = test_game()?;
     let participants = Participants::default();
     let mut state = conditions(&participants);
-    let training = |id, state: &TrainingConditions<'_>| -> Result<i32> {
+    let training = |id: u32, state: &TrainingConditions<'_>| -> Result<i32> {
         let card = SupportCard::new(id * 10 + 4)?;
-        Ok(resolve_card(&game.base.deck, &card, game.data.passive(id), false, state, SPEED)?.parts[1].training)
+        Ok(full_level(&game, &card, state)?.parts[1].training)
     };
     state.vital = 0;
     for (maximum, expected) in [
@@ -298,15 +304,15 @@ fn total_friendship_counts_absent_supports_and_rounds_before_island_scaling() ->
         }
         for id in [30099, 30111, 30208] {
             let card = SupportCard::new(id * 10 + 4)?;
-            let result = resolve_card(&game.base.deck, &card, game.data.passive(id), false, &state, SPEED)?;
+            let result = full_level(&game, &card, &state)?;
             assert_eq!(result.parts[1].training, expected, "{id} 总牵绊 {total}");
         }
     }
     // 屋内耐力按 15% 权重分别换算 30208 的面板 10 和固有 5，得到 1 + 0。
-    let effects = SupportEffects::resolve(&game.base.deck, &game.data, false, &state, true)?;
+    let effects = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, true)?;
     assert_eq!(effects.factors.map(|f| f.training), [3, 1, 3, 1, 1, 10]);
     game.base.deck[5].friendship = 101;
-    assert!(SupportEffects::resolve(&game.base.deck, &game.data, false, &state, true).is_err());
+    assert!(SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, true).is_err());
     Ok(())
 }
 
@@ -322,14 +328,7 @@ fn participant_count_includes_indoor_cards_and_tucker_once_but_excludes_pj_and_s
     let percent = |game: &IslandGame, action: &Action| -> Result<i32> {
         let group = game.participants(action)?;
         let deck = &game.base.deck;
-        let result = resolve_card(
-            deck,
-            &deck[0],
-            game.data.passive(30102),
-            false,
-            &conditions(&group),
-            SPEED,
-        )?;
+        let result = resolve_card(deck, &deck[0], &game.card_effects[0], &conditions(&group), SPEED)?;
         Ok(result.parts[1].training)
     };
     assert_eq!(percent(&game, &Action::Train(0))?, 10);
@@ -358,15 +357,15 @@ fn fans_use_complete_steps_and_default_to_zero() -> Result<()> {
         (u32::MAX, 20),
     ] {
         state.fans = Some(fans);
-        let result = resolve_card(deck, &deck[0], game.data.passive(30086), false, &state, SPEED)?;
+        let result = resolve_card(deck, &deck[0], &game.card_effects[0], &state, SPEED)?;
         assert_eq!(result.parts[1].training, expected, "{fans} 粉丝");
     }
     state.fans = Some(199_999);
-    let effects = SupportEffects::resolve(deck, &game.data, false, &state, true)?;
+    let effects = SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
     assert_eq!(effects.factors.map(|f| f.training), [11, 0, 7, 0, 0, 9]);
     state.fans = None;
-    let effect = unique::resolve(&deck[0], deck, &state, SPEED)?;
-    assert_eq!(effect, CardTrainingEffect::from(deck[0].card_value()));
+    let effect = dynamic(&deck[0], deck, &state, SPEED)?;
+    assert_eq!(effect, CardTrainingEffect::default());
     Ok(())
 }
 
@@ -376,7 +375,7 @@ fn off_specialty_requires_bond_and_a_known_training_position() -> Result<()> {
     let percent = |game: &IslandGame, action: Action| -> Result<i32> {
         let group = game.participants(&action)?;
         let island = action == Action::IslandTrain;
-        let effects = SupportEffects::resolve(&game.base.deck, &game.data, false, &conditions(&group), island)?;
+        let effects = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), island)?;
         Ok(effects.factors[0].training)
     };
     for turn in [6, 36] {
@@ -409,6 +408,24 @@ fn off_specialty_requires_bond_and_a_known_training_position() -> Result<()> {
 }
 
 #[test]
+fn threshold_preserves_actual_level_and_both_30137_conditions() -> Result<()> {
+    let game = test_game()?;
+    let participants = Participants::default();
+    let state = conditions(&participants);
+    let mut card = SupportCard::new(301374)?;
+    card.friendship = 100;
+    for (level, unlocked) in [(29, false), (30, true)] {
+        let panel = game.data.card_effects(30137, 4, Some(level), true)?;
+        let result = resolve_card(&game.base.deck, &card, &panel, &state, SPEED)?;
+        assert_eq!(result.parts[0].friendship, 15);
+        assert_eq!(result.parts[1].friendship, if unlocked { 10 } else { 0 });
+        assert_eq!(result.parts[1].motivation, if unlocked { 15 } else { 0 });
+        assert_eq!(result.bonus[5], i32::from(unlocked));
+    }
+    Ok(())
+}
+
+#[test]
 fn group_card_applies_both_full_bond_conditions_and_scales_each_friendship_factor() -> Result<()> {
     let mut game = first_period_board([301374, 301794, 302014, 302274, 302554, 302574], 100)?;
     game.base.distribution[0] = vec![0];
@@ -419,7 +436,7 @@ fn group_card_applies_both_full_bond_conditions_and_scales_each_friendship_facto
         let group = game.participants(&Action::IslandTrain)?;
         let state = conditions(&group);
         let deck = &game.base.deck;
-        let result = SupportEffects::resolve(deck, &game.data, false, &state, true)?;
+        let result = SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
         let speed = &result.factors[0];
         let pt = &result.factors[5];
         if bond == 99 {
@@ -434,7 +451,7 @@ fn group_card_applies_both_full_bond_conditions_and_scales_each_friendship_facto
     // 团体效果结束后仍有干劲效果和技能 Pt，友情不参与乘算。
     game.base.friend.group_buff_turn = 0;
     let group = game.participants(&Action::Train(0))?;
-    let result = SupportEffects::resolve(&game.base.deck, &game.data, false, &conditions(&group), false)?;
+    let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), false)?;
     assert!(result.factors[0].friendship.is_empty());
     assert_eq!((result.factors[0].motivation, result.factors[5].flat), (15, 1));
     Ok(())
@@ -456,7 +473,7 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
             state.friend_counts.fill(4);
             for (count, expected) in [(0, 0), (1, 3), (2, 6), (3, 9), (4, 12), (5, 15), (6, 15), (u8::MAX, 15)] {
                 state.friend_counts[slot] = count;
-                let result = SupportEffects::resolve(deck, &game.data, false, &state, false)?;
+                let result = SupportEffects::resolve(deck, &game.card_effects, &state, false)?;
                 let factors = &result.factors[train].friendship;
                 if count == 0 {
                     assert_eq!(factors, &[regular]);
@@ -469,9 +486,9 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
         let group = game.participants(&Action::IslandTrain)?;
         assert!(group.is_shining(slot));
         let mut state = conditions(&group);
-        SupportEffects::resolve(deck, &game.data, false, &state, true)?;
+        SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
         state.friend_counts[slot] = 1;
-        let result = SupportEffects::resolve(deck, &game.data, false, &state, true)?;
+        let result = SupportEffects::resolve(deck, &game.card_effects, &state, true)?;
         assert_eq!(
             result.factors[train].friendship,
             [regular * ISLAND_SCALE[train][train] / 100]
@@ -480,7 +497,7 @@ fn friendship_stacks_use_the_participating_slot_and_cap_before_multiplication() 
         game.house = vec![slot];
         let indoor = game.participants(&Action::IslandTrain)?;
         state.participants = &indoor;
-        let result = SupportEffects::resolve(&game.base.deck, &game.data, false, &state, true)?;
+        let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, true)?;
         assert!(result.factors[train].friendship.is_empty());
         game.house.clear();
     }
@@ -494,7 +511,7 @@ fn low_vitality_bonus_uses_base_friendship_above_thirty() -> Result<()> {
     game.base.distribution[3] = vec![0, 1];
     game.base.add_friendship(&mut game.persons, 1, 80);
     let group = game.participants(&Action::Train(3))?;
-    let result = SupportEffects::resolve(&game.base.deck, &game.data, false, &conditions(&group), false)?;
+    let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &conditions(&group), false)?;
     assert_eq!(result.factors[3].friendship, [25]);
 
     game.base.distribution[3] = vec![0];
@@ -505,12 +522,12 @@ fn low_vitality_bonus_uses_base_friendship_above_thirty() -> Result<()> {
         let island = action == Action::IslandTrain;
         for vital in [0, 29, 30] {
             state.vital = vital;
-            let result = SupportEffects::resolve(&game.base.deck, &game.data, false, &state, island)?;
+            let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, island)?;
             assert_eq!(result.factors[3].friendship, if island { [10, 7] } else { [20, 15] });
         }
         for vital in [31, 100] {
             state.vital = vital;
-            let result = SupportEffects::resolve(&game.base.deck, &game.data, false, &state, island)?;
+            let result = SupportEffects::resolve(&game.base.deck, &game.card_effects, &state, island)?;
             assert_eq!(result.factors[3].friendship, if island { [10] } else { [20] });
         }
     }
@@ -525,8 +542,8 @@ fn other_stages_do_not_duplicate_training_bonuses_or_accept_unknown_parameters()
     for id in [30108, 30146, 30148, 30160, 30188, 30207] {
         let mut card = SupportCard::new(id * 10 + 4)?;
         card.friendship = 100;
-        let effect = unique::resolve(&card, &game.base.deck, &state, SPEED)?;
-        assert_eq!(effect, CardTrainingEffect::from(card.card_value()), "{id}");
+        let effect = dynamic(&card, &game.base.deck, &state, SPEED)?;
+        assert_eq!(effect, CardTrainingEffect::default(), "{id}");
     }
     for (kind, params) in [
         (1, vec![101, 80]),
@@ -552,9 +569,9 @@ fn other_stages_do_not_duplicate_training_bonuses_or_accept_unknown_parameters()
         row.unique_effect_type = kind;
         row.unique_effect_param = params;
         card.data = Box::leak(Box::new(row));
-        let result = unique::resolve(&card, &game.base.deck, &state, SPEED);
+        let result = dynamic(&card, &game.base.deck, &state, SPEED);
         if kind >= 24 {
-            assert_eq!(result?, CardTrainingEffect::from(card.card_value()));
+            assert_eq!(result?, CardTrainingEffect::default());
             continue;
         }
         let error = result.expect_err("已知固有参数异常必须拒绝");
@@ -577,7 +594,7 @@ fn all_cards_resolve_without_fans_or_shining() -> Result<()> {
         let id = data.card_id;
         for rank in 0..=4 {
             let card = SupportCard::new(id * 10 + rank)?;
-            resolve_card(&game.base.deck, &card, game.data.passive(id), false, &state, SPEED)?;
+            full_level(&game, &card, &state)?;
         }
     }
     Ok(())
@@ -604,8 +621,8 @@ fn island_and_camp_skip_ordinary_levels_and_island_does_not_add_stacks() -> Resu
         let mut state = conditions(&group);
         state.ordinary_level = None;
         let card = &game.base.deck[0];
-        let actual = unique::resolve(card, &game.base.deck, &state, SPEED)?;
-        assert_eq!(actual, CardTrainingEffect::from(card.card_value()));
+        let actual = dynamic(card, &game.base.deck, &state, SPEED)?;
+        assert_eq!(actual, CardTrainingEffect::default());
     }
     let mut game = first_period_facilities([300914, 301794, 302014, 302274, 302554, 302574], 100, [10510, 10210])?;
     game.base.distribution[4] = vec![0];

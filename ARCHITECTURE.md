@@ -28,6 +28,7 @@ island-launcher  版本查询，尚未配置发布渠道
 | 人员、灵感标记与牵绊 | [roster.rs](crates/island-core/src/game/roster.rs) |
 | 事件生成与结算 | [通用事件](crates/island-core/src/game/events/effects.rs)、[行动与结局](crates/island-core/src/game/events/mod.rs)、[塔克](crates/island-core/src/game/events/tucker.rs) |
 | 灵感与属性换算 | [卡池](crates/island-core/src/data/hints.rs)、[领取与等级账本](crates/island-core/src/game/events/hints.rs)、[单层五维](crates/island-core/src/game/rewards.rs) |
+| 支援卡等级与固有解锁 | [两服词条](data/card_effects.json)、[逐级求值](crates/island-core/src/data/cards.rs)、[卡组等级与切服](crates/island-core/src/game/mod.rs) |
 | 训练资产、预览与结算 | [training.rs](crates/island-core/src/data/training.rs)、[行动结算](crates/island-core/src/game/training/mod.rs)、[支援效果](crates/island-core/src/game/training/support.rs)、[动态固有](crates/island-core/src/game/training/support/unique.rs)、[跨回合固有](crates/island-core/src/game/training/history.rs)、[数值计算](crates/island-core/src/game/training/numeric.rs) |
 | 建局和只读快照 | [game/mod.rs](crates/island-core/src/game/mod.rs) |
 | 阶段与动作 | [stage.rs](crates/island-core/src/game/stage.rs)、[action.rs](crates/island-core/src/game/action.rs) |
@@ -66,6 +67,8 @@ search  → trainer, value, game
 
 `IslandData` 在加载时校验九张剧本专表，查询时用完整设施状态编号、卡组档位和期次。提交时将目标和各项累计费用一起锁定。结算只应用已达节点能覆盖的计划前缀。
 
+[两服词条](data/card_effects.json)提供训练、赛后与粉丝加成及固有解锁等级。`IslandGame` 建局时按当前突破档满级解析卡组，`set_card_levels` 和切服会重新解析。训练和赛奖复用这份结果。
+
 [灵感池](data/hints.json)、[两服赛历](data/race_calendar.json)和[目标](data/race_goals.json)由剧本维护。`Construction::from_deck` 按卡组返回建设状态与可选的塔克卡号与突破档组合值。无塔克取 `deck_id = 0`，跳过塔克的临时效果、事件、外出与链接奖励。
 
 [ADR-0002](docs/adr/已采纳/0002-已采纳-通用前向模拟.md)规定主循环和搜索共用前向模拟。`IslandGame::newgame` 默认日服，`Runner::run_game` 负责注入规则主种子并推进。手动驱动先调 `set_rule_master`，再交替调用 `Game::run_stage` 和 `Game::next`。
@@ -92,8 +95,8 @@ search  → trainer, value, game
 
 ## 离线工具
 
-- `bench` 通过 `std::thread::scope` 在每档内并发跑局，各局用同一个种子值分别初始化规则流与决策流，按种子排序后汇总。搜索默认一次跑一局，保留局内并行。`compare` 校验档位、衣装与有序卡组后按种子逐局相减。
-- `audit-capture` 分服建局，台服先调用 `use_taiwan_training()`。`panel_preview` 在临时副本上读取行动前条件，复用训练计算。`race_fans_preview` 复用同服赛历和头名估算。实测与预测只在统计时比较，不推进主局。
+- `bench` 通过 `std::thread::scope` 在每档内并发跑局，各局用同一个种子值分别初始化规则流与决策流，按种子排序后汇总。搜索默认一次跑一局，保留局内并行。`compare` 校验档位、衣装与有序卡组后按种子逐局相减，`--common-seeds` 在每档内取交集。
+- `audit-capture` 按服别和可选的局级 `card_levels` 建局，台服先调用 `use_taiwan_training()`。`panel_preview` 在临时副本上读取行动前条件，复用训练计算。`race_fans_preview` 复用报名时的名次与粉丝估算，跳过资格检查。实测与预测只在统计时比较，不推进主局。
 
 ## 引擎与剧本约束
 

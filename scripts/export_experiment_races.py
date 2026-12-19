@@ -130,7 +130,8 @@ def card_bonus(db, code, card):
 
 def verify_calendar(programs, calendar):
     # 两版主表的 133 个目标恰好相同。必须在筛选目标前核对整份台服赛历。
-    fields = ("id", "grade", "need_fans", "field_size", "ground", "distance", "permission", "slot")
+    fields = ("id", "grade", "need_fans", "field_size", "ground", "distance", "permission", "slot",
+              "base_fans", "placed_fans")
     indexed = {}
     for region in ("shared", "tw"):
         for row in calendar[region]["programs"]:

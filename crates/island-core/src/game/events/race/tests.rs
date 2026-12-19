@@ -25,18 +25,20 @@ fn finish(game: &mut IslandGame) -> Result<()> {
 }
 
 #[test]
-fn fan_preview_uses_raw_grades_ura_days_and_server_membership() -> Result<()> {
+fn fan_preview_uses_program_fans_aptitudes_and_server_membership() -> Result<()> {
     let mut game = test_game()?;
+    assert_eq!(game.deck_fan_bonus(), 55);
     let before = game.clone();
     for (day, id, expected) in [
-        (12, 1090, 1120),
-        (20, 633, 5760),
-        (23, 623, 10400),
-        (31, 162, 16800),
-        (69, 3101, 16800),
-        (74, 2001, 11200),
-        (76, 2101, 16000),
-        (78, 2201, 48000),
+        (12, 1090, 1139),
+        (20, 633, 4719),
+        (23, 623, 10578),
+        (31, 162, 17088),
+        // 日服 3101 短距适性 D，第 4 名实际基数 785。
+        (69, 3101, 1277),
+        (74, 2001, 11392),
+        (76, 2101, 16275),
+        (78, 2201, 48825),
     ] {
         assert_eq!(game.race_fans_preview(day, id)?, expected);
     }
@@ -45,7 +47,7 @@ fn fan_preview_uses_raw_grades_ura_days_and_server_membership() -> Result<()> {
     assert_eq!(game, before);
     game.use_taiwan_training()?;
     assert!(game.race_fans_preview(69, 3101).is_err());
-    assert_eq!(game.race_fans_preview(20, 633)?, 5760);
+    assert_eq!(game.race_fans_preview(20, 633)?, 4719);
     Ok(())
 }
 
@@ -62,7 +64,7 @@ fn debut_is_credited_once_at_end() -> Result<()> {
     let points = game.progress()?.view().points;
     finish(&mut game)?;
     assert!(game.uma().win_races.contains_turn(11));
-    assert_eq!(game.view().fans, Some(1121));
+    assert_eq!(game.view().fans, Some(1140));
     let race = game.last_race().context("出道赛")?;
     assert_eq!((race.program_id, race.rank, race.development), (1090, 1, 60));
     assert_eq!(game.progress()?.view().points, points + 60);
@@ -167,7 +169,7 @@ fn new_fan_total_reaches_card_30086_on_the_following_panel() -> Result<()> {
     panel(&mut lower, 13)?;
     lower.reset_distribution();
     lower.base.distribution[0] = vec![0];
-    game.fans = Some(200_000 - 1120);
+    game.fans = Some(200_000 - game.race_fans_preview(12, 1090)?);
     finish(&mut game)?;
     assert!(game.next());
     panel(&mut game, 13)?;

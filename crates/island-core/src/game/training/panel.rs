@@ -160,9 +160,9 @@ impl IslandGame {
     }
 
     fn set_panel_roster(&mut self, context: &PanelContext) -> Result<()> {
-        for (card, count) in self.base.deck.iter().zip(context.friend_counts) {
+        for (slot, (card, count)) in self.base.deck.iter().zip(context.friend_counts).enumerate() {
             ensure!(
-                count == 0 || (count <= 5 && self.tracks_friend_training(card)),
+                count == 0 || (count <= 5 && self.tracks_friend_training(slot, card)),
                 "支援卡 {} 不能持有 {count} 层友情训练固有",
                 card.card_id
             );

@@ -1,6 +1,6 @@
 # 无人岛基准
 
-[decks.json](decks.json) 固定四档，按 `profile`、`uma_id` 和六个有序卡号复现。卡号末位是突破档。继承等共用参数见 [ai_config.toml](../data/ai_config.toml)，剧本策略见 [island_config.toml](../data/island_config.toml)。
+[decks.json](decks.json) 固定四档，按 `profile`、`uma_id` 和六个有序卡号复现。卡号末位是突破档，逐槽取该档满级。自选赛默认要求场地和距离适性均至少 B。继承等共用参数见 [ai_config.toml](../data/ai_config.toml)，剧本策略见 [island_config.toml](../data/island_config.toml)。
 
 | 档位 | 评测条件 |
 |---|---|
@@ -9,33 +9,30 @@
 | `low_lb` | 同马，默认六卡全部改为 0 突，建设预算档 2 |
 | `tight_race` | 109001，默认满破六卡，检查目标赛程与粉丝门槛 |
 
+## 2C 基线
+
+2026-12-19 按新的训练失败、逐级词条、逐场粉丝和自选赛规则重录日服四档。[随机](baselines/random-s1-100.json)与[基策](baselines/island-s1-100.json)每档各 100 局，[搜索](baselines/search-n32-no-darc-s1-20.json)每档 20 局，共 880 局。与 2B（`a774c41`）相比，四档各训练员的生涯失败率均未变化。旧版复跑、逐档分差及训练员配对见[同种子对照](../docs/tests_overview.md#四档同种子对照)。
+
 ## 复跑与配对
 
-在仓根使用 Release 版 `island-tools`。以下是正式重录命令，会写入 `baselines/`。试跑时将输出改到 `logs/`。每份文件含全部四档，文件名依次记训练员、搜索条件（如适用）、种子起止值，两端均计入。搜索内部已有并发，示例只并行非搜索局。
+在仓根使用 Release 版 `island-tools`。下列命令先写入 `logs/`，逐份与归档配对。每份文件含全部四档，文件名依次记训练员、搜索条件（如适用）、种子起止值，两端均计入。搜索内部已有并发，示例只并行非搜索局。
 
 ```powershell
 cargo build --release --offline --locked -p island-tools
-New-Item -ItemType Directory -Force -Path benchmark/baselines,logs | Out-Null
+$dir = 'logs/bench'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $tool = './target/release/island-tools.exe'
-$dir = 'benchmark/baselines'
 & $tool bench --profile all --trainer random --seed 1 --runs 100 --threads 4 --out "$dir/random-s1-100.json"
 & $tool bench --profile all --trainer island --seed 1 --runs 100 --threads 4 --out "$dir/island-s1-100.json"
 & $tool bench --profile all --trainer search --search-n 32 --no-darc --seed 1 --runs 20 --threads 1 --out "$dir/search-n32-no-darc-s1-20.json"
 & $tool compare "$dir/random-s1-100.json" "$dir/island-s1-100.json"
-```
-
-搜索对照从基策原始记录中按种子取 1–20，丢弃百局汇总，临时文件不归档。配对键为 `(profile, seed)`，重复、两侧键集不一致或同档衣装与有序卡组不匹配时报错。
-
-```powershell
-$base = Get-Content -Raw "$dir/island-s1-100.json" | ConvertFrom-Json
-$slice = foreach ($p in $base.profiles) {
-    $runs = @($p.runs | Where-Object { $_.seed -ge 1 -and $_.seed -le 20 })
-    if ($runs.Count -ne 20) { throw "档位 $($p.profile) 缺少配对记录或含重复记录" }
-    @{ profile = $p.profile; uma_id = $p.uma_id; cards = $p.cards; runs = $runs }
+& $tool compare --common-seeds "$dir/island-s1-100.json" "$dir/search-n32-no-darc-s1-20.json"
+foreach ($file in 'random-s1-100.json','island-s1-100.json','search-n32-no-darc-s1-20.json') {
+    & $tool compare "benchmark/baselines/$file" "$dir/$file"
 }
-@{ profiles = @($slice) } | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 logs/island-s1-20.json
-& $tool compare logs/island-s1-20.json "$dir/search-n32-no-darc-s1-20.json"
 ```
+
+默认按 `(profile, seed)` 严格配对，两侧键集必须相同。`--common-seeds` 按档位分别取种子交集，任一档交集为空即报错。例如上面的搜索对基策每档只比较种子 1–20，核对输出 `pairs = 20`。两种模式均先校验完整输入，拒绝重复档位、同档重复种子、档位集合不一致、同档衣装或六卡顺序不一致。统计仅取配对原始记录，忽略文件内的汇总。
 
 ## 统计与重录
 

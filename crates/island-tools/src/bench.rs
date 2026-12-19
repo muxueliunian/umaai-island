@@ -193,7 +193,7 @@ impl Experiment {
             &self.settings.race_grades,
             self.data.clone(),
         )?;
-        game.configure(&self.config);
+        game.configure(&self.config)?;
         Ok(game)
     }
 

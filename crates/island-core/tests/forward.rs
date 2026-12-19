@@ -40,7 +40,7 @@ impl Trainer<IslandGame> for TrainingRun {
 fn run(cfg: &Config, data: Arc<IslandData>, deck_id: u8) -> Result<()> {
     let mut game = build_game(cfg, data)?;
     let island = IslandConfig::load(testing::data_dir().join("island_config.toml"), None)?;
-    game.configure(&island);
+    game.configure(&island)?;
     game.set_rule_master(cfg.sim.seed);
     assert_eq!(game.view().construction.context("开局建设")?.deck_id, deck_id);
     assert_eq!(game.friend.card_id.is_some(), deck_id != 0);

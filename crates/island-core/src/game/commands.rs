@@ -27,9 +27,26 @@ impl HomeCommands {
     }
 }
 
+/// 当前实际报名节目的赛后收益，供动作估值读取。
+pub(crate) struct RacePreview {
+    /// 当天入账的发展 Pt。
+    pub(crate) development: u16,
+    /// 按预计名次和卡组加成折算的新增粉丝。
+    pub(crate) fans: u32,
+    /// 自选赛的奖励档位。
+    pub(crate) tier: Option<u8>,
+    /// 赛后属性和技能 Pt 共用的倍率。
+    pub(crate) scale: f64,
+}
+
 impl IslandGame {
     /// 预览合法比赛行动的发展 Pt。预览不会计入建设。
     pub fn race_development_preview(&self, action: &Action) -> Result<u16> {
+        Ok(self.race_preview(action)?.development)
+    }
+
+    /// 按实际报名规则查询同一场比赛的发展 Pt、粉丝、奖励档位及赛后倍率。
+    pub(crate) fn race_preview(&self, action: &Action) -> Result<RacePreview> {
         ensure!(
             matches!(action, Action::TargetRace | Action::FinalRace | Action::Race),
             "不是比赛行动"
@@ -37,7 +54,12 @@ impl IslandGame {
         self.ensure_action(action)?;
         let day = self.day()?;
         let entry = self.prepare_entry(day, action)?;
-        self.race_development(day, entry.schedule)
+        Ok(RacePreview {
+            development: self.race_development(day, entry.schedule)?,
+            fans: entry.fans,
+            tier: entry.program.tier(),
+            scale: entry.prize_scale(self.base.uma.race_bonus),
+        })
     }
 
     pub(super) fn race_development(&self, day: u8, schedule: Schedule) -> Result<u16> {

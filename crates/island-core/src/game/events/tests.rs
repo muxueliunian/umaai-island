@@ -270,72 +270,122 @@ fn t15_spend_then_build_then_training_hint_then_tucker() -> Result<()> {
 }
 
 #[test]
-fn failure_penalty_uses_the_pre_action_rate_and_only_runs_at_end() -> Result<()> {
-    let mut rng = StdRng::seed_from_u64(6);
-    for (train, vital, rate, loss, mood, hp) in [(0, 35, 28, 5, 3, 35), (0, 34, 30, 30, 2, 44), (4, 10, 50, 0, 4, 15)] {
-        let mut game = test_game()?;
-        game.run_stage(&RandomTrainer, &mut rng)?;
-        assert!(game.next());
-        game.reset_distribution();
-        game.base.uma.vital = vital;
-        game.base.uma.motivation = 4;
-        let action = Action::Train(train);
-        assert_eq!(game.training_preview(&action)?.failure_rate, rate);
-        let start = game.clone();
-        game.settle_training(&action, false, &mut rng)?;
-        assert_eq!(delta(&game, &start), [0; 6]);
-        assert_eq!(game.base.uma.motivation, 4);
-        assert!(game.next());
-        game.run_stage(&RandomTrainer, &mut rng)?;
-        let change = delta(&game, &start);
-        assert_eq!(change.iter().sum::<i32>(), -loss);
-        if rate == 30 {
-            assert!(matches!(change[0], -10 | -20));
-            assert!(change[..5].iter().filter(|&&value| value < 0).count() >= 2);
-        } else {
-            assert_eq!(change[0], -loss);
-        }
-        assert_eq!((game.base.uma.vital, game.base.uma.motivation), (hp, mood));
-        assert_eq!(game.uma().flags.bad_trainer, rate == 30);
-        assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), rate == 30);
-        assert_eq!(game.base.deck, start.base.deck);
-        let paid = game.clone();
-        game.run_stage(&RandomTrainer, &mut rng)?;
-        assert_eq!(game, paid);
+fn injury_probabilities_are_percentages_of_the_first_choice() -> Result<()> {
+    let _game = test_game()?;
+    let data = Data::get()?;
+    let mut light = data.system_event("training_fail")?.clone();
+    assert_eq!(bad_trainer_probability(&light)?, 0.33);
+    assert_eq!(bad_trainer_probability(data.system_event("training_fail_low")?)?, 0.50);
+    light.choices[0].swap(0, 1);
+    light.choices[0][0].prob = 27;
+    assert_eq!(bad_trainer_probability(&light)?, 0.27);
+    for rate in [-1, 101] {
+        light.choices[0][0].prob = rate;
+        assert!(bad_trainer_probability(&light).is_err());
     }
+    light.choices[0].remove(0);
+    assert!(bad_trainer_probability(&light).is_err());
+    assert!(IslandGame::injury_branches(0, 101).is_err());
+    assert!(IslandGame::injury_branches(4, 39).is_err());
+    Ok(())
+}
+
+fn failed_training(train: u8, vital: i32, rate: u8) -> Result<IslandGame> {
+    let mut game = test_game()?;
+    let mut rng = StdRng::seed_from_u64(6);
+    game.run_stage(&RandomTrainer, &mut rng)?;
+    assert!(game.next());
+    game.reset_distribution();
+    game.base.uma.vital = vital;
+    game.base.uma.motivation = 5;
+    game.base.uma.five_status = [1210; 5];
+    let action = Action::Train(train);
+    assert_eq!(game.training_preview(&action)?.failure_rate, rate);
+    let before = game.clone();
+    let untouched = rng.clone();
+    game.settle_training(&action, false, &mut rng)?;
+    assert_eq!(rng, untouched);
+    assert_eq!(game.base.uma.five_status, before.base.uma.five_status);
+    assert_eq!(game.base.uma.flags, before.base.uma.flags);
+    assert_eq!(game.base.uma.motivation, 5);
+    assert_eq!(game.base.deck, before.base.deck);
+    assert!(game.next());
+    Ok(game)
+}
+
+#[test]
+fn same_39_percent_panel_can_give_both_injuries_and_only_hits_spend_luck() -> Result<()> {
+    let root = failed_training(0, 30, 39)?;
+    assert_eq!(root.uma().vital, 30);
+    assert_eq!(root.outcome, TurnOutcome::Injury { train: 0, rate: 39 });
+    let mut seen = [[false; 2]; 2];
+    let mut overlap = false;
+    let mut clinic = None;
+    let mut decision = StdRng::seed_from_u64(91);
+    let untouched = decision.clone();
+    for seed in 0..64 {
+        let mut branch = root.clone();
+        branch.set_rule_master(seed);
+        // 即使行动后的体力对应零失败率，End 仍按原面板判伤。
+        branch.base.uma.vital = 70;
+        branch.base.uma.flags.good_trainer = true;
+        let mut streams = branch.clone().base.take_rule_streams()?;
+        let severe = streams.event.random_bool(0.39);
+        let mut stats = [1210; 5];
+        stats[0] = if severe { 1200 } else { 1204 };
+        if severe {
+            for i in rand::seq::index::sample(&mut streams.event, 5, 2).iter() {
+                stats[i] -= 10;
+            }
+            overlap |= stats[0] == 1190;
+        }
+        let hit = streams.event.random_bool(if severe { 0.50 } else { 0.33 });
+        seen[usize::from(severe)][usize::from(hit)] = true;
+        for lucky in [0, 2] {
+            let mut game = branch.clone();
+            game.base.uma.flags.lucky_count = lucky;
+            game.run_stage(&RandomTrainer, &mut decision)?;
+            assert_eq!(game.clone().base.take_rule_streams()?, streams);
+            assert_eq!(game.strategy, branch.strategy);
+            assert_eq!(decision, untouched);
+            assert_eq!(game.uma().five_status, stats);
+            assert_eq!(game.uma().vital, if severe { 80 } else { 70 });
+            assert_eq!(game.uma().motivation, if severe { 2 } else { 4 });
+            let ill = hit && lucky == 0;
+            assert_eq!(game.uma().flags.good_trainer, !ill);
+            assert_eq!(game.uma().flags.bad_trainer, ill);
+            assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), ill);
+            assert_eq!(game.uma().flags.lucky_count, lucky - i32::from(hit && lucky > 0));
+            let paid = game.clone();
+            game.run_stage(&RandomTrainer, &mut decision)?;
+            assert_eq!(game, paid);
+            if ill {
+                clinic = Some(game);
+            }
+        }
+    }
+    assert_eq!(seen, [[true; 2]; 2]);
+    assert!(overlap);
+    let mut game = clinic.context("缺少练习下手样本")?;
+    game.set_rule_master(root.rule_master().context("规则种子")?);
+    assert!(game.next());
+    game.run_stage(&RandomTrainer, &mut decision)?;
+    assert!(game.next());
+    assert!(game.list_actions()?.contains(&Action::Clinic));
+    game.apply_root_action(&Action::Clinic, &mut decision)?;
+    assert!(!game.uma().flags.bad_trainer);
+    assert!(game.uma().flags.ill.is_empty());
     Ok(())
 }
 
 #[test]
-fn injury_uses_one_lucky_charge_or_opens_the_clinic() -> Result<()> {
-    for (severe, lucky) in [(false, 1), (true, 2), (true, 0)] {
-        let mut game = test_game()?;
-        let mut rng = StdRng::seed_from_u64(91);
-        game.run_stage(&RandomTrainer, &mut rng)?;
-        assert!(game.next());
-        game.base.uma.five_status = [1210; 5];
-        game.base.uma.flags.lucky_count = lucky;
-        game.record_action(1, 0, false)?;
-        game.queue_training_failure(&Action::Train(0), if severe { 30 } else { 29 })?;
-        assert!(game.next());
-        game.run_stage(&RandomTrainer, &mut rng)?;
-        let ill = severe && lucky == 0;
-        assert_eq!(game.uma().flags.bad_trainer, ill);
-        assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), ill);
-        assert_eq!(game.uma().flags.lucky_count, if severe { lucky.min(1) } else { lucky });
-        if !severe {
-            assert_eq!(game.uma().five_status[0], 1204);
-        }
-        assert!(game.next());
-        game.run_stage(&RandomTrainer, &mut rng)?;
-        assert!(game.next());
-        assert_eq!(game.list_actions()?.contains(&Action::Clinic), ill);
-        if ill {
-            game.apply_root_action(&Action::Clinic, &mut rng)?;
-            assert!(!game.uma().flags.bad_trainer);
-            assert!(game.uma().flags.ill.is_empty());
-        }
-    }
+fn wisdom_failure_only_recovers_without_an_end_draw() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(91);
+    let mut wisdom = failed_training(4, 10, 50)?;
+    assert_eq!(wisdom.uma().vital, 15);
+    let before = wisdom.clone();
+    wisdom.run_stage(&RandomTrainer, &mut rng)?;
+    assert_eq!(wisdom.base, before.base);
     Ok(())
 }
 

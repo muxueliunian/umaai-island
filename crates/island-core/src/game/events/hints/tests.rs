@@ -108,9 +108,8 @@ fn japanese_card_30289_keeps_its_skill_and_wisdom_rewards_separate() -> Result<(
     assert_eq!(game.base.uma.five_status[4], start.five_status[4] + 6);
     assert_eq!(game.base.uma.skill_pt, start.skill_pt + 5);
     assert_eq!(game.base.uma.total_hints, start.total_hints);
-    game.use_taiwan_training()?;
     let before = game.clone();
-    game.award_hint(0, &mut StdRng::seed_from_u64(812))?;
+    assert!(game.use_taiwan_training().is_err());
     assert_eq!(game, before);
     Ok(())
 }

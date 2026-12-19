@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use umasim::game::base::{BaseGame, BasePerson};
+use umasim::game::base::BasePerson;
 use umasim::game::{Game, PersonType};
 
 use crate::game::test_game;
@@ -35,17 +35,14 @@ struct Case {
 
 impl Suite {
     fn game(&self, start: &IslandGame) -> Result<IslandGame> {
-        // 部分算例无塔克，仅替换五维、卡组和人头以检查离散的训练输入。
-        let mut game = start.clone();
-        game.base = BaseGame::new(
+        // 按算例的卡组建局，保证人头、逐槽词条和塔克状态来自同一份编组。
+        let mut game = IslandGame::newgame(
             self.uma,
             &self.deck,
             start.base.inherit.clone(),
-            start.data.initial_limits(),
             &start.base.race_grades,
+            start.data.clone(),
         )?;
-        game.persons.clear();
-        game.init_persons()?;
         game.stage = Stage::Train;
         game.base.uma.motivation = 5;
         Ok(game)

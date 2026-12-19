@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, ensure};
 use island_core::{Action, IslandData, IslandGame, PanelContext, PanelInput, TrainingPreview};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use umasim::game::Game;
+
+use super::optional;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,11 +28,6 @@ pub(super) struct Frame {
     tucker_event: Option<Event>,
     #[serde(rename = "rest_outcome", default, deserialize_with = "optional")]
     _rest: Option<Rest>,
-}
-
-// 存证字段可省略，提供时必须是完整对象。
-fn optional<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -146,7 +143,7 @@ struct Comparison<P, A> {
 
 // 只有整帧校验和复算成功后才交给统计。缺测时面板组为空，仍可包含赛果。
 pub(super) struct Observation {
-    fans: Option<Comparison<u32, u32>>,
+    fans: Option<Comparison<u32, Race>>,
     panels: Vec<Comparison<TrainingPreview, Panel>>,
 }
 
@@ -197,7 +194,7 @@ impl Frame {
             ensure!((1..=program.field_size).contains(&race.rank), "比赛名次越界");
             Some(Comparison {
                 predicted: game.race_fans_preview(self.turn, race.program_id)?,
-                actual: race.fans_gained,
+                actual: race,
             })
         } else {
             None
@@ -224,18 +221,23 @@ impl Frame {
 #[derive(Default, Serialize)]
 pub(super) struct Stats {
     skipped_frames: u64,
+    mismatched_panels: u64,
     five_status: [Errors; 5],
     skill_pt: Errors,
     vital: Errors,
     failure_rate: Errors,
     development: Errors,
     fans_gained: Errors,
+    fans_gained_winners: Errors,
 }
 
 impl Stats {
     pub(super) fn observe(&mut self, observation: Observation) {
         if let Some(fans) = observation.fans {
-            self.fans_gained.add(fans.predicted, fans.actual);
+            self.fans_gained.add(fans.predicted, fans.actual.fans_gained);
+            if fans.actual.rank == 1 {
+                self.fans_gained_winners.add(fans.predicted, fans.actual.fans_gained);
+            }
         }
         if observation.panels.is_empty() {
             self.skipped_frames += 1;
@@ -247,13 +249,16 @@ impl Stats {
 
     fn record(&mut self, preview: TrainingPreview, actual: Panel) {
         let gain = |i: usize| i64::from(preview.lower[i]) + i64::from(preview.upper[i]);
+        // 各项均须入账，不能在首个差异处短路。
+        let mut mismatched = false;
         for (i, error) in self.five_status.iter_mut().enumerate() {
-            error.add(gain(i), actual.five_status[i]);
+            mismatched |= error.add(gain(i), actual.five_status[i]);
         }
-        self.skill_pt.add(gain(5), actual.skill_pt);
-        self.vital.add(preview.vitality, actual.vital);
-        self.failure_rate.add(preview.failure_rate, actual.failure_rate);
-        self.development.add(preview.development, actual.development);
+        mismatched |= self.skill_pt.add(gain(5), actual.skill_pt);
+        mismatched |= self.vital.add(preview.vitality, actual.vital);
+        mismatched |= self.failure_rate.add(preview.failure_rate, actual.failure_rate);
+        mismatched |= self.development.add(preview.development, actual.development);
+        self.mismatched_panels += u64::from(mismatched);
     }
 }
 
@@ -266,11 +271,12 @@ struct Errors {
 }
 
 impl Errors {
-    fn add(&mut self, predicted: impl Into<i64>, actual: impl Into<i64>) {
+    fn add(&mut self, predicted: impl Into<i64>, actual: impl Into<i64>) -> bool {
         let error = predicted.into().abs_diff(actual.into());
         self.n += 1;
         self.total += u128::from(error);
         self.max = self.max.max(error);
+        error != 0
     }
 }
 

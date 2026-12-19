@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use umaai::Config;
 use umaai_core::rng::StrategyRng;
 use umasim::game::base::{BaseGame, BasePerson, RuleStreams};
-use umasim::game::{Game, InheritInfo, SupportCard, Trainer};
+use umasim::game::{Game, InheritInfo, Trainer};
 
 pub use action::Action;
 pub use commands::HomeCommands;
@@ -48,7 +48,7 @@ pub use training::{PanelContext, PanelInput, PanelSeat, TrainingPreview};
 use crate::IslandConfig;
 use crate::config::{EventRules, PlanningWeights};
 pub use crate::config::{LearnedSkills, TuckerChoices};
-use crate::data::{Facilities, IslandData, PlanWindow};
+use crate::data::{CardEffects, Facilities, IslandData, PlanWindow};
 
 /// 当前建设窗口和估值资源的值快照，不复制计划与灵感账本。
 #[derive(Clone, Copy)]
@@ -101,6 +101,8 @@ pub struct IslandGame {
     home: Option<HomeCommands>,
     races: racing::Races,
     fans: Option<u32>,
+    // 卡组顺序与底座一致。仅在建局、设置实级和切服时解析，推演分支共享。
+    card_effects: Arc<[CardEffects]>,
     support_history: training::SupportHistory,
     house: Vec<usize>,
     specialty: [i32; 5],
@@ -157,6 +159,7 @@ impl IslandGame {
         base.friend = umasim::game::FriendState::new(tucker)?;
         let races = racing::Races::new_career(base.race_grades.clone())?;
         let mut game = Self {
+            card_effects: Self::resolve_deck(&data, &mut base, false, |_| None)?,
             planning: PlanningWeights::new(&Default::default(), &base.card_type_count),
             base,
             persons: Vec::new(),
@@ -184,13 +187,59 @@ impl IslandGame {
         };
         game.update_race_filter()?;
         game.init_persons()?;
-        game.grant_starting_bonds()?;
+        game.adjust_starting_bonds(0)?;
         Ok(game)
     }
 
-    fn card_unlocked(&self, card: &SupportCard) -> bool {
-        !self.taiwan_training
-            || 15 + (card.data.rarity + card.rank) * 5 >= u32::from(self.data.passive(card.card_id).tw_unlock)
+    fn resolve_deck(
+        data: &IslandData,
+        base: &mut BaseGame,
+        taiwan: bool,
+        level: impl Fn(usize) -> Option<u8>,
+    ) -> Result<Arc<[CardEffects]>> {
+        let mut effects = Vec::with_capacity(base.deck.len());
+        let mut race_bonus = 0;
+        for (slot, card) in base.deck.iter().enumerate() {
+            let effect = data.card_effects(card.card_id, card.rank, level(slot), taiwan)?;
+            race_bonus += effect.regular.saihou + effect.permanent.saihou;
+            effects.push(effect);
+        }
+        base.uma.race_bonus = race_bonus;
+        Ok(effects.into())
+    }
+
+    fn card_unlocked(&self, slot: usize) -> bool {
+        self.card_effects.get(slot).is_some_and(|effect| effect.unlocked)
+    }
+
+    fn deck_fan_bonus(&self) -> u32 {
+        self.card_effects.iter().map(|effect| effect.fan_bonus).sum()
+    }
+
+    /// 逐槽设置六张支援卡的实际等级，默认取各卡当前突破档满级。
+    ///
+    /// 实际等级决定训练词条、卡组固有的解锁门槛、赛后加成与粉丝加成。
+    /// 通用开局属性、出现概率及建设预算仍按突破档确定。更换卡组须重新建局，请勿直接替换底座卡槽。
+    ///
+    /// 卡组不足六张、已报名比赛或等级不在 1 至当前突破档上限之间时返回错误，局面不变。
+    /// 设置等级不追溯已经结算的行动。
+    pub fn set_card_levels(&mut self, levels: [u8; 6]) -> Result<()> {
+        ensure!(self.base.deck.len() == levels.len(), "设置实际等级须有六张支援卡");
+        ensure!(!self.race_entered(), "比赛报名后不能调整支援卡等级");
+        let mut next = self.clone();
+        next.refresh_deck(|slot| levels.get(slot).copied())?;
+        *self = next;
+        Ok(())
+    }
+
+    fn refresh_deck(&mut self, level: impl Fn(usize) -> Option<u8>) -> Result<()> {
+        let opening = self.base.turn == 0 && self.stage == Stage::Begin && self.construction.is_some();
+        let previous = if opening { self.starting_bonds()? } else { 0 };
+        self.card_effects = Self::resolve_deck(&self.data, &mut self.base, self.taiwan_training, level)?;
+        if opening {
+            self.adjust_starting_bonds(previous)?;
+        }
+        Ok(())
     }
 
     /// 登记当前行动前已知的粉丝总数。只接受未执行的行动面板。
@@ -210,12 +259,16 @@ impl IslandGame {
         Ok(())
     }
 
-    /// 加载配置中的规划偏好、概率、塔克选项和已学技能数，不改变已结算事件或已揭示的人员。
-    pub fn configure(&mut self, config: &IslandConfig) {
+    /// 加载策略和事件配置，并同步更新离线局的自选赛档位和限期。配置无效时局面不变。
+    pub fn configure(&mut self, config: &IslandConfig) -> Result<()> {
+        config.validate()?;
+        ensure!(!self.race_entered(), "比赛报名后不能修改配置");
+        self.configure_race_filter(config.min_race_aptitude)?;
         self.planning = PlanningWeights::new(&config.trainer, &self.base.card_type_count);
         self.rules = config.events;
         self.set_tucker_choices(config.tucker_choices);
         self.set_learned_skills(config.learned_skills);
+        Ok(())
     }
 
     /// 设置后续塔克事件的选项。已完成的段数和既有奖励保持不变。
@@ -313,13 +366,14 @@ impl IslandGame {
         progress.commit(&self.data, day, plan)
     }
 
-    /// 使用台服固有解锁等级和灵感池。卡片面板按该突破档的最高等级处理。
+    /// 保留支援卡等级，切换至台服词条、固有、灵感池和赛历。台服缺少卡片时返回错误，局面不变。
     pub fn use_taiwan_training(&mut self) -> Result<()> {
         if !self.taiwan_training {
             ensure!(!self.race_entered(), "比赛报名后不能切换服别");
             self.check_region_change()?;
             let mut next = self.clone();
             next.taiwan_training = true;
+            next.refresh_deck(|slot| self.card_effects.get(slot).map(|effect| effect.level))?;
             next.update_race_filter()?;
             *self = next;
         }

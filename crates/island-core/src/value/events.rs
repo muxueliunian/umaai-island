@@ -144,19 +144,14 @@ impl Board<'_> {
     }
 
     pub(super) fn race(&self, action: &Action) -> Result<f64> {
-        let development = self.game.race_development_preview(action)?;
-        let mut score = self.development(development, false)?;
+        let preview = self.game.race_preview(action)?;
+        let mut score = self.development(preview.development, false)?;
         let key = if *action == Action::Race {
             // 只在已经通过适性和资格检查的节目中取实际报名档位。
-            let tier = self
-                .game
-                .optional_races()?
-                .iter()
-                .filter_map(|race| race.tier())
-                .min()
-                .context("自选比赛无可用档位")?;
-            if self.game.fan_shortfall()? > 0 {
-                score += 1_000.0;
+            let tier = preview.tier.context("自选比赛无可用档位")?;
+            let gap = self.game.fan_shortfall()?;
+            if gap > 0 {
+                score += 1_000.0 * f64::from(preview.fans.min(gap)) / f64::from(gap);
             }
             if let [.., earlier, previous] = self.game.race_history()
                 && earlier.day + 2 == self.day
@@ -179,7 +174,7 @@ impl Board<'_> {
             }
         };
         let event = Data::get()?.system_event(key)?;
-        let scale = f64::from(100 + self.game.uma().race_bonus) / 100.0;
+        let scale = preview.scale;
         let mut best = self.event(event, 0, scale)?;
         if event.player_select {
             for index in 1..event.choices.len() {

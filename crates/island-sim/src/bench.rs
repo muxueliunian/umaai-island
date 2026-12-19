@@ -88,7 +88,7 @@ fn initial_game(root: &Path) -> Result<IslandGame> {
     let cfg = Config::load_with_overlay_file(&dir, root)?;
     let island_cfg = IslandConfig::load_with_overlay_file(&dir, root)?;
     let mut game = build_game(&cfg, IslandData::load(&dir)?.into())?;
-    game.configure(&island_cfg);
+    game.configure(&island_cfg)?;
     Ok(game)
 }
 

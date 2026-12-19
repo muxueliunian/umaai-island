@@ -11,10 +11,10 @@ pub(in crate::game) struct SupportHistory {
 }
 
 impl IslandGame {
-    pub(in crate::game) fn grant_starting_bonds(&mut self) -> Result<()> {
+    pub(in crate::game) fn starting_bonds(&self) -> Result<i32> {
         let mut total = 0;
-        for card in &self.base.deck {
-            if card.data.unique_effect_type == 15 && self.card_unlocked(card) {
+        for (slot, card) in self.base.deck.iter().enumerate() {
+            if card.data.unique_effect_type == 15 && self.card_unlocked(slot) {
                 let [115, 14, amount, 0, 0, 0] = *card.data.unique_effect_param.as_slice() else {
                     anyhow::bail!("卡 {} 的编组牵绊参数异常", card.card_id);
                 };
@@ -22,16 +22,21 @@ impl IslandGame {
                 total += amount;
             }
         }
-        if total > 0 {
+        Ok(total)
+    }
+
+    pub(in crate::game) fn adjust_starting_bonds(&mut self, previous: i32) -> Result<()> {
+        let delta = self.starting_bonds()? - previous;
+        if delta != 0 {
             for slot in 0..self.base.deck.len() {
-                self.base.add_friendship(&mut self.persons, slot, total);
+                self.base.add_friendship(&mut self.persons, slot, delta);
             }
         }
         Ok(())
     }
 
-    pub(super) fn tracks_friend_training(&self, card: &SupportCard) -> bool {
-        card.data.unique_effect_type == 6 && self.card_unlocked(card)
+    pub(super) fn tracks_friend_training(&self, slot: usize, card: &SupportCard) -> bool {
+        card.data.unique_effect_type == 6 && self.card_unlocked(slot)
     }
 
     /// 只在实际参训的对应卡自身触发友情时记一次，行动前的增益沿用旧层数。
@@ -42,7 +47,7 @@ impl IslandGame {
         }
         for (slot, _) in people.supports() {
             let card = self.base.deck.get(slot).context("友情训练卡槽越界")?;
-            if !self.tracks_friend_training(card) {
+            if !self.tracks_friend_training(slot, card) {
                 continue;
             }
             let count = counts.get_mut(slot).context("友情训练层数卡槽越界")?;

@@ -32,6 +32,68 @@ fn first_panel(deck: &[u32]) -> Result<IslandGame> {
 }
 
 #[test]
+fn levels_are_checked_atomically_and_survive_regional_changes() -> Result<()> {
+    let mut game = test_game()?;
+    let original = game.clone();
+    for invalid in [[1, 1, 1, 1, 1, 0], [1, 1, 1, 1, 31, 1], [51, 1, 1, 1, 1, 1]] {
+        assert!(game.set_card_levels(invalid).is_err());
+        assert_eq!(game, original);
+    }
+    game.set_card_levels([50, 50, 50, 50, 30, 50])?;
+    assert_eq!(game, original);
+    game.set_card_levels([1; 6])?;
+    assert_eq!(game.deck_fan_bonus(), 0);
+    assert_eq!(game.race_fans_preview(12, 1090)?, 735);
+    assert_eq!(game.uma().race_bonus, 5);
+    assert!(game.card_unlocked(3));
+    game.use_taiwan_training()?;
+    assert_eq!(game.uma().race_bonus, 0);
+    assert!(!game.card_unlocked(3));
+    assert!(game.card_effects.iter().all(|effect| effect.level == 1));
+    let mut alternate = original.clone();
+    alternate.use_taiwan_training()?;
+    alternate.set_card_levels([1; 6])?;
+    assert_eq!(game, alternate);
+    game.set_card_levels([50, 50, 50, 50, 30, 50])?;
+    assert_eq!(game.deck_fan_bonus(), 55);
+    assert_eq!(game.uma().race_bonus, original.uma().race_bonus);
+    assert_eq!(game.view().construction, original.view().construction);
+    for deck in [&[][..], &[300194, 302574]] {
+        let mut short = start(deck)?;
+        let before = short.clone();
+        assert!(short.set_card_levels([1; 6]).is_err());
+        assert_eq!(short, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn locked_bonds_and_friendship_stacks_follow_each_slot() -> Result<()> {
+    let mut game = start(&[301464, 300914, 301124, 300194, 300440, 302574])?;
+    game.use_taiwan_training()?;
+    let before = game.clone();
+    game.set_card_levels([29, 29, 30, 50, 30, 50])?;
+    for slot in 0..6 {
+        assert_eq!(game.persons[slot].friendship, before.persons[slot].friendship - 5);
+    }
+    let mut restored = game.clone();
+    restored.set_card_levels([50, 50, 50, 50, 30, 50])?;
+    assert_eq!(restored, before);
+    game.run_stage(&RandomTrainer, &mut StdRng::seed_from_u64(1))?;
+    assert!(game.next());
+    game.reset_distribution();
+    for (slot, train) in [(1, 4), (2, 3)] {
+        game.base.deck[slot].friendship = 80;
+        game.persons[slot].friendship = 80;
+        game.base.distribution[train] = vec![slot as i32];
+        let group = game.participants(&Action::Train(train as u8))?;
+        let counts = game.after_friend_training(&group, false, true)?;
+        assert_eq!(counts[slot], u8::from(slot == 2));
+    }
+    Ok(())
+}
+
+#[test]
 fn starting_bond_reaches_each_support_once_and_not_staff() -> Result<()> {
     let deck = [301464, 302574, 301884, 300194];
     let mut game = start(&deck)?;

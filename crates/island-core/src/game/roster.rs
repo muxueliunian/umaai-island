@@ -181,7 +181,9 @@ impl IslandGame {
         let mut effect = card.calc_threshold_effect(&self.base.deck);
         // 这三张的导出面板已乘入 [101,80,19,40,0,0]。只在未生效时还原基础权重。
         // 两服五档均可整除，例如 Lv30 的 168 × 100 / 140 = 120。
-        if matches!(card.card_id, 30128 | 30155 | 30171) && (card.friendship < 80 || !self.card_unlocked(card)) {
+        if matches!(card.card_id, 30128 | 30155 | 30171)
+            && (card.friendship < 80 || !self.card_unlocked(index as usize))
+        {
             let panel_weight = 100 + card.card_value().deyilv as i32;
             effect.deyilv = (panel_weight * 100 / 140 - 100) as f32;
         }
@@ -393,7 +395,7 @@ impl IslandGame {
         let mut bonus = 0;
         for (slot, card) in self.base.deck.iter().enumerate() {
             let id = card.card_id;
-            if !participants.island && id == 30207 && self.card_unlocked(card) {
+            if !participants.island && id == 30207 && self.card_unlocked(slot) {
                 let (22, &[121, all @ 1, together @ 2, 0, 0, 0]) =
                     (card.data.unique_effect_type, card.data.unique_effect_param.as_slice())
                 else {

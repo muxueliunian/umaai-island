@@ -17,12 +17,7 @@ fn main() -> Result<()> {
             _ if matches!(rest, [arg] if arg == "--help" || arg == "-h") => help(),
             "bench" => return bench::run(Path::new("."), rest),
             "audit-capture" => return audit::run(Path::new("."), rest),
-            "compare" => {
-                let [base, candidate] = rest else {
-                    bail!("compare 需要基准和候选两个 JSON 文件");
-                };
-                return report::compare(base, candidate);
-            }
+            "compare" => return report::compare(rest),
             _ => bail!("未知命令 {cmd}，用 --help 查看用法"),
         },
     }
@@ -35,6 +30,7 @@ fn help() {
         "                   [--search-n N] [--darc|--no-darc] [--island-config 覆盖文件] [--threads T] [--out JSON]"
     );
     println!("默认全部档位、基策、种子 1 起每档一局。搜索预算为 0 时使用基策。线程数只控制局间并发。");
-    println!("island-tools compare <基准.json> <候选.json>    按档位和种子配对计算候选减基准");
+    println!("island-tools compare [--common-seeds] <基准.json> <候选.json>    按档位和种子计算候选减基准");
+    println!("默认每档种子必须完全一致。--common-seeds 仅比较每档共同种子，任一档无交集即报错。");
     println!("island-tools audit-capture --input <文件或目录>    按服别统计实录面板和赛果粉丝误差");
 }

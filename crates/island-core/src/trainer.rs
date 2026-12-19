@@ -304,7 +304,7 @@ mod tests {
         let cfg = Config::load_from_data_root(&dir, None)?;
         let mut start = build_game(&cfg, IslandData::load(&dir)?.into())?;
         let config = IslandConfig::load(dir.join("island_config.toml"), None)?;
-        start.configure(&config);
+        start.configure(&config)?;
         let rotation = Rotation(config.sample_order.clone());
         let trainer = IslandTrainer::new(config);
         let mut totals = [0; 3];

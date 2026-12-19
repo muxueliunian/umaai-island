@@ -7,9 +7,12 @@ mod race;
 mod tests;
 mod tucker;
 
+use std::sync::OnceLock;
+
 use anyhow::{Context, Result, bail, ensure};
 use rand::Rng;
-use umaai_core::{Data, Ill};
+use umaai_core::gamedata::EventData;
+use umaai_core::{Data, Ill, UmaFlags};
 use umasim::game::{BaseAction, Game, PersonType};
 
 use super::racing::Entry;
@@ -27,12 +30,115 @@ pub(super) enum TurnOutcome {
     Rest,
     CampOuting,
     Outing,
-    Injury { train: usize, severe: bool },
+    Injury { train: usize, rate: u8 },
     Race(Entry),
     Settled,
 }
 
+/// 非智训练失败后的一种伤情。额外扣减无放回抽取，可与本项重叠。
+pub(crate) struct Injury {
+    fixed: [i32; 5],
+    extra_count: u8,
+    /// 行动本身结算后的额外体力回复。
+    pub(crate) vitality: i32,
+    /// 保护与下限生效前的干劲变化。
+    pub(crate) motivation: i32,
+    /// 抵挡前触发练习下手的概率。
+    pub(crate) bad_trainer: f64,
+}
+
+fn severe_probability(rate: u8) -> Result<f64> {
+    ensure!(rate <= 100, "训练失败率越界 {rate}");
+    Ok(f64::from(rate) / 100.0)
+}
+
+fn bad_trainer_probability(event: &EventData) -> Result<f64> {
+    // 只读首选项中练习下手的百分数。轻伤两行合计 99，不能按权重归一化。
+    let rows = event.choices.first().context("训练失败事件缺少首选项")?;
+    let mut hits = rows
+        .iter()
+        .filter(|row| row.add_flags.as_ref().is_some_and(|f| f.bad_trainer));
+    let rate = hits.next().context("训练失败事件缺少练习下手概率")?.prob;
+    ensure!(hits.next().is_none(), "训练失败事件重复配置练习下手");
+    ensure!((0..=100).contains(&rate), "练习下手概率越界 {rate}");
+    Ok(f64::from(rate) / 100.0)
+}
+
+// 引擎的 Data 在进程内只初始化一次。仅缓存读取成功的概率，允许初始化前的查询报错后重试。
+fn bad_trainer_rates() -> Result<[f64; 2]> {
+    static RATES: OnceLock<[f64; 2]> = OnceLock::new();
+    if let Some(&rates) = RATES.get() {
+        return Ok(rates);
+    }
+    let data = Data::get()?;
+    let rates = [
+        bad_trainer_probability(data.system_event("training_fail")?)?,
+        bad_trainer_probability(data.system_event("training_fail_low")?)?,
+    ];
+    Ok(*RATES.get_or_init(|| rates))
+}
+
+impl Injury {
+    const EXTRA_DELTA: i32 = -10;
+
+    fn new(train: usize, severe: bool) -> Result<Self> {
+        ensure!(train < 4, "伤情训练格越界");
+        let mut fixed = [0; 5];
+        fixed[train] = if severe { -10 } else { -5 };
+        let [light_rate, severe_rate] = bad_trainer_rates()?;
+        Ok(Self {
+            fixed,
+            extra_count: if severe { 2 } else { 0 },
+            vitality: if severe { 10 } else { 0 },
+            motivation: if severe { -3 } else { -1 },
+            bad_trainer: if severe { severe_rate } else { light_rate },
+        })
+    }
+
+    fn sample_stats(&self, rng: &mut impl Rng) -> [i32; 5] {
+        let mut changes = self.fixed;
+        if self.extra_count > 0 {
+            for i in rand::seq::index::sample(rng, changes.len(), usize::from(self.extra_count)).iter() {
+                changes[i] += Self::EXTRA_DELTA;
+            }
+        }
+        changes
+    }
+
+    /// 按每项入选概率求五维边际和，传给回调的增量已合并本项与额外扣减。
+    pub(crate) fn expected_stats(&self, mut score: impl FnMut(usize, i32) -> Result<f64>) -> Result<f64> {
+        let p = f64::from(self.extra_count) / 5.0;
+        let mut sum = 0.0;
+        for (i, fixed) in self.fixed.into_iter().enumerate() {
+            sum += (1.0 - p) * score(i, fixed)?;
+            if self.extra_count > 0 {
+                sum += p * score(i, fixed + Self::EXTRA_DELTA)?;
+            }
+        }
+        Ok(sum)
+    }
+}
+
 impl IslandGame {
+    /// 非智训练已经失败时，返回轻伤和重伤各自的条件概率与结算效果，不抽样。
+    pub(crate) fn injury_branches(train: usize, rate: u8) -> Result<[(f64, Injury); 2]> {
+        let p = severe_probability(rate)?;
+        Ok([(1.0 - p, Injury::new(train, false)?), (p, Injury::new(train, true)?)])
+    }
+
+    /// 练习下手命中后，优先消耗一次幸运保护，否则解除练习上手并同步设置两处标志。
+    pub(crate) fn bad_trainer_flags(&self) -> UmaFlags {
+        let mut flags = self.base.uma.flags.clone();
+        if flags.lucky_count > 0 {
+            flags.lucky_count -= 1;
+        } else {
+            flags.good_trainer = false;
+            flags.bad_trainer = true;
+            flags.ill.insert(Ill::BAD_TRAINER);
+        }
+        flags
+    }
+
     pub(super) fn before_panel(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
         self.begin_tucker(day, rng)?;
         if self.progress_mut()?.begin(day)? {
@@ -159,7 +265,7 @@ impl IslandGame {
         if *slot != 4 {
             self.outcome = TurnOutcome::Injury {
                 train: usize::from(*slot),
-                severe: rate >= 30,
+                rate,
             };
         }
         Ok(())
@@ -175,26 +281,19 @@ impl IslandGame {
                 uma.add_motivation(1);
             }
             TurnOutcome::Race(entry) => self.finish_race(entry)?,
-            TurnOutcome::Injury { train, severe } => {
+            TurnOutcome::Injury { train, rate } => {
+                let severe = rng.random_bool(severe_probability(rate)?);
+                let injury = Injury::new(train, severe)?;
+                let changes = injury.sample_stats(rng);
+                if rng.random_bool(injury.bad_trainer) {
+                    self.base.uma.flags = self.bad_trainer_flags();
+                }
                 let uma = &mut self.base.uma;
-                let mut losses = [0; 5];
-                *losses.get_mut(train).context("失败训练格越界")? = if severe { 10 } else { 5 };
-                if severe {
-                    for index in rand::seq::index::sample(rng, 5, 2).iter() {
-                        losses[index] += 10;
-                    }
-                    uma.vital = (uma.vital + 10).min(uma.max_vital);
-                    if uma.flags.lucky_count > 0 {
-                        uma.flags.lucky_count -= 1;
-                    } else {
-                        uma.flags.bad_trainer = true;
-                        uma.flags.ill.insert(Ill::BAD_TRAINER);
-                    }
+                for (i, delta) in changes.into_iter().enumerate() {
+                    uma.five_status[i] = apply_layer(uma.five_status[i], uma.five_status_limit[i], delta)?;
                 }
-                for (i, loss) in losses.into_iter().enumerate() {
-                    uma.five_status[i] = apply_layer(uma.five_status[i], uma.five_status_limit[i], -loss)?;
-                }
-                uma.add_motivation(if severe { -2 } else { -1 });
+                uma.vital = (uma.vital + injury.vitality).min(uma.max_vital);
+                uma.add_motivation(injury.motivation);
             }
             TurnOutcome::Training { ordinary: Some(axis) } => {
                 let data = Data::get()?;

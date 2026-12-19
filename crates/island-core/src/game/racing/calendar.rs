@@ -26,6 +26,10 @@ pub struct RaceProgram {
     permission: u8,
     // 年内半月序号，1 月上半为 1，12 月下半为 24。
     slot: u8,
+    /// 本场头名的基础粉丝数，尚未计入卡组加成和波动。
+    pub base_fans: u32,
+    // 主表第 3、4、9 名的实际粉丝数。
+    placed_fans: [u32; 3],
 }
 
 impl RaceProgram {
@@ -54,14 +58,23 @@ impl RaceProgram {
         ) && (day - 1) % 24 + 1 == self.slot
     }
 
+    fn aptitude(&self, ground: [u8; 2], distance: [u8; 4]) -> u8 {
+        ground[usize::from(self.ground)].min(distance[usize::from(self.distance)])
+    }
+
+    pub(super) fn placement(&self, ground: [u8; 2], distance: [u8; 4]) -> (u16, u32) {
+        match self.aptitude(ground, distance) {
+            6.. => (1, self.base_fans),
+            5 => (3, self.placed_fans[0]),
+            4 => (4, self.placed_fans[1]),
+            _ => (9, self.placed_fans[2]),
+        }
+    }
+
     // 场地和距离在载入时校验。档位编号越小等级越高，调用方只能限制可报的最高等级。
     pub(super) fn permitted_tier(&self, ground: [u8; 2], distance: [u8; 4], min: u8, ceiling: i32) -> Option<i32> {
         let tier = i32::from(self.tier()?);
-        (ceiling > 0
-            && tier >= ceiling
-            && ground[usize::from(self.ground)] >= min
-            && distance[usize::from(self.distance)] >= min)
-            .then_some(tier)
+        (ceiling > 0 && tier >= ceiling && self.aptitude(ground, distance) >= min).then_some(tier)
     }
 }
 
@@ -106,6 +119,12 @@ impl Calendar {
         for race in &programs {
             ensure!(race.id > previous, "赛事编号 {} 无效或重复", race.id);
             previous = race.id;
+            let [third, fourth, ninth] = race.placed_fans;
+            ensure!(
+                race.base_fans >= third && third >= fourth && fourth >= ninth && ninth > 0,
+                "赛事 {} 的名次粉丝数无效",
+                race.id
+            );
             ensure!(
                 race.field_size > 0 && (1..=9).contains(&race.permission) && (1..=24).contains(&race.slot),
                 "赛事 {} 的参赛人数或日期无效",

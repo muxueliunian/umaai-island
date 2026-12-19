@@ -45,6 +45,12 @@ pub(crate) fn test_race_panel(uma: u32, day: u8) -> Result<IslandGame> {
     let mut game = match uma {
         106201 => {
             let mut game = panel(uma, 23)?;
+            // 模拟已提升到 B 的英里适性，保证本场能报名并满足前期限期。
+            game.set_race_aptitudes(Aptitudes {
+                ground: [7, 1],
+                distance: [1, 6, 7, 7],
+                style: [7; 4],
+            })?;
             game.set_fan_count(23, 1_000)?;
             game.set_race_entries(23, &[623])?;
             enter(&mut game, Action::Race)?;
@@ -221,6 +227,22 @@ fn alternate_dates_require_one_target_and_leave_the_intervening_day_free() -> Re
 }
 
 #[test]
+fn skipped_target_uses_optional_placement_without_affecting_other_dates() -> Result<()> {
+    let mut game = panel(109201, 59)?;
+    game.set_race_aptitudes(Aptitudes {
+        ground: [1; 2],
+        distance: [1; 4],
+        style: [7; 4],
+    })?;
+    let target = game.race_fans_preview(59, 73)?;
+    let next = game.race_fans_preview(60, 74)?;
+    game.set_target_branch(59, None)?;
+    assert!(game.race_fans_preview(59, 73)? < target);
+    assert_eq!(game.race_fans_preview(60, 74)?, next);
+    Ok(())
+}
+
+#[test]
 fn conditional_race_does_not_replace_the_next_fixed_target() -> Result<()> {
     let mut game = panel(109201, 59)?;
     game.set_fan_count(59, 20_000)?;
@@ -326,7 +348,12 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
 #[test]
 fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
     let mut game = panel(104601, 20)?;
-    // 本例故意参加草地 E 的比赛，只核对名次与场数。
+    // T20 是泥地短距胜利。T24 和 T25 按已提升到 B 的草地适性出赛。
+    game.set_race_aptitudes(Aptitudes {
+        ground: [6, 7],
+        distance: [6, 7, 7, 3],
+        style: [7; 4],
+    })?;
     game.set_race_filter(20, 3)?;
     game.set_fan_count(20, 350)?;
     game.set_race_entries(20, &[1036])?;
@@ -347,6 +374,16 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
         if required.is_some() {
             branch.set_race_entries(25, &[178])?;
             assert_eq!(branch.list_actions()?, [Action::Race]);
+            let mut weak = branch.clone();
+            weak.set_race_aptitudes(Aptitudes {
+                ground: [3, 7],
+                distance: [6, 7, 7, 3],
+                style: [7; 4],
+            })?;
+            enter(&mut weak, Action::Race)?;
+            finish(&mut weak)?;
+            assert_eq!(weak.last_race().map(|r| r.rank), Some(9));
+            assert_eq!(weak.career_failure(), Some(CareerFailure::Placements));
             enter(&mut branch, Action::Race)?;
             finish(&mut branch)?;
             assert_eq!(branch.career_failure(), None);
@@ -402,7 +439,54 @@ fn optional_entry_accepts_missing_offers_and_fans_but_respects_known_constraints
 }
 
 #[test]
-fn default_d_filter_blocks_g_ground_and_g1_distance_before_entry() -> Result<()> {
+fn low_aptitudes_scale_the_same_entry_in_preview_value_and_settlement() -> Result<()> {
+    let mut game = panel(102902, 20)?;
+    game.set_race_entries(20, &[633, 649])?;
+    game.set_fan_count(20, 350)?;
+    assert_eq!(game.fan_shortfall()?, 650);
+    let value = crate::IslandValue::default();
+    let mut last_score = f64::INFINITY;
+    for (ground, distance, rank, fans, pt, stats) in [
+        (7, 6, 1, 3349, 38, 8),
+        (5, 7, 3, 837, 9, 2),
+        (7, 4, 4, 502, 5, 1),
+        (3, 7, 9, 200, 2, 0),
+    ] {
+        let mut branch = game.clone();
+        branch.set_race_aptitudes(Aptitudes {
+            ground: [ground; 2],
+            distance: [distance; 4],
+            style: [1; 4],
+        })?;
+        assert_eq!(branch.optional_races()?.is_empty(), rank > 1);
+        branch.set_race_filter(20, 1)?;
+        let preview = branch.race_preview(&Action::Race)?;
+        assert_eq!(preview.tier, Some(3));
+        assert_eq!(preview.fans, fans);
+        assert_eq!(branch.race_fans_preview(20, 633)?, fans);
+        assert_eq!(preview.development, game.race_development_preview(&Action::Race)?);
+        let score = value.score_action(&branch, &Action::Race)?;
+        assert!(score < last_score);
+        last_score = score;
+        let mut enough = branch.clone();
+        enough.set_fan_count(20, 1000)?;
+        let incentive = score - value.score_action(&enough, &Action::Race)?;
+        assert!((incentive - 1000.0 * f64::from(fans.min(650)) / 650.0).abs() < 1e-8);
+        let before = branch.uma().clone();
+        enter(&mut branch, Action::Race)?;
+        finish(&mut branch)?;
+        let record = branch.last_race().context("自选赛未结算")?;
+        assert_eq!((record.program_id, record.rank, record.fans), (633, rank, 350 + fans));
+        assert_eq!(record.development, preview.development);
+        assert_eq!(branch.uma().skill_pt - before.skill_pt, pt);
+        let total = |values: &[i32; 5]| values.iter().sum::<i32>();
+        assert_eq!(total(&branch.uma().five_status) - total(&before.five_status), stats);
+    }
+    Ok(())
+}
+
+#[test]
+fn default_b_filter_blocks_g_ground_and_g1_distance_before_entry() -> Result<()> {
     for (day, id) in [(20, 1036), (56, 4)] {
         let mut game = panel(109001, day)?;
         game.set_fan_count(day, 100_000)?;
@@ -496,11 +580,16 @@ fn caller_limits_survive_filter_changes_and_respect_the_actual_calendar() -> Res
 fn inheritance_rebuilds_the_grade_table_and_the_deadline_mask_together() -> Result<()> {
     let mut game = panel(100601, 54)?;
     assert_eq!(game.race_aptitudes()?, ([7, 6], [3, 7, 7, 6]));
-    game.set_race_filter(54, 7)?;
+    let mut config = crate::IslandConfig::parse("min_race_aptitude=7", None)?;
+    game.configure(&config)?;
     // T56 草地长距离的 G1 在继承前被筛掉，当日最高只剩英里 G2。
     let g1_at_56 = |g: &IslandGame| g.base.uma.find_free_race(55).is_some_and(|s| s.mask.contains_turn(55));
     assert_eq!(game.base.race_grades[55], 2);
     assert!(!g1_at_56(&game));
+    config.min_race_aptitude = 9;
+    let before = game.clone();
+    assert!(game.configure(&config).is_err());
+    assert_eq!(game, before);
     advance(&mut game, 55, Stage::Begin)?;
     let inheritance = |long| Aptitudes {
         ground: [7, 6],

@@ -74,20 +74,20 @@ impl Outing {
 }
 
 impl Tucker {
-    fn shared_bonus(card: &SupportCard, taiwan: bool) -> Result<u8> {
+    fn shared_bonus(card: &SupportCard, unlocked: bool) -> Result<u8> {
         match (card.card_id, card.data.unique_effect_param.as_slice()) {
             (10128, _) => Ok(0),
-            (30257, _) if taiwan && level(card) < 30 => Ok(0),
+            (30257, _) if !unlocked => Ok(0),
             (30257, &[122, 19, value, ..]) => Ok(u8::try_from(value)?),
             _ => bail!("塔克同训固有缺少擅长率参数"),
         }
     }
 
-    fn outing(day: u8, card: &SupportCard, used: &[bool], choices: &TuckerChoices) -> Result<Outing> {
+    fn outing(day: u8, level: u8, used: &[bool], choices: &TuckerChoices) -> Result<Outing> {
         let step = used.iter().take_while(|&&done| done).count();
         ensure!(used.len() == 5 && !used[step..].contains(&true), "塔克外出段数不连续");
         let reward = Reward::outing(step, choices.recover_on_third)?;
-        let development = outing_extra(day, level(card), choices.gain_development[step]);
+        let development = outing_extra(day, level, choices.gain_development[step]);
         Ok(Outing { step, reward, development })
     }
 }
@@ -154,12 +154,8 @@ impl Reward {
     }
 }
 
-// 离线卡表是每个突破档的满级面板。追加事件按实际等级门槛判断，独立于建设预算。
-fn level(card: &SupportCard) -> u32 {
-    15 + 5 * (card.data.rarity + card.rank)
-}
-
-fn outing_extra(day: u8, level: u32, gain_development: bool) -> Option<u16> {
+// 追加事件按实际等级门槛判断，独立于建设预算。
+fn outing_extra(day: u8, level: u8, gain_development: bool) -> Option<u16> {
     if !(8..=60).contains(&day) {
         return None;
     }
@@ -212,7 +208,7 @@ impl IslandGame {
         let slot = self.tucker_slot()?;
         let mut present = false;
         let mut shared = vec![0; self.base.deck.len()];
-        let bonus = Tucker::shared_bonus(&self.base.deck[slot], self.taiwan_training)?;
+        let bonus = Tucker::shared_bonus(&self.base.deck[slot], self.card_unlocked(slot))?;
         for i in partners {
             present |= i == slot;
             if self.persons.get(i).context("同训人头越界")?.person_type == PersonType::Card {
@@ -359,7 +355,7 @@ impl IslandGame {
         ensure!(self.base.can_friend_outing(), "塔克外出未解锁或已经用完");
         let outing = Tucker::outing(
             day,
-            &self.base.deck[slot],
+            self.card_effects.get(slot).context("塔克等级槽位越界")?.level,
             &self.base.friend.out_used,
             &self.tucker_choices,
         )?;

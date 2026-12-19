@@ -19,8 +19,11 @@ fn directory_separates_regions_and_counts_races_without_panels() -> Result<()> {
     let report = serde_json::to_value(inspect(&root, &fixtures())?)?;
     let jp = &report["jp"];
     let tw = &report["tw"];
-    assert_eq!(jp["fans_gained"], json!({"n":1,"mae":234.0,"max":234}));
-    assert_eq!(tw["fans_gained"], json!({"n":2,"mae":660.0,"max":1290}));
+    // 该卡组粉丝加成 55%，三场基础粉丝分别为 2900、700、30000。
+    assert_eq!(jp["fans_gained"], json!({"n":1,"mae":1275.0,"max":1275}));
+    assert_eq!(tw["fans_gained"], json!({"n":2,"mae":238.0,"max":465}));
+    assert_eq!(jp["fans_gained_winners"], jp["fans_gained"]);
+    assert_eq!(tw["fans_gained_winners"], tw["fans_gained"]);
     assert_eq!(jp["skipped_frames"], 1);
     assert_eq!(tw["skipped_frames"], 2);
     for stat in ["skill_pt", "vital", "failure_rate", "development"] {
@@ -43,13 +46,92 @@ fn regional_panel_values_are_independent_of_after_and_observed_gains() -> Result
     let mut case = turn_six()?;
     case["turns"][0]["after"]["five_status"][0] = json!(1000);
     case["turns"][0]["panels"][0]["five_status"][0] = json!(115);
+    case["turns"][0]["panels"][0]["development"] = json!(67);
     let mut audit = Audit::load(&root)?;
     audit.capture(&case.to_string())?;
     case["server"] = json!("jp");
     audit.capture(&case.to_string())?;
     let results = serde_json::to_value(audit.servers)?;
     assert_eq!(results["tw"]["five_status"][0], json!({"n":5,"mae":20.0,"max":100}));
+    assert_eq!(results["tw"]["development"], json!({"n":5,"mae":0.2,"max":1}));
+    assert_eq!(results["tw"]["mismatched_panels"], 1);
     assert_eq!(results["jp"]["five_status"][0]["max"], 98);
+    Ok(())
+}
+
+#[test]
+fn captured_panels_match_across_training_modes_levels_and_facilities() -> Result<()> {
+    let root = testing::repo_root();
+    let report = serde_json::to_value(inspect(&root, &root.join("crates/island-tools/tests/captures_2c"))?)?;
+    let tw = &report["tw"];
+    // 满档 T1 普通、T65 岛训、T75 合宿跨 1200。实级 T19/41 海之家 2/3，T41/53 熟练 4/5。
+    assert_eq!(tw["skipped_frames"], 1);
+    assert_eq!(tw["mismatched_panels"], 0);
+    let exact = json!({"n":58,"mae":0.0,"max":0});
+    for i in 0..5 {
+        assert_eq!(tw["five_status"][i], exact);
+    }
+    for stat in ["skill_pt", "vital", "failure_rate", "development"] {
+        assert_eq!(tw[stat], exact, "{stat}");
+    }
+    // 卡组加成 56%。T42 短途 D、T48 长途 E、T70 有马纪念分别预估 3194、2948、49140。
+    assert_eq!(tw["fans_gained"], json!({"n":3,"mae":4144.0 / 3.0,"max":2160}));
+    assert_eq!(tw["fans_gained_winners"], json!({"n":1,"mae":468.0,"max":468}));
+    Ok(())
+}
+
+#[test]
+fn actual_levels_are_required_to_reproduce_underlevelled_panels() -> Result<()> {
+    let root = testing::repo_root();
+    let text = fs::read_to_string(root.join("crates/island-tools/tests/captures_2c/batch2.jsonl"))?;
+    let cases: Vec<Value> = text
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<serde_json::Result<_>>()?;
+    for (index, slot, card, full) in [(0, 2, 100030, 20), (0, 3, 200730, 25), (1, 2, 100490, 20)] {
+        let mut case = cases[index].clone();
+        assert_eq!(case["cards"][slot], card);
+        case["card_levels"][slot] = json!(full);
+        let mut audit = Audit::load(&root)?;
+        audit.capture(&case.to_string())?;
+        let report = serde_json::to_value(audit.servers)?;
+        assert_ne!(report["tw"]["mismatched_panels"], 0, "卡号 {card}");
+    }
+    let mut audit = Audit::load(&root)?;
+    for mut case in cases {
+        case.as_object_mut().context("实录")?.remove("card_levels");
+        audit.capture(&case.to_string())?;
+    }
+    let report = serde_json::to_value(audit.servers)?;
+    assert_eq!(report["tw"]["vital"]["max"], 1);
+    assert_ne!(report["tw"]["skill_pt"]["max"], 0);
+    Ok(())
+}
+
+#[test]
+fn race_only_captures_validate_levels_and_server_before_counting() -> Result<()> {
+    let mut audit = Audit::load(&testing::repo_root())?;
+    let text = fs::read_to_string(fixtures().join("races.jsonl"))?;
+    let mut case: Value = serde_json::from_str(text.lines().next_back().context("台服赛果")?)?;
+    for invalid in [
+        Value::Null,
+        json!([1, 1, 1, 1, 1]),
+        json!([1, 1, 1, 1, 1, 1, 1]),
+        json!([1, 1, 1, 1, 1, 0]),
+        json!([1, 1, 1, 1, 31, 1]),
+        json!([1, 1, 1, 1, 1.5, 1]),
+        json!([1, 1, 1, 1, 256, 1]),
+    ] {
+        case["card_levels"] = invalid;
+        assert!(audit.capture(&case.to_string()).is_err());
+    }
+    assert!(audit.servers.is_empty());
+    case["card_levels"] = json!([1, 1, 1, 1, 1, 1]);
+    case["cards"][0] = json!(303214);
+    let error = audit.capture(&case.to_string()).unwrap_err();
+    assert!(format!("{error:#}").contains("30321"));
+    case["server"] = json!("jp");
+    audit.capture(&case.to_string())?;
     Ok(())
 }
 

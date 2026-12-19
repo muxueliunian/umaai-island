@@ -74,7 +74,11 @@ impl IslandGame {
             return Ok(());
         };
         let deck = &self.base.deck;
-        let extra = deck[slot].calc_threshold_effect(deck).hint_count_bonus;
+        let extra = if self.card_unlocked(slot) {
+            deck[slot].calc_threshold_effect(deck).hint_count_bonus
+        } else {
+            0
+        };
         ensure!(extra >= 0, "额外灵感次数不能为负");
         // 日服 30298 在同一次建设中出现两条不同技能。组间等概率和属性可重复为离线假设。
         let mut candidates: Vec<_> = self.available_groups(pool).collect();

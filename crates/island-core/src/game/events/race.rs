@@ -1,4 +1,4 @@
-//! 赛果按头名模拟。引擎发放赛事奖励，剧本记录节目、发展 Pt 和预计粉丝。
+//! 报名时估计名次和粉丝，比赛后按该名次发放赛事奖励。发展 Pt 由剧本单独结算。
 
 use std::sync::Arc;
 
@@ -14,29 +14,7 @@ use crate::game::{RaceGoal, RaceRecord};
 #[cfg(test)]
 mod tests;
 
-// 赛历没有逐场头名粉丝和卡组粉丝加成。按等级估计基础值，以 1.6 倍合并卡面和波动。
-fn expected_fans(day: u8, grade: u16) -> u32 {
-    let base = match (day, grade) {
-        (74, _) => 7000,
-        (76, _) => 10000,
-        (78, _) => 30000,
-        (_, 900) => 700,
-        (1..=24, 100) => 6500,
-        (_, 100) => 10500,
-        (_, 200) => 5400,
-        (_, 300) => 3600,
-        _ => 1800,
-    };
-    base * 16 / 10
-}
-
 impl IslandGame {
-    /// 查询本服赛事按头名估算的新增粉丝数。回合从 1 开始，不校验报名资格或实际名次。
-    pub fn race_fans_preview(&self, turn: u8, program_id: u32) -> Result<u32> {
-        ensure!((1..=78).contains(&turn), "比赛回合越界");
-        Ok(expected_fans(turn, self.program(program_id)?.grade))
-    }
-
     pub(super) fn finish_race(&mut self, entry: Entry) -> Result<()> {
         let day = self.day()?;
         if entry.schedule == Schedule::Final {
@@ -53,7 +31,7 @@ impl IslandGame {
         let fans = self
             .fans
             .unwrap_or_default()
-            .checked_add(expected_fans(day, entry.program.grade))
+            .checked_add(entry.fans)
             .context("粉丝总数溢出")?;
         let optional = matches!(entry.schedule, Schedule::Required | Schedule::Optional);
         self.queue_race_prize(entry, optional)?;
@@ -76,7 +54,7 @@ impl IslandGame {
             day,
             program_id: entry.program.id,
             grade: entry.program.grade,
-            rank: 1,
+            rank: entry.rank,
             fans,
             development,
             goal: if optional { RaceGoal::NotRequired } else { RaceGoal::Met },
@@ -100,7 +78,7 @@ impl IslandGame {
         } else if !self.base.uma.is_race_turn(turn) {
             self.base.uma.career_races.insert_turn(turn)?;
         }
-        let scale = f64::from(100 + self.base.uma.race_bonus) / 100.0;
+        let scale = entry.prize_scale(self.base.uma.race_bonus);
         self.base.push_race_event(scale, 1.0)
     }
 }

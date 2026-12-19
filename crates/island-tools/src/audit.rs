@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use island_core::{IslandData, IslandGame};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use umaai::Config;
 use umaai_core::Data;
@@ -32,8 +32,15 @@ struct Capture {
     scenario_id: u32,
     uma_id: u32,
     cards: [u32; 6],
+    #[serde(default, deserialize_with = "optional")]
+    card_levels: Option<[u8; 6]>,
     inherit: InheritInfo,
     turns: Vec<Frame>,
+}
+
+// 可选键允许省略，显式提供时必须是完整值，不能为 null。
+fn optional<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 // Serde 的结构体默认也接受位置数组，单元枚举也可用外部标签对象表示。
@@ -91,6 +98,9 @@ impl Audit {
         let mut game = IslandGame::newgame(case.uma_id, &case.cards, case.inherit, &self.grades, self.data.clone())?;
         if case.server == Server::Tw {
             game.use_taiwan_training()?;
+        }
+        if let Some(levels) = case.card_levels {
+            game.set_card_levels(levels).context("card_levels")?;
         }
         let stats = self.servers.entry(case.server).or_default();
         let mut previous = 0;

@@ -1,5 +1,6 @@
 //! 从宿主指定的数据根载入无人岛资产。设施、计划和评价表在载入时完成关联校验。
 
+mod cards;
 mod checkpoint;
 mod facility;
 mod hints;
@@ -13,6 +14,7 @@ use anyhow::{Context, Result, ensure};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
+pub(crate) use cards::CardEffects;
 pub use checkpoint::{Bonuses, Checkpoints};
 pub use facility::{Facilities, Upgrade};
 pub(crate) use hints::{HintPool, HintReward};
@@ -28,17 +30,17 @@ pub(crate) struct Assessment {
     pub(crate) recovery: u16,
 }
 
-// 通用卡表已合入常驻固有。岛训练必须分开换算基础词条与固有词条。
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+// 仅校验 island.json 原有分组。局中一律使用分服卡表。
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Passive {
-    pub(crate) friendship: u8,
-    pub(crate) motivation: u8,
-    pub(crate) training: u8,
+struct Passive {
+    friendship: u8,
+    motivation: u8,
+    training: u8,
     #[serde(default)]
-    pub(crate) tw_unlock: u8,
+    tw_unlock: u8,
     #[serde(default)]
-    pub(crate) locked_bonus: [u8; 6],
+    locked_bonus: [u8; 6],
 }
 
 /// 剧本数据根下的资产文件名。
@@ -60,7 +62,7 @@ pub struct IslandData {
     checkpoints: Checkpoints,
     training: Training,
     #[serde(deserialize_with = "passive_effects")]
-    passive_effects: BTreeMap<u32, Passive>,
+    passive_effects: (),
 }
 
 impl IslandData {
@@ -116,8 +118,9 @@ impl IslandData {
         self.plans.get(deck_id, period).copied()
     }
 
-    pub(crate) fn passive(&self, card: u32) -> Passive {
-        self.passive_effects.get(&card).copied().unwrap_or_default()
+    /// 按服别、卡号和突破档读取指定等级的词条。省略等级取该档满级，缺卡或越界时报错。
+    pub(crate) fn card_effects(&self, card: u32, rank: u32, level: Option<u8>, taiwan: bool) -> Result<CardEffects> {
+        cards::resolve(card, rank, level, taiwan)
     }
 
     /// 校验六项当前状态与槽位，返回各自可选的直接升级。满级槽位返回空切片。
@@ -149,7 +152,7 @@ impl IslandData {
     }
 }
 
-fn passive_effects<'de, D: Deserializer<'de>>(source: D) -> Result<BTreeMap<u32, Passive>, D::Error> {
+fn passive_effects<'de, D: Deserializer<'de>>(source: D) -> Result<(), D::Error> {
     let rows = BTreeMap::<u32, Passive>::deserialize(source)?;
     if rows.is_empty() {
         return Err(D::Error::custom("固有拆分与解锁记录不能为空"));
@@ -165,7 +168,7 @@ fn passive_effects<'de, D: Deserializer<'de>>(source: D) -> Result<BTreeMap<u32,
             return Err(D::Error::custom(format!("卡 {id} 的固有词条无效")));
         }
     }
-    Ok(rows)
+    Ok(())
 }
 
 fn scenario_id<'de, D: Deserializer<'de>>(source: D) -> Result<u32, D::Error> {
@@ -292,16 +295,16 @@ mod tests {
     }
 
     #[test]
-    fn passive_rules_accept_new_cards_and_validate_each_row() -> Result<()> {
+    fn legacy_passives_are_validated_but_do_not_supply_effects() -> Result<()> {
         let mut source = assets()?;
         let row = source["passive_effects"]["30019"].clone();
         source["passive_effects"]["39999"] = row;
         let data = IslandData::parse(&source.to_string())?;
-        assert_eq!(data.passive(39999), data.passive(30019));
+        assert!(data.card_effects(39999, 0, None, false).is_err());
         for card in ["30019", "30044"] {
             source["passive_effects"].as_object_mut().expect("卡表").remove(card);
             let data = IslandData::parse(&source.to_string())?;
-            assert_eq!(data.passive(card.parse()?), Passive::default());
+            assert!(data.card_effects(card.parse()?, 0, None, false)?.unlocked);
         }
         source["passive_effects"]["39999"]["training"] = json!(101);
         assert!(IslandData::parse(&source.to_string()).is_err());

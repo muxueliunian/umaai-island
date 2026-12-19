@@ -168,7 +168,7 @@ fn run_game(command: &str, args: impl Iterator<Item = String>) -> Result<()> {
         island.search.darc_enabled = enabled;
     }
     let mut game = build_game(&cfg, data)?;
-    game.configure(&island);
+    game.configure(&island)?;
     if command == "manual" {
         return run_manual(&cfg, game);
     }

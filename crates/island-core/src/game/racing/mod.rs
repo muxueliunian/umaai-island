@@ -104,6 +104,15 @@ struct Today {
 pub(super) struct Entry {
     pub(super) schedule: Schedule,
     pub(super) program: RaceProgram,
+    pub(super) rank: u16,
+    pub(super) fans: u32,
+    placed_fans: u32,
+}
+
+impl Entry {
+    pub(super) fn prize_scale(self, race_bonus: i32) -> f64 {
+        (100.0 + f64::from(race_bonus)) * f64::from(self.placed_fans) / (100.0 * f64::from(self.program.base_fans))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -119,7 +128,7 @@ pub(super) struct Races {
 }
 
 impl Races {
-    /// 新局按 D 以上的场地和距离适性筛选自选赛。
+    /// 新局按 B 以上的场地和距离适性筛选自选赛。
     pub(super) fn new_career(grades: Arc<Vec<i32>>) -> Result<Self> {
         ensure!(
             grades.len() >= umaai_core::race_grades::RACE_TABLE_LEN && grades.iter().all(|n| (0..=4).contains(n)),
@@ -127,7 +136,7 @@ impl Races {
         );
         Ok(Self {
             original_grades: grades,
-            minimum: Some(4),
+            minimum: Some(crate::config::DEFAULT_MIN_RACE_APTITUDE),
             ..Self::default()
         })
     }
@@ -250,9 +259,16 @@ impl IslandGame {
     /// 更新等级表时同步更新限期的可报日期。后续继承若改变适性，会重新计算。
     pub fn set_race_filter(&mut self, day: u8, minimum: u8) -> Result<()> {
         self.race_context(day)?;
+        ensure!(self.races.minimum.is_some(), "通用帧缺少离线赛历等级表");
+        self.configure_race_filter(minimum)
+    }
+
+    pub(super) fn configure_race_filter(&mut self, minimum: u8) -> Result<()> {
         ensure!((1..=8).contains(&minimum), "自选赛适性门槛必须为 1 至 8");
-        self.apply_race_filter(minimum)?;
-        self.races.minimum = Some(minimum);
+        if self.races.minimum.is_some_and(|old| old != minimum) {
+            self.apply_race_filter(minimum)?;
+            self.races.minimum = Some(minimum);
+        }
         Ok(())
     }
 
@@ -374,9 +390,7 @@ impl IslandGame {
 
     // 条件目标默认选择第一个发生的日期，同一序号已参赛时不再重复。
     fn goal_on(&self, today: u8, day: u8) -> Result<bool> {
-        if day == today
-            && let Some(branch) = self.races.today.branch
-        {
+        if let Some(branch) = self.races.branches.get(&day) {
             return Ok(matches!(branch, Branch::Target(_)));
         }
         let Some(target) = self.race_targets(day)?.first() else {
@@ -601,7 +615,44 @@ impl IslandGame {
                 .context("本回合没有可报名的自选赛")?,
             _ => bail!("比赛类别与当日目标不符"),
         };
-        Ok(Entry { schedule, program })
+        self.project_entry(schedule, program)
+    }
+
+    /// 将指定回合视为独立单帧，按本服当日目标和实际适性估算新增粉丝。回合从 1 开始。
+    ///
+    /// 遵循已知目标分支，不推断未观测的前序分支是否已占用同一目标。
+    /// 不校验当日参赛条件，不读取实际赛果，返回值不能作为允许报名的依据。
+    pub fn race_fans_preview(&self, turn: u8, program_id: u32) -> Result<u32> {
+        let program = self.program(program_id)?;
+        // 单帧校验未观察其他日期的选择。只排除已知跳过、已完成或与指定分支冲突的目标。
+        let target = self.race_targets(turn)?.iter().any(|t| t.program == program_id)
+            && self.goal_on(turn, turn)?
+            && self
+                .races
+                .branches
+                .get(&turn)
+                .is_none_or(|b| *b == Branch::Target(program_id))
+            && (turn != self.day()? || self.races.today.grade.is_none_or(|grade| program.tier() == Some(grade)));
+        let schedule = if target { Schedule::Target } else { Schedule::Optional };
+        Ok(self.project_entry(schedule, program)?.fans)
+    }
+
+    fn project_entry(&self, schedule: Schedule, program: RaceProgram) -> Result<Entry> {
+        let (rank, placed_fans) = if matches!(schedule, Schedule::Optional | Schedule::Required) {
+            let (ground, distance) = self.race_aptitudes()?;
+            program.placement(ground, distance)
+        } else {
+            (1, program.base_fans)
+        };
+        let bonus = u64::from(self.deck_fan_bonus());
+        let fans = u64::from(placed_fans) * (100 + bonus) * 105 / 10_000;
+        Ok(Entry {
+            schedule,
+            program,
+            rank,
+            fans: fans.try_into()?,
+            placed_fans,
+        })
     }
 
     pub(super) fn record_race(&mut self, record: RaceRecord) -> Result<()> {

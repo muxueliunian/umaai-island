@@ -110,10 +110,14 @@ pub const SCENARIO_CONFIG_FILE: &str = "island_config.toml";
 /// 训练下标上限（0-4：速 / 耐 / 力 / 根 / 智）
 const TRAIN_INDEX_MAX: usize = 4;
 
+pub(crate) const DEFAULT_MIN_RACE_APTITUDE: u8 = 6;
+
 /// 剧本专属配置段
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IslandConfig {
+    /// 自选赛的场地和距离最低适性，1 至 8 对应 G 至 S，默认 6（B）。
+    pub min_race_aptitude: u8,
     /// 兼容旧版轮训配置，启发式训练员不使用此顺序。
     pub(crate) sample_order: Vec<usize>,
     /// 手写基策与事件选择共用的估值权重。
@@ -128,6 +132,7 @@ pub struct IslandConfig {
 impl Default for IslandConfig {
     fn default() -> Self {
         Self {
+            min_race_aptitude: DEFAULT_MIN_RACE_APTITUDE,
             sample_order: (0..=TRAIN_INDEX_MAX).collect(),
             trainer: IslandTrainerConfig::default(),
             search: IslandSearchConfig::default(),
@@ -142,6 +147,7 @@ impl Default for IslandConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IslandConfigOverlay {
+    min_race_aptitude: Option<u8>,
     sample_order: Option<Vec<usize>>,
     #[serde(default)]
     trainer: policy::TrainerOverlay,
@@ -159,6 +165,9 @@ impl OverlayConfig for IslandConfig {
     type Overlay = IslandConfigOverlay;
 
     fn apply_overlay(&mut self, overlay: Self::Overlay) {
+        if let Some(minimum) = overlay.min_race_aptitude {
+            self.min_race_aptitude = minimum;
+        }
         if let Some(order) = overlay.sample_order {
             self.sample_order = order;
         }
@@ -205,6 +214,10 @@ impl IslandConfig {
 
     /// 校验合并后的估值、搜索、事件参数和旧版训练下标。
     pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=8).contains(&self.min_race_aptitude),
+            "min_race_aptitude 必须为 1 至 8"
+        );
         self.trainer.validate()?;
         self.search.validate()?;
         self.events.validate()?;
@@ -311,8 +324,18 @@ mod tests {
     }
 
     #[test]
+    fn race_cutoff_defaults_to_b_and_accepts_the_full_range() -> Result<()> {
+        assert_eq!(IslandConfig::parse("", None)?.min_race_aptitude, 6);
+        let cfg = IslandConfig::parse("min_race_aptitude=8", Some("min_race_aptitude=1"))?;
+        assert_eq!(cfg.min_race_aptitude, 1);
+        Ok(())
+    }
+
+    #[test]
     fn invalid_policy_parameters_are_rejected_in_both_layers() {
         for text in [
+            "min_race_aptitude=0",
+            "min_race_aptitude=9",
             "trainer.extra=1",
             "search.extra=1",
             "search.risk.extra=1",

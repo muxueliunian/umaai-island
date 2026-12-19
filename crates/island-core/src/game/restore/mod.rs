@@ -38,12 +38,13 @@ impl IslandGame {
             "比赛历史含无效回合或尚未发生的赛事"
         );
         ensure!(status.locked_training_id == -1, "通用帧不支持锁定训练");
-        let FrameOutcome { game: base, notes } = status.to_base_game(params)?;
+        let FrameOutcome { game: mut base, notes } = status.to_base_game(params)?;
         ensure!(
             !status.is_racing || base.uma.is_race_turn(base.turn),
             "通用帧的必赛标记与离线赛历冲突"
         );
         let mut game = Self {
+            card_effects: Self::resolve_deck(&data, &mut base, false, |_| None)?,
             planning: crate::config::PlanningWeights::new(&Default::default(), &base.card_type_count),
             base,
             persons: Vec::new(),

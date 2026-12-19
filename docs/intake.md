@@ -68,7 +68,9 @@
 
 ## 资产边界
 
-引擎通用数据是 `cardDB.json`、`umaDB.json`、`events.json`、`text_data_dict.json`、`constants.json` 和 `manifest.json`。`ai_config.toml` 是通用配置，`island_config.toml` 是剧本配置。`island.json` 含建设与评价七表、设施效果及岛训与岛合宿基础效果两表，另有五项普通训练各五档、剧本上限和支援固有拆分记录。建仓时已逐字节核对六张通用表，与引擎子模块相同。通用配置相对引擎只调整首行说明、剧本选择器和样例训练员。七表取自本地日服归档，和台服归档、来源 L 逐字段对照，201 行、1,121 个字段值一致。设施效果 403 行与岛训及岛合宿效果 64 行也和两服归档逐字段相符。九表共 668 行。普通 Lv1 按 `single_mode_training_effect` 的剧本 11 成功行核对，高等级采用 P 的候选值。178 条固有拆分及解锁记录由卡表和两服 `support_card_unique_effect` 中相应字段整理。载入校验数量与范围。运行不依赖数据库、抓包或个人路径。
+引擎通用数据是 `cardDB.json`、`umaDB.json`、`events.json`、`text_data_dict.json`、`constants.json` 和 `manifest.json`。`ai_config.toml` 是通用配置，`island_config.toml` 是剧本配置。`island.json` 含建设与评价七表、设施效果及岛训与岛合宿基础效果两表，另有五项普通训练各五档、剧本上限和支援固有拆分记录。建仓时已逐字节核对六张通用表，与引擎子模块相同。通用配置相对引擎只调整首行说明、剧本选择器和样例训练员。七表取自本地日服归档，和台服归档、来源 L 逐字段对照，201 行、1,121 个字段值一致。设施效果 403 行与岛训及岛合宿效果 64 行也和两服归档逐字段相符。九表共 668 行。普通 Lv1 按 `single_mode_training_effect` 的剧本 11 成功行核对，高等级采用 P 的候选值。178 条固有拆分及解锁记录由卡表和两服 `support_card_unique_effect` 中相应字段整理。旧 `passive_effects` 段仅保留格式校验。运行不依赖数据库、抓包或个人路径。
+
+[支援卡词条](../data/card_effects.json)取两服 `support_card_effect_table` 的常规词条和 `support_card_unique_effect` 的常驻词条与解锁等级。动态固有参数沿用通用卡表和已有剧本实现。日服三张卡的[补锚与插值](mechanism.md#4-岛训练岛合宿和灵感)单独说明。[赛历](../data/race_calendar.json)按 `single_mode_program.fan_set_id` 联查 `single_mode_fan_count` 第 1、3、4、9 名基础粉丝。两份资产均按 `shared/jp/tw` 逐行去重，复核命令见[验收说明](tests_overview.md)。
 
 [S6 灵感池](../data/hints.json)按本仓普通卡筛选两服 `single_mode_hint_gain`、`skill_data` 和 `support_card_effect_table` 的必要数值。两服共有 466 张，日服另有 69 张。共 4,015 个技能组条目、535 个无条件属性组。卡片内的组号不重新编号。30098 只取无条件行。
 

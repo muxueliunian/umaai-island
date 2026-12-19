@@ -395,7 +395,7 @@ mod tests {
         for seed in 1..=runs {
             cfg.sim.seed = seed;
             let mut game = build_game(&cfg, data.clone())?;
-            game.configure(&island);
+            game.configure(&island)?;
             game.set_rule_master(seed);
             let trainer = Audit {
                 inner: IslandSearchTrainer::new(island.clone())?,

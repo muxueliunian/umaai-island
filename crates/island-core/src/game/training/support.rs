@@ -6,8 +6,7 @@ use anyhow::{Context, Result, ensure};
 use umasim::game::{CardTrainingEffect, SupportCard};
 
 use super::{TrainingConditions, numeric};
-use crate::IslandData;
-use crate::data::Passive;
+use crate::data::CardEffects;
 
 // 行为速、耐、力、根、智、海之家，列为五维和技能 Pt。基础加成不折算。
 const ISLAND_SCALE: [[i32; 6]; 6] = [
@@ -38,8 +37,7 @@ pub(super) struct SupportEffects {
 impl SupportEffects {
     pub(super) fn resolve(
         deck: &[SupportCard],
-        data: &IslandData,
-        taiwan: bool,
+        cards: &[CardEffects],
         conditions: &TrainingConditions<'_>,
         island: bool,
     ) -> Result<Self> {
@@ -48,7 +46,8 @@ impl SupportEffects {
         for (slot, location) in group.supports() {
             let card = deck.get(slot).context("参训卡槽越界")?;
             let position = Position { slot, location, island };
-            let effects = resolve_card(deck, card, data.passive(card.card_id), taiwan, conditions, position)?;
+            let panel = cards.get(slot).context("参训词条槽位越界")?;
+            let effects = resolve_card(deck, card, panel, conditions, position)?;
             let scale = if island {
                 ISLAND_SCALE.get(location.unwrap_or(5)).context("岛训练设施越界")?
             } else {
@@ -130,7 +129,7 @@ struct Part {
     training: i32,
 }
 
-struct CardEffects {
+struct Resolved {
     parts: [Part; 2],
     bonus: [i32; 6],
     recovery: i32,
@@ -148,40 +147,23 @@ struct Position {
 fn resolve_card(
     deck: &[SupportCard],
     card: &SupportCard,
-    permanent: Passive,
-    taiwan: bool,
+    panel: &CardEffects,
     conditions: &TrainingConditions<'_>,
     position: Position,
-) -> Result<CardEffects> {
-    let panel = card.card_value();
-    let locked = taiwan && card.rank * 5 + 15 + card.data.rarity * 5 < u32::from(permanent.tw_unlock);
-    let mut effect = if locked {
-        CardTrainingEffect::from(panel)
-    } else {
-        unique::resolve(card, deck, conditions, position)?
+) -> Result<Resolved> {
+    let mut unique = panel.permanent.clone();
+    if panel.unlocked {
+        unique::resolve(card, deck, conditions, position, &mut unique)?;
+    }
+    // 岛训练按设施分别折算常规和固有的百分数。固定项与体力、失败率则在卡内合并。
+    let effect = panel.regular.add(&unique);
+    let part = |row: &CardTrainingEffect| Part {
+        friendship: row.youqing.round() as i32,
+        motivation: row.ganjing,
+        training: row.xunlian,
     };
-
-    // 还原通用卡表中已合并的常驻词条。友情为乘算，其余两项为加算。
-    let fixed_friend = i32::from(permanent.friendship);
-    let regular = Part {
-        friendship: (((100.0 + panel.youqing) * 100.0 / (100 + fixed_friend) as f32) - 100.0).round() as i32,
-        motivation: panel.ganjing - i32::from(permanent.motivation),
-        training: panel.xunlian - i32::from(permanent.training),
-    };
-    let unique = if locked {
-        for (bonus, value) in effect.bonus.iter_mut().zip(permanent.locked_bonus) {
-            *bonus -= i32::from(value);
-        }
-        Part::default()
-    } else {
-        Part {
-            friendship: (((100.0 + effect.youqing) * 100.0 / (100 + regular.friendship) as f32) - 100.0).round() as i32,
-            motivation: effect.ganjing - regular.motivation,
-            training: effect.xunlian - regular.training,
-        }
-    };
-    Ok(CardEffects {
-        parts: [regular, unique],
+    Ok(Resolved {
+        parts: [part(&panel.regular), part(&unique)],
         bonus: effect.bonus,
         recovery: effect.wiz_vital_bonus,
         failure_drop: (effect.fail_rate_drop * 100.0).round() as i32,

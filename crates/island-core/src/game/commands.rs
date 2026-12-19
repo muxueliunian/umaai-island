@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use super::bounded::Bounded;
 use super::construction::PlanChoices;
+use super::racing::{Aptitudes, HomeInput};
 use super::schedule::{Schedule, camp, island_day};
 use super::{Action, IslandGame, Stage};
 
@@ -57,6 +58,16 @@ impl HomeCommands {
     pub(super) fn allows(&self, id: u16) -> bool {
         self.enabled.contains(&id) && !(id == 3101 && self.island_blocked)
     }
+
+    fn from_input(home: &HomeInput) -> Result<Self> {
+        let special = home
+            .special_home_id
+            .map(u8::try_from)
+            .transpose()
+            .context("特殊主页编号越界")?;
+        ensure!(!home.enabled_commands.is_empty(), "缺少启用的主页指令");
+        Ok(Self::new(&home.enabled_commands, &home.disabled_commands, special))
+    }
 }
 
 /// 同一行动决策点的只读准入。每个候选独立检查，按需复用成功查询的赛程。
@@ -107,6 +118,32 @@ pub(crate) struct RacePreview {
 }
 
 impl IslandGame {
+    // T3 规划与行动共用主页。后四次规划已经完成当日行动，不得向下一回合传递指令。
+    pub(super) fn restore_races(
+        &mut self,
+        home: &HomeInput,
+        aptitudes: Aptitudes,
+        warnings: &mut Vec<String>,
+    ) -> Result<()> {
+        let day = self.day()?;
+        match self.stage {
+            Stage::Train => self.set_home_commands(day, HomeCommands::from_input(home)?)?,
+            Stage::Plan if day == 3 => self.home = Some(HomeCommands::from_input(home)?),
+            Stage::Plan => ensure!(
+                home.enabled_commands.is_empty() && home.disabled_commands.is_empty(),
+                "期末规划不能携带已结算行动的主页指令"
+            ),
+            _ => bail!("当前不是主页或规划决策点"),
+        }
+        self.restore_calendar(home, aptitudes, warnings)
+    }
+
+    /// 返回当前主页允许的比赛行动在实际结算时采用的节目号。拒绝非比赛行动和未核实的报名。
+    pub fn online_race_program(&self, action: &Action) -> Result<u32> {
+        let timing = self.ensure_action_with(action, |day| self.decision_schedule(day))?;
+        self.confirmed_program(timing, action)
+    }
+
     /// 预览合法比赛行动的发展 Pt。预览不会计入建设。
     pub fn race_development_preview(&self, action: &Action) -> Result<u16> {
         Ok(self.race_preview(action)?.development)

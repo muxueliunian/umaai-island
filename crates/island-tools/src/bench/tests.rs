@@ -15,6 +15,8 @@ fn invalid_flags_and_seed_overflow_fail_before_simulation() {
         &["--seed", "-1"],
         &["--seed", "18446744073709551615", "--runs", "2"],
         &["--trainer", "unknown"],
+        &["--server", "unknown"],
+        &["--decks"],
         &["--search-stats"],
         &["--trainer", "random", "--search-n", "1"],
         &["--trainer", "search", "--darc", "--no-darc"],
@@ -33,7 +35,8 @@ fn repository_decks_use_existing_umas_cards_and_budgets() -> Result<()> {
     let root = testing::repo_root();
     let experiment = Experiment::load(&root, &parse(&[])?)?;
     let cfg = Config::load_from_data_root(testing::data_dir(), None)?;
-    let all = decks(&root, "all")?;
+    let all = Options::default().selected_decks(&root)?;
+    assert_eq!(serde_json::to_value(&experiment.settings)?["server"], "jp");
     assert_eq!(all.len(), 4);
     let default = &all[0];
     assert_eq!(default.uma_id, cfg.sim.uma);
@@ -56,7 +59,43 @@ fn repository_decks_use_existing_umas_cards_and_budgets() -> Result<()> {
     assert_eq!(all[2].cards, default.cards.map(|id| id - id % 10));
     assert_eq!(all[3].uma_id, 109001);
     assert_eq!(all[3].cards, default.cards);
-    assert!(decks(&root, "absent").is_err());
+    assert!(parse(&["--profile", "absent"])?.selected_decks(&root).is_err());
+    Ok(())
+}
+
+#[test]
+fn taiwan_bench_uses_selected_deck_file_region_and_budget() -> Result<()> {
+    let root = testing::repo_root();
+    let mut opts = parse(&[
+        "--server",
+        "tw",
+        "--decks",
+        "decks.json",
+        "--profile",
+        "default_tucker",
+        "--trainer",
+        "search",
+        "--search-n",
+        "256",
+    ])?;
+    let exp = Experiment::load(&root, &opts)?;
+    let selected = opts.selected_decks(&root.join("benchmark"))?;
+    assert_eq!(selected.len(), 1);
+    let settings = serde_json::to_value(&exp.settings)?;
+    assert_eq!(settings["server"], "tw");
+    assert_eq!(settings["search_n"], 256);
+    let mut deck = selected.into_iter().next().context("缺少默认档位")?;
+    let game = exp.game(&deck)?;
+    opts.server = Server::Jp;
+    let mut jp = Experiment::load(&root, &opts)?.game(&deck)?;
+    assert_ne!(game, jp);
+    jp.use_taiwan_training()?;
+    assert_eq!(game, jp);
+    deck.cards[0] = 303114;
+    assert!(Experiment::load(&root, &opts)?.game(&deck).is_ok());
+    assert!(exp.game(&deck).is_err());
+    opts.decks = "absent.json".into();
+    assert!(opts.selected_decks(&root).is_err());
     Ok(())
 }
 
@@ -89,7 +128,7 @@ fn island_run_counts_odd_speed_and_even_wisdom_caps_and_keeps_raw_limits() -> Re
     let root = testing::repo_root();
     let opts = parse(&["--trainer", "island", "--seed", "1"])?;
     let experiment = Experiment::load(&root, &opts)?;
-    let selected = decks(&root, "no_tucker")?;
+    let selected = parse(&["--profile", "no_tucker"])?.selected_decks(&root)?;
     let profile = serde_json::to_value(experiment.measure(&selected[0])?)?;
     let run = &profile["runs"][0];
     assert!(run.get("search_stats").is_none());
@@ -108,7 +147,7 @@ fn parallel_results_match_serial_runs_except_for_timing() -> Result<()> {
     let sample = |threads: &str| -> Result<Value> {
         let opts = parse(&["--trainer", "random", "--runs", "3", "--threads", threads])?;
         let exp = Experiment::load(&root, &opts)?;
-        let selected = decks(&root, "tight_race")?;
+        let selected = parse(&["--profile", "tight_race"])?.selected_decks(&root)?;
         let mut profile = serde_json::to_value(exp.measure(&selected[0])?)?;
         let runs = profile["runs"].as_array_mut().context("缺少逐局记录")?;
         assert_eq!(runs.len(), 3);
@@ -130,7 +169,8 @@ fn search_stats_round_trip_without_changing_non_timing_fields() -> Result<()> {
     let opts = parse(&["--trainer", "search", "--search-n", "1", "--no-darc", "--search-stats"])?;
     let mut experiment = Experiment::load(&root, &opts)?;
     experiment.config.search.plan_coarse_n = 1;
-    let deck = decks(&root, "default_tucker")?.pop().context("缺少默认档位")?;
+    let mut decks = parse(&["--profile", "default_tucker"])?.selected_decks(&root)?;
+    let deck = decks.pop().context("缺少默认档位")?;
     let mut observed = serde_json::to_value(experiment.one(&deck, 1)?)?;
     let _: Run = serde_json::from_value(observed.clone())?;
     let stats = observed

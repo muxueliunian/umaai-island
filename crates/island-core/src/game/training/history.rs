@@ -35,7 +35,7 @@ impl IslandGame {
         Ok(())
     }
 
-    pub(super) fn tracks_friend_training(&self, slot: usize, card: &SupportCard) -> bool {
+    pub(in crate::game) fn tracks_friend_training(&self, slot: usize, card: &SupportCard) -> bool {
         card.data.unique_effect_type == 6 && self.card_unlocked(slot)
     }
 

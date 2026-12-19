@@ -8,6 +8,24 @@ mod report;
 use std::path::Path;
 
 use anyhow::{Result, bail};
+use island_core::IslandGame;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Server {
+    Jp,
+    Tw,
+}
+
+impl Server {
+    fn configure_new_game(self, game: &mut IslandGame) -> Result<()> {
+        match self {
+            Self::Jp => Ok(()),
+            Self::Tw => game.use_taiwan_training(),
+        }
+    }
+}
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -27,11 +45,13 @@ fn main() -> Result<()> {
 }
 
 fn help() {
-    println!("island-tools bench [--profile 名称|all] [--trainer random|island|search] [--runs N] [--seed S]");
+    println!("island-tools bench [--server jp|tw] [--decks 卡组文件.json] [--profile 名称|all]");
+    println!("                   [--trainer random|island|search] [--runs N] [--seed S]");
     println!(
         "                   [--search-n N] [--darc|--no-darc] [--island-config 覆盖文件] [--threads T] [--out JSON]"
     );
-    println!("默认全部档位、基策、种子 1 起每档一局。搜索预算为 0 时使用基策。线程数只控制局间并发。");
+    println!("默认日服、benchmark/decks.json 全部档位、基策、种子 1 起每档一局。");
+    println!("搜索预算为 0 时使用基策。线程数只控制局间并发。");
     println!("--search-stats 在每局附加搜索统计，仅限正预算且关闭 D-ARC 的搜索。");
     println!("island-tools profile-root|profile-stages|profile-allocs [--profile 名称] [--seed S] [--out JSON]");
     println!("                   [--turn T] [--stage train|plan]    默认 default_tucker、种子 1、T1 行动");

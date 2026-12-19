@@ -19,6 +19,7 @@ use umaai_core::Data;
 use umasim::game::{Game, InheritInfo};
 use umasim::trainer::RandomTrainer;
 
+use crate::Server;
 use crate::report::{Deck, Profile, Run, validate_deck};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -30,6 +31,8 @@ enum Trainer {
 }
 
 struct Options {
+    server: Server,
+    decks: PathBuf,
     profile: String,
     trainer: Trainer,
     seed: u64,
@@ -45,6 +48,8 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            server: Server::Jp,
+            decks: "benchmark/decks.json".into(),
             profile: "all".into(),
             trainer: Trainer::Island,
             seed: 1,
@@ -60,6 +65,10 @@ impl Default for Options {
 }
 
 impl Options {
+    fn selected_decks(&self, root: &Path) -> Result<Vec<Deck>> {
+        decks(&root.join(&self.decks), &self.profile)
+    }
+
     fn parse(args: &[String]) -> Result<Self> {
         let mut options = Self::default();
         let mut seen = BTreeSet::new();
@@ -72,6 +81,14 @@ impl Options {
                     .with_context(|| format!("{arg} 缺少值"))
             };
             match arg.as_str() {
+                "--server" => {
+                    options.server = match value()?.as_str() {
+                        "jp" => Server::Jp,
+                        "tw" => Server::Tw,
+                        other => bail!("未知服别 {other}，仅支持 jp 或 tw"),
+                    }
+                }
+                "--decks" => options.decks = value()?.into(),
                 "--profile" => options.profile = value()?.clone(),
                 "--trainer" => {
                     options.trainer = match value()?.as_str() {
@@ -109,9 +126,8 @@ impl Options {
     }
 }
 
-fn decks(root: &Path, selected: &str) -> Result<Vec<Deck>> {
-    let path = root.join("benchmark/decks.json");
-    let bytes = fs::read(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
+fn decks(path: &Path, selected: &str) -> Result<Vec<Deck>> {
+    let bytes = fs::read(path).with_context(|| format!("读取 {} 失败", path.display()))?;
     let mut decks: Vec<Deck> = serde_json::from_slice(&bytes).context("解析卡组失败")?;
     let mut names = BTreeSet::new();
     for deck in &decks {
@@ -130,7 +146,7 @@ fn decks(root: &Path, selected: &str) -> Result<Vec<Deck>> {
 #[derive(Serialize)]
 struct Settings {
     scenario_id: u32,
-    server: &'static str,
+    server: Server,
     trainer: Trainer,
     seed: u64,
     runs: u32,
@@ -186,7 +202,7 @@ impl Experiment {
         };
         let settings = Settings {
             scenario_id: data.scenario_id,
-            server: "jp",
+            server: options.server,
             trainer: options.trainer,
             seed: options.seed,
             runs: options.runs,
@@ -214,6 +230,7 @@ impl Experiment {
             &self.settings.race_grades,
             self.data.clone(),
         )?;
+        self.settings.server.configure_new_game(&mut game)?;
         game.configure(&self.config)?;
         Ok(game)
     }
@@ -278,13 +295,14 @@ impl Fixture {
     pub(super) fn load(root: &Path, profile: &str, search_n: Option<usize>) -> Result<Self> {
         ensure!(profile != "all", "诊断命令一次只能选择一个档位");
         let options = Options {
+            profile: profile.into(),
             trainer: Trainer::Search,
             search_n,
             darc: Some(false),
             ..Options::default()
         };
         let experiment = Experiment::load(root, &options)?;
-        let deck = decks(root, profile)?.pop().context("缺少指定档位")?;
+        let deck = options.selected_decks(root)?.pop().context("缺少指定档位")?;
         Ok(Self {
             game: experiment.game(&deck)?,
             deck,
@@ -300,24 +318,30 @@ struct Report<'a> {
 }
 
 pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let options = Options::parse(args)?;
-    let experiment = Experiment::load(root, &options)?;
-    let decks = decks(root, &options.profile)?;
-    let profiles = decks
-        .iter()
-        .map(|deck| experiment.measure(deck))
-        .collect::<Result<_>>()?;
-    let report = Report {
-        settings: experiment.settings,
-        profiles,
-    };
-    write_report(options.out.as_deref(), &report)?;
-    if options.out.is_some() {
-        for profile in report.profiles {
-            profile.print()?;
+    Options::parse(args)?.execute(root)
+}
+
+impl Options {
+    fn execute(self, root: &Path) -> Result<()> {
+        let experiment = Experiment::load(root, &self)?;
+        let decks = self.selected_decks(root)?;
+        let profiles = decks
+            .iter()
+            .map(|deck| experiment.measure(deck))
+            .collect::<Result<_>>()?;
+        let report = Report {
+            settings: experiment.settings,
+            profiles,
+        };
+        let out = self.out.as_deref();
+        write_report(out, &report)?;
+        if out.is_some() {
+            for profile in report.profiles {
+                profile.print()?;
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 pub(super) fn write_report(out: Option<&Path>, report: &impl Serialize) -> Result<()> {

@@ -1,0 +1,141 @@
+{
+  "id": "1-24-plan",
+  "cmd": "decide_plan",
+  "correlation": {"chara_epoch": 1, "turn": 24, "stage": "plan", "decision_seq": 100},
+  "deck": {
+    "uma_id": 108802,
+    "cards": [302604, 300624, 302634, 300194, 300440, 302574],
+    "card_levels": [50, 50, 50, 50, 30, 50],
+    "inherit_blue": null
+  },
+  "state": {
+    "turn": 24,
+    "value_scale": "displayed",
+    "five_status": [571, 357, 236, 272, 326],
+    "five_status_limit": [1900, 1713, 1700, 1600, 1300],
+    "vital": 98,
+    "max_vital": 108,
+    "motivation": 4,
+    "skill_pt": 720,
+    "skill_pt_spent": 0,
+    "skill_score": 0,
+    "fans": 6389,
+    "chara_effects": [],
+    "training_levels": [3, 2, 2, 2, 4],
+    "ordinary_levels": [3, 2, 2, 2, 4],
+    "train_click_counts": [5, 1, 0, 2, 10],
+    "bonds": [100, 100, 100, 97, 100, 100],
+    "noncard_bonds": {"yayoi": 32, "reporter": 27},
+    "noncard_positions": {"yayoi": null, "reporter": null},
+    "pj_total": 9,
+    "hints": [false, false, false, false, false, false],
+    "seats": [
+      {
+        "cards": [],
+        "pj": 0
+      },
+      {
+        "cards": [],
+        "pj": 0
+      },
+      {
+        "cards": [],
+        "pj": 0
+      },
+      {
+        "cards": [],
+        "pj": 0
+      },
+      {
+        "cards": [],
+        "pj": 0
+      },
+      {
+        "cards": [],
+        "pj": 0
+      }
+    ],
+    "friend_counts": [0, 0, 0, 0, 0, 0],
+    "group_buff_active": null,
+    "learned_skills": [1, 0, 0],
+    "skill_tips": [
+      {"group_id": 20057, "level": 1, "rarity": 1},
+      {"group_id": 20060, "level": 1, "rarity": 1},
+      {"group_id": 20111, "level": 1, "rarity": 1},
+      {"group_id": 20117, "level": 1, "rarity": 1},
+      {"group_id": 20141, "level": 2, "rarity": 1},
+      {"group_id": 20217, "level": 2, "rarity": 1},
+      {"group_id": 20152, "level": 1, "rarity": 1}
+    ],
+    "race_aptitudes": {
+      "ground": [7, 1],
+      "distance": [1, 6, 7, 3],
+      "style": [1, 7, 7, 4]
+    }
+  },
+  "construction": {
+    "period": 3,
+    "facilities": [10120, 10220, 10320, 10410, 10520, 10600],
+    "pioneer_pt": 0,
+    "planning_cost": 600,
+    "tickets": 0,
+    "active_plan": [],
+    "check_points": [
+      {"period": 1, "result_state": 2},
+      {"period": 2, "result_state": 2}
+    ],
+    "gain_shima_training_pt_array": [300, 600],
+    "settled": 0
+  },
+  "tucker": {
+    "card_slot": 5,
+    "stage": 2,
+    "outgoing_used": 0,
+    "history_complete": true,
+    "events_seen": [
+      {"turn": 6, "event_id": 21162, "story_id": 809049001, "choice": null},
+      {"turn": 10, "event_id": 21169, "story_id": 809049032, "choice": null},
+      {"turn": 11, "event_id": 21174, "story_id": 809049004, "choice": 1},
+      {"turn": 16, "event_id": 21169, "story_id": 809049032, "choice": null},
+      {"turn": 23, "event_id": 20000, "story_id": 809049031, "choice": 2},
+      {"turn": 24, "event_id": 21169, "story_id": 809049032, "choice": null}
+    ],
+    "active": {
+      "shared": [0, 0, 0, 0, 0, 0],
+      "event": 0
+    },
+    "next": {
+      "shared": [0, 0, 60, 0, 0, 0],
+      "event": 20
+    }
+  },
+  "home_constraints": {
+    "enabled_commands": [],
+    "disabled_commands": [],
+    "special_home_id": null,
+    "route_id": 88,
+    "goal_due": null,
+    "available_races": [],
+    "race_history": [
+      {"turn": 12, "program_id": 1096, "result_rank": 1, "fans_gained": 1171},
+      {"turn": 22, "program_id": 635, "result_rank": 1, "fans_gained": 5217}
+    ]
+  },
+  "search": {"seed": 20261220, "search_n": 4, "darc": false, "plan_coarse_n": 2, "plan_coarse_keep": 4},
+  "planning": {
+    "period": 3,
+    "planning_cost": 600,
+    "legal_upgrades": [
+      {"facility_id": 101, "current_state_id": 10120, "target_state_id": 10131, "cost": 200},
+      {"facility_id": 101, "current_state_id": 10120, "target_state_id": 10132, "cost": 100},
+      {"facility_id": 102, "current_state_id": 10220, "target_state_id": 10231, "cost": 200},
+      {"facility_id": 102, "current_state_id": 10220, "target_state_id": 10232, "cost": 100},
+      {"facility_id": 103, "current_state_id": 10320, "target_state_id": 10331, "cost": 200},
+      {"facility_id": 103, "current_state_id": 10320, "target_state_id": 10332, "cost": 100},
+      {"facility_id": 104, "current_state_id": 10410, "target_state_id": 10420, "cost": 100},
+      {"facility_id": 105, "current_state_id": 10520, "target_state_id": 10531, "cost": 200},
+      {"facility_id": 105, "current_state_id": 10520, "target_state_id": 10532, "cost": 100},
+      {"facility_id": 106, "current_state_id": 10600, "target_state_id": 10610, "cost": 200}
+    ]
+  }
+}

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use umaai_core::gamedata::{ActionValue, EventChoice, EventData, ExtraStatus};
-use umaai_core::{Data, Ill, UmaFlags};
+use umaai_core::{Data, UmaFlags};
 use umasim::game::{Game, UmaFlagsExt};
 
 use super::{Board, apply_layer};
@@ -73,18 +73,7 @@ impl Board<'_> {
             return 0.0;
         }
         let before = &self.game.uma().flags;
-        let mut after = before.clone();
-        if let Some(mut add) = row.add_flags.clone() {
-            if after.lucky_count > 0 && (add.bad_trainer || !add.ill.is_empty()) {
-                after.lucky_count -= 1;
-                add.bad_trainer = false;
-                add.ill = Ill::NONE;
-            }
-            after.add(&add);
-        }
-        if let Some(remove) = &row.remove_flags {
-            after.remove(remove);
-        }
+        let after = self.game.event_flags(row);
         let adjustment = f64::from(after.pt_score_rate_factor() / before.pt_score_rate_factor() - 1.0);
         self.flags(&after) - self.flags(before) + adjustment * f64::from(self.game.uma().skill_pt) * self.pt
     }

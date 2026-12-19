@@ -73,7 +73,26 @@ impl Outing {
     }
 }
 
+/// 一日的塔克临时擅长率，均按百分数传入。
+#[derive(Debug, Clone, Default, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TuckerEffect {
+    /// 按编组槽位记录的同训固有。
+    pub shared: [u8; 6],
+    /// 全体普通卡的事件加成。
+    pub event: u8,
+}
+
 impl Tucker {
+    pub(in crate::game) fn install_effects(&mut self, active: &TuckerEffect, next: &TuckerEffect) {
+        let convert = |value: &TuckerEffect| Specialty {
+            shared: (value.shared != [0; 6]).then_some(value.shared),
+            event: value.event,
+        };
+        self.active = convert(active);
+        self.next = convert(next);
+    }
+
     fn shared_bonus(card: &SupportCard, unlocked: bool) -> Result<u8> {
         match (card.card_id, card.data.unique_effect_param.as_slice()) {
             (10128, _) => Ok(0),

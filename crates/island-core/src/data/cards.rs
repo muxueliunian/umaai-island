@@ -14,7 +14,7 @@ pub(crate) struct CardEffects {
     pub(crate) level: u8,
     /// 是否满足本服固有的等级条件，无固有时为真。
     pub(crate) unlocked: bool,
-    /// 未合入固有的常规词条。
+    /// 未合入固有的常规词条。台服塔克额外含实际等级的事件效果和回复量百分数。
     pub(crate) regular: CardTrainingEffect,
     /// 已解锁的常驻固有，未解锁时各项均为零。
     pub(crate) permanent: CardTrainingEffect,
@@ -30,12 +30,14 @@ struct Rows {
     unlocks: Vec<(u32, u8)>,
 }
 
+type EffectLine = (u8, [i8; 11]);
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Card {
     id: u32,
     rarity: u8,
-    regular: Vec<(u8, [i8; 11])>,
+    regular: Vec<EffectLine>,
     permanent: Vec<(u8, u8)>,
 }
 
@@ -90,15 +92,18 @@ impl Card {
 
 fn check_kind(kind: u8, previous: u8) -> Result<()> {
     ensure!(kind > previous, "词条 {kind} 重复或未按类型升序排列");
-    ensure!(matches!(kind, 1..=8 | 15 | 16 | 27 | 28 | 30 | 31), "未知词条 {kind}");
+    ensure!(matches!(kind, 1..=8 | 15 | 16 | 25..=28 | 30 | 31), "未知词条 {kind}");
     Ok(())
 }
 
 fn apply(target: &mut CardTrainingEffect, fans: &mut u32, kind: u8, value: i32) {
-    if kind == 16 {
-        *fans += value as u32;
-    } else {
-        target.add_effect_line(i32::from(kind), value);
+    match kind {
+        16 => *fans += value as u32,
+        25 => target.event_recovery_amount_up += value,
+        26 => target.event_effect_up += value,
+        _ => {
+            target.add_effect_line(i32::from(kind), value);
+        }
     }
 }
 
@@ -143,6 +148,22 @@ fn build(shared: &Rows, region: Rows) -> Result<Catalog> {
     Ok(cards)
 }
 
+// 台服塔克的两条事件曲线与常规词条共用等级插值。只在构建台服目录时合入。
+fn taiwan_catalog(shared: &Rows, region: Rows) -> Result<Catalog> {
+    let mut cards = build(shared, region)?;
+    let friends: BTreeMap<u32, [EffectLine; 2]> =
+        serde_json::from_str(include_str!("../../../../data/tw_friend.json"))?;
+    ensure!(friends.keys().copied().eq([10128, 30257]), "台服塔克事件曲线缺失或多出");
+    for (id, lines) in friends {
+        ensure!(matches!(lines, [(25, _), (26, _)]), "卡 {id} 事件词条类型无效");
+        let (card, unlock) = cards.get_mut(&id).context("台服卡表缺少塔克")?;
+        card.regular.extend(lines);
+        card.regular.sort_unstable_by_key(|line| line.0);
+        card.validate(*unlock).with_context(|| format!("塔克卡片 {id} 无效"))?;
+    }
+    Ok(cards)
+}
+
 fn catalog(taiwan: bool) -> Result<&'static Catalog> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -153,7 +174,10 @@ fn catalog(taiwan: bool) -> Result<&'static Catalog> {
     }
     static TABLES: LazyLock<Result<(Catalog, Catalog)>> = LazyLock::new(|| {
         let asset: Asset = serde_json::from_str(include_str!("../../../../data/card_effects.json"))?;
-        Ok((build(&asset.shared, asset.jp)?, build(&asset.shared, asset.tw)?))
+        Ok((
+            build(&asset.shared, asset.jp)?,
+            taiwan_catalog(&asset.shared, asset.tw)?,
+        ))
     });
     let (jp, tw) = TABLES.as_ref().map_err(|err| anyhow!("支援卡词条资产无效：{err:#}"))?;
     Ok(if taiwan { tw } else { jp })

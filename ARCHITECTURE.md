@@ -26,7 +26,7 @@ island-launcher  版本查询，尚未配置发布渠道
 | 设施升级、预算与评价增益 | [facility.rs](crates/island-core/src/data/facility.rs)、[planning.rs](crates/island-core/src/data/planning.rs)、[checkpoint.rs](crates/island-core/src/data/checkpoint.rs) |
 | 计划校验、建设结算与评价时点 | [plan.rs](crates/island-core/src/game/construction/plan.rs)、[建设推进](crates/island-core/src/game/construction/mod.rs) |
 | 人员、灵感标记与牵绊 | [roster.rs](crates/island-core/src/game/roster.rs) |
-| 事件生成与结算 | [通用事件](crates/island-core/src/game/events/effects.rs)、[行动与结局](crates/island-core/src/game/events/mod.rs)、[塔克](crates/island-core/src/game/events/tucker.rs) |
+| 事件生成与结算 | [通用事件](crates/island-core/src/game/events/effects.rs)、[角色状态与失败率偏移](crates/island-core/src/game/events/status.rs)、[行动与结局](crates/island-core/src/game/events/mod.rs)、[塔克](crates/island-core/src/game/events/tucker.rs) |
 | 灵感与属性换算 | [卡池](crates/island-core/src/data/hints.rs)、[领取与等级账本](crates/island-core/src/game/events/hints.rs)、[单层五维](crates/island-core/src/game/rewards.rs) |
 | 支援卡等级与固有解锁 | [两服词条](data/card_effects.json)、[逐级求值](crates/island-core/src/data/cards.rs)、[卡组等级与切服](crates/island-core/src/game/mod.rs) |
 | 训练资产、预览与结算 | [training.rs](crates/island-core/src/data/training.rs)、[行动结算](crates/island-core/src/game/training/mod.rs)、[支援效果](crates/island-core/src/game/training/support.rs)、[动态固有](crates/island-core/src/game/training/support/unique.rs)、[跨回合固有](crates/island-core/src/game/training/history.rs)、[数值计算](crates/island-core/src/game/training/numeric.rs) |
@@ -34,7 +34,9 @@ island-launcher  版本查询，尚未配置发布渠道
 | 阶段与动作 | [stage.rs](crates/island-core/src/game/stage.rs)、[action.rs](crates/island-core/src/game/action.rs) |
 | 赛事和指令 | [赛历](crates/island-core/src/game/racing/calendar.rs)、[目标](crates/island-core/src/game/racing/goals.rs)、[报名与限期](crates/island-core/src/game/racing/mod.rs)、[行动准入](crates/island-core/src/game/commands.rs)、[赛果](crates/island-core/src/game/events/race.rs) |
 | Game 与 TrainingValueSource 契约 | [traits.rs](crates/island-core/src/game/traits.rs) |
-| 通用帧到局面、在线输出 | [通用帧](crates/island-core/src/game/restore/mod.rs)、[island-ai](crates/island-ai/src/lib.rs) |
+| 台服在线还原与面板双检 | [完整局面](crates/island-core/src/game/restore/online.rs)、[训练校验](crates/island-core/src/game/restore/panels.rs)、[建设](crates/island-core/src/game/construction/restore.rs)、[赛历](crates/island-core/src/game/racing/online.rs) |
+| 常驻进程与决策响应 | [island-bridge](crates/island-cli/src/bridge/main.rs)、[决策](crates/island-cli/src/bridge/decide.rs)、[进程边界](docs/adr/已采纳/0005-已采纳-台服在线决策采用独立常驻进程.md) |
+| 通用帧示例 | [通用帧](crates/island-core/src/game/restore/mod.rs)、[island-ai](crates/island-ai/src/lib.rs) |
 | 只读估值和基策 | [value](crates/island-core/src/value/mod.rs)、[资源](crates/island-core/src/value/resources.rs)、[事件](crates/island-core/src/value/events.rs)、[trainer.rs](crates/island-core/src/trainer.rs) |
 | RACE、终局统计、搜索契约与 D-ARC | [search.rs](crates/island-core/src/search.rs)、[search/game.rs](crates/island-core/src/search/game.rs)、[search/luck.rs](crates/island-core/src/search/luck.rs) |
 | 终端、人工核对 | [main.rs](crates/island-cli/src/main.rs)、[manual.rs](crates/island-cli/src/manual.rs) |
@@ -84,7 +86,7 @@ search  → trainer, value, game
 
 - `Train` 是行动决策点，也承载 URA 比赛。普通行动结束时的节点由 `End` 结算。经典年合宿的节点延至 T41 的 `Begin`。T65 赠券、T73 清券也在 `Begin`。
 - `CheckPoint` 提交评价并切换预算，`Review` 发放回复、奖励与灵感。第 2、4 期大好评提升普通训练等级并加入额外 PJ。T74、76、78 只允许 URA。
-- 续跑须使用完整局面。只读快照不保存累计费用或待发奖励。在线还原仅有通用段，不能补发历史奖励或据此续跑。
+- 续跑须使用完整局面。只读快照不保存累计费用或待发奖励。`island online` 的通用帧缺少建设状态，不能据此续跑。`island-bridge` 从台服完整输入还原行动或规划决策点，推演时不补发历史奖励。
 
 ## 决策与事件顺序
 
@@ -96,6 +98,8 @@ search  → trainer, value, game
 6. `Game::next` 在生涯失败或正常终局时停止。`on_simulation_end` 接受生涯失败或已结算的 T78，失败局不补发结局。其他中途停局报错。
 
 ## 离线工具
+
+- `bench --server jp|tw` 选择服别，默认日服。`--decks` 指定卡组文件，默认读取 `benchmark/decks.json`。台服与实录校验共用建局后的切服流程。
 
 - `bench` 通过 `std::thread::scope` 在每档内并发跑局，各局用同一个种子值分别初始化规则流与决策流，按种子排序后汇总。搜索默认一次跑一局，保留局内并行。`compare` 校验档位、衣装与有序卡组后按种子逐局相减，`--common-seeds` 在每档内取交集。
 - 普通 `bench` 只计整局墙钟。[阶段推进](crates/island-core/src/game/traits.rs)用空观察者执行 `stage_body`，`profile-stages` 用[计时观察者](crates/island-core/src/game/stage.rs)调用同一实现。阶段内训练员借用候选切片，公开的 `Game::list_actions` 返回自有列表。

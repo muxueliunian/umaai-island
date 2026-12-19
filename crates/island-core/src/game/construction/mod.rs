@@ -3,6 +3,7 @@
 mod plan;
 #[cfg(test)]
 mod reference;
+mod restore;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use crate::data::{Assessment, Bonuses, Facilities, PlanWindow};
 pub use plan::BuildPlan;
 use plan::CommittedPlan;
 pub(crate) use plan::PlanPreview;
+pub use restore::{CheckPoint, ConstructionInput, LegalUpgrade, PlanEntry, PlanningInput};
 
 /// 当前规划窗口的合法等价代表。推演时直接持有一份贪心计划。
 pub(super) enum PlanChoices {

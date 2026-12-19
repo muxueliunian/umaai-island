@@ -295,7 +295,9 @@ impl IslandGame {
         self.specialty = effects.specialty;
         self.base.absent_rate_drop = effects.appearance;
         if day == 3 && self.person_index_of_type(PersonType::Npc).is_none() {
-            self.add_project_members(6);
+            // 台服未编入塔克时，场景 NPC 113 不在编组外 PJ 名册中。
+            let no_tucker = self.taiwan_training && self.base.friend.card_id.is_none();
+            self.add_project_members(if no_tucker { 5 } else { 6 });
         }
         self.distribute_roster(rng)?;
         self.mark_hints(rng)?;
@@ -316,7 +318,7 @@ impl IslandGame {
             PersonType::Npc,
         ] {
             for index in 0..self.persons.len() {
-                if self.persons[index].person_type != kind || !self.person_is_available(index) {
+                if self.persons[index].person_type != kind || !self.available_today(index) {
                     continue;
                 }
                 let index = i32::try_from(index)?;
@@ -424,7 +426,7 @@ impl IslandGame {
         for (index, (person, train)) in self.persons.iter().zip(outside.iter()).enumerate() {
             if train.is_none()
                 && (person.card_id.is_some() || person.person_type == PersonType::Npc)
-                && self.person_is_available(index)
+                && self.available_today(index)
             {
                 self.house.push(index);
             }

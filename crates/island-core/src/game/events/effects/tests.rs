@@ -3,8 +3,8 @@
 use anyhow::bail;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use umaai_core::UmaFlags;
 use umaai_core::gamedata::{ActionValue, EventChoice};
+use umaai_core::{Ill, UmaFlags};
 use umasim::game::{FriendOutState, Trainer};
 
 use super::*;
@@ -172,6 +172,22 @@ fn support_events_target_card_slots_and_update_chain_counts() -> Result<()> {
     }
     assert_eq!(kinds, [true; 3]);
     assert_eq!(game.base.events.get(&8003), Some(&5));
+    Ok(())
+}
+
+#[test]
+fn losing_and_regaining_practice_keeps_creek_light() -> Result<()> {
+    let mut game = test_game()?;
+    game.restore_conditions(&[13, 11], &mut Vec::new())?;
+    assert_eq!(game.trainer_bias(), -7);
+    let mut rng = StdRng::seed_from_u64(7);
+    for (bad, expected) in [(true, 0), (false, -4)] {
+        let mut event = Data::get()?.system_event("training_fail")?.clone();
+        event.choices[1].retain(|row| row.add_flags.as_ref().is_some_and(|flags| flags.bad_trainer == bad));
+        game.apply_event(&event, 1, &mut rng)?;
+        assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), bad);
+        assert_eq!(game.trainer_bias(), expected);
+    }
     Ok(())
 }
 

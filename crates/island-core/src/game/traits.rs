@@ -58,6 +58,10 @@ impl Game for IslandGame {
             self.stage = stage;
         } else if self.turn < self.max_turn() {
             self.turn += 1;
+            // 实录只有当日情热标记，不能让一次观测贯穿此后的所有推演。
+            if self.source_history.is_some() {
+                self.base.friend.group_buff_turn = 0;
+            }
             self.home = None;
             self.races.next_day();
             self.outcome = TurnOutcome::Pending;
@@ -103,6 +107,10 @@ impl Game for IslandGame {
 
     fn persons_mut(&mut self) -> &mut [Self::Person] {
         &mut self.persons
+    }
+
+    fn person_is_available(&self, person_index: usize) -> bool {
+        self.available_today(person_index)
     }
 
     fn init_persons(&mut self) -> Result<()> {

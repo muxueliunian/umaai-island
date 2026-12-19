@@ -4,6 +4,7 @@
 # 真实宿主（Web / Android）自建帧循环。
 [package]
 name = "island-cli"
+default-run = "island"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,6 +12,10 @@ publish.workspace = true
 [[bin]]
 name = "island"
 path = "src/main.rs"
+
+[[bin]]
+name = "island-bridge"
+path = "src/bridge/main.rs"
 
 [dependencies]
 island-core.workspace = true
@@ -22,3 +27,6 @@ umaai-cli.workspace = true
 anyhow.workspace = true
 rand.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+rayon = "1.12.0"
+sha2 = "0.10.9"

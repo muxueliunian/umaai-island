@@ -54,6 +54,15 @@ struct Tables {
 static TABLES: LazyLock<serde_json::Result<Tables>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../../../data/race_goals.json")));
 
+pub(super) fn taiwan_chara(uma: u32) -> Result<u32> {
+    let tables = TABLES.as_ref().map_err(|err| anyhow!("解析目标赛表失败：{err}"))?;
+    tables
+        .tw
+        .get(&uma)
+        .copied()
+        .with_context(|| format!("台服没有衣装 {uma} 的目标赛记录"))
+}
+
 fn route(taiwan: bool, uma: u32, day: u8) -> Result<&'static Route> {
     ensure!((1..=78).contains(&day), "目标赛回合 T{day} 越界");
     let tables = TABLES.as_ref().map_err(|err| anyhow!("解析目标赛表失败：{err}"))?;

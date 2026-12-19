@@ -9,21 +9,15 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use island_core::{IslandData, IslandGame};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use umaai::Config;
 use umaai_core::Data;
 use umasim::game::InheritInfo;
 
 use self::frame::{Frame, Stats};
+use crate::Server;
 use crate::report::validate_deck;
-
-#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Server {
-    Jp,
-    Tw,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,9 +90,7 @@ impl Audit {
             "继承数值越界"
         );
         let mut game = IslandGame::newgame(case.uma_id, &case.cards, case.inherit, &self.grades, self.data.clone())?;
-        if case.server == Server::Tw {
-            game.use_taiwan_training()?;
-        }
+        case.server.configure_new_game(&mut game)?;
         if let Some(levels) = case.card_levels {
             game.set_card_levels(levels).context("card_levels")?;
         }

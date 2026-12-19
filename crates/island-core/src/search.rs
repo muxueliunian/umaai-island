@@ -174,6 +174,17 @@ impl IslandSearchTrainer {
         Ok(selected)
     }
 
+    /// 搜索一个多候选决策根。actions 为精搜下标到原候选表的映射，统计为实际采样结果。
+    pub fn search_root(
+        &self,
+        game: &IslandGame,
+        actions: &[Action],
+        rng: &mut StdRng,
+    ) -> Result<SearchOutput<usize, IslandTerminalStats>> {
+        ensure!(actions.len() > 1, "单候选无需搜索");
+        Ok(self.decide(game, actions, rng)?.output)
+    }
+
     fn decide(
         &self,
         game: &IslandGame,

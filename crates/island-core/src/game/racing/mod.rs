@@ -8,11 +8,13 @@ use umasim::game::base::BaseGame;
 
 mod calendar;
 mod goals;
+mod online;
 
 use super::schedule::Schedule;
 use super::{Action, IslandGame, Stage};
 pub use calendar::RaceProgram;
 use goals::{Deadline, Target};
+pub use online::{GoalInput, HomeInput, RaceInput};
 
 #[cfg(test)]
 mod tests;
@@ -32,7 +34,7 @@ pub struct Aptitudes {
 }
 
 impl Aptitudes {
-    pub(in crate::game) fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         ensure!(
             self.ground
                 .iter()
@@ -66,9 +68,9 @@ pub struct RaceRecord {
     pub grade: u16,
     /// 最终名次。
     pub rank: u16,
-    /// 比赛及赛后首笔事件结束时的粉丝总数。
+    /// 比赛及赛后首笔事件结束时的粉丝总数。在线历史未提供总数时记零。
     pub fans: u32,
-    /// 本次实际发放的发展 Pt。
+    /// 本次实际发放的发展 Pt。在线历史未提供该项时记零。
     pub development: u16,
     /// 该场目标的实际结果。
     pub goal: RaceGoal,
@@ -141,10 +143,6 @@ impl Races {
         })
     }
 
-    pub(super) fn observed(&self) -> Option<Aptitudes> {
-        self.aptitudes
-    }
-
     fn set_aptitudes(&mut self, aptitudes: Aptitudes) -> Result<()> {
         aptitudes.validate()?;
         self.aptitudes = Some(aptitudes);
@@ -188,7 +186,7 @@ impl Races {
 impl IslandGame {
     /// 读取本局已登记的适性。没有实际记录时返回空值。
     pub fn observed_aptitudes(&self) -> Option<Aptitudes> {
-        self.races.observed()
+        self.races.aptitudes
     }
 
     /// 按当前服别读取赛事的等级、场地、距离、人数和最低粉丝数。此查询不代表实际获准报名。
@@ -321,29 +319,39 @@ impl IslandGame {
             self.races.today.branch.is_none_or(|old| old == selected),
             "当日目标分支冲突"
         );
-        self.check_branch(day, selected)?;
+        self.races
+            .check_branch(self.taiwan_training, self.base.uma.uma_id, day, selected)?;
         self.races.branches.insert(day, selected);
         self.races.today.branch = Some(selected);
         Ok(())
     }
+}
 
-    fn check_branch(&self, day: u8, selected: Branch) -> Result<()> {
-        if let Some(grade) = self.races.today.grade {
+impl Races {
+    // 历史和当日的分支都受同一目标序号约束，不能跨日重复达成。
+    fn check_branch(&self, taiwan: bool, uma: u32, day: u8, selected: Branch) -> Result<()> {
+        if let Some(grade) = self.today.grade {
             let Branch::Target(id) = selected else {
                 bail!("已登记目标等级，不能跳过目标");
             };
-            ensure!(self.program(id)?.tier() == Some(grade), "目标分支与等级不符");
+            ensure!(
+                calendar::program(taiwan, id)?.tier() == Some(grade),
+                "目标分支与等级不符"
+            );
         }
-        let candidates = self.race_targets(day)?;
+        let candidates = goals::targets(taiwan, uma, day)?;
         let target = candidates.first().context("当前没有目标分支")?;
         let mut alternatives = std::collections::BTreeSet::new();
         let mut played = false;
         let mut last = day;
         for t in 1..=72 {
-            for other in self.race_targets(t)?.iter().filter(|r| r.order == target.order) {
+            for other in goals::targets(taiwan, uma, t)?
+                .iter()
+                .filter(|r| r.order == target.order)
+            {
                 alternatives.insert((t, other.determine_race, other.flag));
                 last = last.max(t);
-                if t < day && matches!(self.races.branches.get(&t), Some(Branch::Target(_))) {
+                if t < day && matches!(self.branches.get(&t), Some(Branch::Target(_))) {
                     played = true;
                 }
             }
@@ -354,7 +362,9 @@ impl IslandGame {
         }
         Ok(())
     }
+}
 
+impl IslandGame {
     /// 自选赛的实际可报清单。只对本回合有效，传空列表会关闭自选赛。
     ///
     /// 日历只列候选。已知服务器报名限制时，应在读取候选前提供本接口的输入。

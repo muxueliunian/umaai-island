@@ -149,6 +149,10 @@ impl IslandGame {
     }
 
     fn calculate(&self, action: &Action) -> Result<Training> {
+        self.calculate_with_bias(action, self.trainer_bias())
+    }
+
+    fn calculate_with_bias(&self, action: &Action, trainer_bias: i8) -> Result<Training> {
         let day = self.day()?;
         let command = action.command_id(day)?.context("建设没有训练收益")?;
         let TrainingSetup { participants, facility } = self.training_setup(action, command, &self.built()?)?;
@@ -219,14 +223,7 @@ impl IslandGame {
                 .get(train)
                 .and_then(|row| row.get(level - 1))
                 .context("缺少训练失败率阈值")?;
-            let bias = if uma.flags.good_trainer {
-                -2
-            } else if uma.flags.bad_trainer {
-                2
-            } else {
-                0
-            };
-            effects.failure(uma.vital, (threshold * 10.0).round() as i32, bias)?
+            effects.failure(uma.vital, (threshold * 10.0).round() as i32, i32::from(trainer_bias))?
         } else {
             0
         };

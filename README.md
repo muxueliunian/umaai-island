@@ -6,6 +6,8 @@
 
 ## 本地运行
 
+台服 2.18.6 的交互式育成使用 [island-bridge v1](docs/umaapi-bridge.md)。在仓根执行 `cargo build --release --offline --locked -p island-cli --bin island-bridge`，由宿主无参启动 `target/release/island-bridge.exe`，通过标准输入输出交换 JSON Lines。支持回合行动与建设规划。
+
 在仓根使用 PowerShell 7。首次从已有提交的仓库检出后，先运行 `git submodule update --init --recursive`。Rust 版本和组件由 [rust-toolchain.toml](rust-toolchain.toml) 指定。以下命令使用本机已有的依赖缓存。
 
 ```powershell

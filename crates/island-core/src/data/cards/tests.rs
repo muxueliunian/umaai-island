@@ -18,7 +18,7 @@ fn all_full_levels_match_card_db_and_taiwan_locks_only_its_unique() -> Result<()
         assert_eq!(card.card_value.len(), 5);
         for (rank, row) in card.card_value.iter().enumerate() {
             let rank = u32::try_from(rank)?;
-            let full = resolve(id, rank, None, false)?;
+            let mut full = resolve(id, rank, None, false)?;
             assert_eq!(u32::from(full.level), 15 + 5 * (card.rarity + rank));
             assert!(full.unlocked);
             let panel = full.regular.add(&full.permanent);
@@ -39,6 +39,13 @@ fn all_full_levels_match_card_db_and_taiwan_locks_only_its_unique() -> Result<()
                 continue;
             };
             let local = resolve(id, rank, None, true)?;
+            if matches!(id, 10128 | 30257) {
+                // 日服保留引擎友人倍率，台服逐级取值在五档上限处与卡表相符。
+                assert_eq!(full.regular.event_effect_up, 0);
+                assert_eq!(full.regular.event_recovery_amount_up, 0);
+                full.regular.event_effect_up = row.event_effect_up;
+                full.regular.event_recovery_amount_up = row.event_recovery_amount_up;
+            }
             assert_eq!(local.regular, full.regular);
             assert_eq!(local.fan_bonus, full.fan_bonus);
             assert_eq!(local.unlocked, local.level >= *unlock);
@@ -54,6 +61,26 @@ fn all_full_levels_match_card_db_and_taiwan_locks_only_its_unique() -> Result<()
         }
     }
     assert_eq!((differences.len(), changed), (23, 46));
+    Ok(())
+}
+
+#[test]
+fn taiwan_tucker_event_bonuses_follow_actual_levels() -> Result<()> {
+    for (id, level, recovery, effect) in [
+        (10128, 4, 0, 0),
+        (10128, 5, 10, 5),
+        (10128, 28, 25, 12),
+        (10128, 40, 30, 15),
+        (30257, 1, 10, 0),
+        (30257, 10, 19, 10),
+        (30257, 30, 40, 20),
+        (30257, 37, 47, 23),
+        (30257, 50, 60, 30),
+    ] {
+        let regular = resolve(id, 4, Some(level), true)?.regular;
+        assert_eq!(regular.event_recovery_amount_up, recovery);
+        assert_eq!(regular.event_effect_up, effect);
+    }
     Ok(())
 }
 

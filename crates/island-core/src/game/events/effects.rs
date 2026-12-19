@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rand::Rng;
 use rand::seq::IndexedRandom;
 use umaai_core::gamedata::{EventData, ExtraStatus};
-use umaai_core::{AttributeArray, Data, Ill};
+use umaai_core::{AttributeArray, Data};
 use umasim::game::{Game, PersonType, sample_bucket};
 
 use super::IslandGame;
@@ -34,7 +34,7 @@ impl IslandGame {
                 let mut candidates = [0; 6];
                 let mut n = 0;
                 for (slot, person) in self.persons.iter().take(self.base.deck.len().min(6)).enumerate() {
-                    if person.person_type == PersonType::Card && self.person_is_available(slot) {
+                    if person.person_type == PersonType::Card && self.available_today(slot) {
                         candidates[n] = slot as i32;
                         n += 1;
                     }
@@ -58,7 +58,7 @@ impl IslandGame {
     ) -> Result<()> {
         ensure!(choice < event.choices.len(), "事件选项越界");
         let before = self.base.uma.five_status;
-        let mut result = self.base.apply_base_event(event, choice, rng).context("缺少事件结果")?;
+        let result = self.base.apply_base_event(event, choice, rng).context("缺少事件结果")?;
         // 引擎负责结果抽样、卡面倍率与随机项落点。按实际命中项分别换算两笔奖励，不重复抽签。
         let uma = &mut self.base.uma;
         for (i, start) in before.into_iter().enumerate() {
@@ -72,15 +72,9 @@ impl IslandGame {
             }
             uma.five_status[i] = after;
         }
-        if let Some(flags) = &mut result.add_flags
-            && (flags.bad_trainer || !flags.ill.is_empty())
-            && self.base.uma.flags.lucky_count > 0
-        {
-            self.base.uma.flags.lucky_count -= 1;
-            flags.bad_trainer = false;
-            flags.ill = Ill::NONE;
+        if result.add_flags.is_some() || result.remove_flags.is_some() {
+            self.set_event_flags(self.event_flags(&result));
         }
-        self.base.uma.update_flags(&result);
         if result.value.friendship != 0
             && let Some(slot) = self.base.event_person_target(event, &self.persons)
         {

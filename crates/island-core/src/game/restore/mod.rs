@@ -1,5 +1,16 @@
-//! 从在线帧提取通用行动面板。缺少建设状态时只能查询候选。
+//! 台服在线完整决策根，以及仅用于查看候选的通用行动面板。
 
+mod online;
+mod panels;
+mod state;
+
+pub use super::construction::{CheckPoint, ConstructionInput, LegalUpgrade, PlanEntry, PlanningInput};
+pub use super::racing::{GoalInput, HomeInput, RaceInput};
+pub use online::{DeckInput, OnlineFrame, OnlineHistory, OnlineRoot};
+pub use panels::{ObservedPanel, PanelMismatch};
+pub use state::{Bonds, Positions, SkillTip, StateInput, TuckerEffect, TuckerEvent, TuckerInput};
+
+use std::fmt;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
@@ -8,6 +19,34 @@ use umasim::game::Game;
 
 use super::{IslandGame, Stage, TurnOutcome};
 use crate::data::IslandData;
+
+/// 还原阶段的可恢复错误。
+#[derive(Debug)]
+pub enum RestoreError {
+    /// 缺少影响准入或推演的重要事实。
+    Incomplete(&'static str),
+    /// 当前服别无法装配指定编组。
+    Unsupported(anyhow::Error),
+    /// 多项观测之间存在矛盾。
+    Conflict(anyhow::Error),
+}
+
+impl From<anyhow::Error> for RestoreError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Conflict(error)
+    }
+}
+
+impl fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Incomplete(message) => f.write_str(message),
+            Self::Unsupported(error) | Self::Conflict(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+impl std::error::Error for RestoreError {}
 
 impl IslandGame {
     /// 从一帧 `thisTurn.json` 还原局面（**模板只还原通用段**）
@@ -54,6 +93,7 @@ impl IslandGame {
             races: Default::default(),
             fans: None,
             support_history: Default::default(),
+            trainer_effects: Default::default(),
             house: Vec::new(),
             specialty: [0; 5],
             review_levels: 0,
@@ -66,6 +106,7 @@ impl IslandGame {
             tucker_choices: Default::default(),
             outcome: TurnOutcome::Ready,
             great_reviews: 0,
+            source_history: None,
             rollout_fast_plan: false,
             strategy: None,
             data,

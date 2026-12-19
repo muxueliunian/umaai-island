@@ -6,6 +6,8 @@ use umasim::trainer::RandomTrainer;
 use super::*;
 use crate::game::test_game;
 
+mod online;
+
 // 跳过待测区间前的行动，只登记建设和已到期的粉丝数。待测比赛走报名及 End 实结。
 fn advance(game: &mut IslandGame, day: u8, stage: Stage) -> Result<()> {
     let mut rng = StdRng::seed_from_u64(34);

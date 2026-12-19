@@ -9,6 +9,28 @@
 | `low_lb` | 同马，默认六卡全部改为 0 突，建设预算档 2 |
 | `tight_race` | 109001，默认满破六卡，检查目标赛程与粉丝门槛 |
 
+## 自选服别和卡组
+
+`bench` 默认使用日服和上表四档。`--server tw` 在建局后切换台服词条、固有、灵感池和赛历，缺少对应卡片或衣装时报错。`--decks` 指向与 [decks.json](decks.json) 同格式的 JSON 数组，支持绝对路径和相对仓根的路径。`--profile` 在该文件中筛选档位，省略时跑全部档位。
+
+以下示例用特别周、六类各一张满破卡、台服全程搜索。将卡组保存为 `logs/six.json`。
+
+```json
+[
+  {
+    "profile": "six",
+    "uma_id": 100101,
+    "cards": [302654, 302584, 302504, 302704, 302484, 302574]
+  }
+]
+```
+
+```powershell
+./target/release/island-tools.exe bench --server tw --decks logs/six.json --trainer search --search-n 256 --no-darc --seed 1 --runs 20 --out logs/six-n256.json
+```
+
+以报告的 `settings.server` 和 `settings.search_n` 核对实际服别与预算。`five_status` 保留原值，游戏显示值只将超过 1200 的部分折半并向下取整。`skill_pt` 是剩余技能 Pt。等级可用 `official_score` 查 [constants.json](../data/constants.json) 中的 `rank_scores` 和 `rank_names`，取已达到的最高档。评分包含灵感折算，实际学技能后的等级可能不同。
+
 ## 2G-2 默认权重与当前快照
 
 2026-12-20 本机合入 [`gen30_c3` 的九项权重](phase2g/winner.toml)，搜索预算仍为 32，D-ARC 默认关闭。Colab v6e-1 的 44 核 CPU 于 2026-12-19（UTC）完成云端评测。候选选择、加赛与终评见 [2G-2 汇总](phase2g/summary.md)。

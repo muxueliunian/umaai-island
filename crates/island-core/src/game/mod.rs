@@ -107,6 +107,7 @@ pub struct IslandGame {
     // 卡组顺序与底座一致。仅在建局、设置实级和切服时解析，推演分支共享。
     card_effects: Arc<[CardEffects]>,
     support_history: training::SupportHistory,
+    trainer_effects: events::TrainerEffects,
     house: Vec<usize>,
     specialty: [i32; 5],
     review_levels: u8,
@@ -119,6 +120,8 @@ pub struct IslandGame {
     tucker_choices: TuckerChoices,
     outcome: TurnOutcome,
     great_reviews: u8,
+    // 仅保留实局提供的历史事实，所有模拟分支只读共享。
+    source_history: Option<Arc<restore::OnlineHistory>>,
     planning: PlanningWeights,
     /// 仅搜索分支的后续规划使用快速单候选。
     rollout_fast_plan: bool,
@@ -172,6 +175,7 @@ impl IslandGame {
             races,
             fans: Some(0),
             support_history: Default::default(),
+            trainer_effects: Default::default(),
             house: Vec::new(),
             specialty: [0; 5],
             review_levels: 0,
@@ -184,6 +188,7 @@ impl IslandGame {
             tucker_choices: Default::default(),
             outcome: TurnOutcome::Pending,
             great_reviews: 0,
+            source_history: None,
             rollout_fast_plan: false,
             strategy: None,
             data,
@@ -204,6 +209,10 @@ impl IslandGame {
         let mut race_bonus = 0;
         for (slot, card) in base.deck.iter().enumerate() {
             let effect = data.card_effects(card.card_id, card.rank, level(slot), taiwan)?;
+            if taiwan && base.friend.card_id == Some(card.card_id) {
+                base.friend.vital_bonus = effect.regular.event_recovery_amount_up;
+                base.friend.event_bonus = effect.regular.event_effect_up;
+            }
             race_bonus += effect.regular.saihou + effect.permanent.saihou;
             effects.push(effect);
         }
@@ -287,6 +296,17 @@ impl IslandGame {
     /// 按技能组与稀有度查询局内提示等级。
     pub fn hints(&self) -> &HintLedger {
         &self.hints
+    }
+
+    // 训练站位、事件候选和 Game 契约共用出现时点，离场友人不能再出现。
+    fn available_today(&self, index: usize) -> bool {
+        use umasim::game::{FriendOutState, PersonType};
+        match self.persons.get(index).map(|p| p.person_type) {
+            Some(PersonType::ScenarioCard) => self.base.turn >= 2 && self.friend.out_state != FriendOutState::Away,
+            Some(PersonType::Reporter) => self.base.turn >= 13,
+            Some(_) => true,
+            None => false,
+        }
     }
 
     /// 追加一个人头（按当前人数分配人头序号）

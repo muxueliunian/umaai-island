@@ -328,7 +328,7 @@ fn same_39_percent_panel_can_give_both_injuries_and_only_hits_spend_luck() -> Re
         branch.set_rule_master(seed);
         // 即使行动后的体力对应零失败率，End 仍按原面板判伤。
         branch.base.uma.vital = 70;
-        branch.base.uma.flags.good_trainer = true;
+        branch.restore_conditions(&[11, 12], &mut Vec::new())?;
         let mut streams = branch.clone().base.take_rule_streams()?;
         let severe = streams.event.random_bool(0.39);
         let mut stats = [1210; 5];
@@ -355,6 +355,7 @@ fn same_39_percent_panel_can_give_both_injuries_and_only_hits_spend_luck() -> Re
             assert_eq!(game.uma().flags.good_trainer, !ill);
             assert_eq!(game.uma().flags.bad_trainer, ill);
             assert_eq!(game.uma().flags.ill.contains(Ill::BAD_TRAINER), ill);
+            assert_eq!(game.trainer_bias(), if ill { 4 } else { -3 });
             assert_eq!(game.uma().flags.lucky_count, lucky - i32::from(hit && lucky > 0));
             let paid = game.clone();
             game.run_stage(&RandomTrainer, &mut decision)?;
@@ -375,6 +376,12 @@ fn same_39_percent_panel_can_give_both_injuries_and_only_hits_spend_luck() -> Re
     game.apply_root_action(&Action::Clinic, &mut decision)?;
     assert!(!game.uma().flags.bad_trainer);
     assert!(game.uma().flags.ill.is_empty());
+    assert_eq!(game.trainer_bias(), 2);
+    // 再获得练习上手○时，原先的◎已失效，和微小的裂痕抵消。
+    let mut event = Data::get()?.system_event("training_fail")?.clone();
+    event.choices[1].retain(|row| row.add_flags.as_ref().is_some_and(|flags| flags.good_trainer));
+    game.apply_event(&event, 1, &mut decision)?;
+    assert_eq!(game.trainer_bias(), 0);
     Ok(())
 }
 

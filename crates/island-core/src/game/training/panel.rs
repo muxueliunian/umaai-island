@@ -29,7 +29,7 @@ pub struct PanelContext {
     pub friend_counts: [u8; 6],
     /// 已学速度、加速、回复技能数。
     pub learned_skills: [u16; 3],
-    /// 练习上手为 −2，下手为 2，无修正为 0。
+    /// 练习状态与超级小溪专属状态合计的失败率偏移，单位为百分点。
     pub trainer_bias: i8,
     /// 团体效果当前是否生效。编入团体卡时必填，其余卡组只能省略或填 false。
     #[serde(default, deserialize_with = "group_buff")]
@@ -109,8 +109,11 @@ impl PanelInput {
 }
 
 impl PanelContext {
-    fn validate(&self, day: u8, house: bool) -> Result<()> {
-        ensure!(matches!(self.trainer_bias, -2 | 0 | 2), "练习状态修正越界");
+    pub(in crate::game) fn validate(&self, day: u8, house: bool) -> Result<()> {
+        ensure!(
+            matches!(self.trainer_bias, -7 | -5 | -4 | -3 | -2 | 0 | 2 | 4),
+            "练习状态修正越界"
+        );
         ensure!(self.bonds.iter().all(|&b| b <= 100), "牵绊越界");
         ensure!(
             self.training_levels.iter().all(|n| (1..=5).contains(n))
@@ -149,17 +152,15 @@ impl IslandGame {
         uma.max_vital = input.max_vital;
         uma.motivation = input.motivation;
         let context = &input.context;
-        uma.flags.good_trainer = context.trainer_bias == -2;
-        uma.flags.bad_trainer = context.trainer_bias == 2;
         game.base.train_level_count = context.training_levels.map(|n| i32::from(n - 1) * 4);
         game.review_levels = 0;
         let [speed, acceleration, recovery] = context.learned_skills;
         game.set_learned_skills(LearnedSkills::new(speed, acceleration, recovery));
-        game.set_panel_roster(context)?;
+        game.set_panel_roster(context, None)?;
         Ok(game)
     }
 
-    fn set_panel_roster(&mut self, context: &PanelContext) -> Result<()> {
+    pub(in crate::game) fn set_panel_roster(&mut self, context: &PanelContext, pj_total: Option<u8>) -> Result<()> {
         for (slot, (card, count)) in self.base.deck.iter().zip(context.friend_counts).enumerate() {
             ensure!(
                 count == 0 || (count <= 5 && self.tracks_friend_training(slot, card)),
@@ -182,14 +183,30 @@ impl IslandGame {
         for (person, hint) in self.persons.iter_mut().zip(context.hints) {
             person.is_hint = hint;
         }
+        // 额外 PJ 只影响人数。海之家可复用未建设施所在格的人，但不能复用室外参训者。
+        let first = self.persons.len();
+        let outside: usize = context.seats[..5].iter().map(|s| usize::from(s.pj)).sum();
+        let total = pj_total.map_or(outside + usize::from(context.seats[5].pj), usize::from);
+        ensure!(outside <= total, "五训 PJ 人数超过名册");
+        self.add_project_members(total);
+        let built = self.built()?;
+        let mut offset = first;
+        let mut indoor = Vec::new();
         for (location, seat) in context.seats.iter().enumerate() {
             let mut indices = seat.cards.clone();
-            let first = self.persons.len();
-            self.add_project_members(usize::from(seat.pj));
-            indices.extend(first..self.persons.len());
             if location == 5 {
+                indoor.extend(offset..self.persons.len());
+                let count = usize::from(seat.pj);
+                ensure!(count <= indoor.len(), "海之家 PJ 人数超过可用名册");
+                indices.extend_from_slice(&indoor[..count]);
                 self.house = indices;
             } else {
+                let end = offset + usize::from(seat.pj);
+                indices.extend(offset..end);
+                if built[location] == Facilities::INITIAL[location] {
+                    indoor.extend(offset..end);
+                }
+                offset = end;
                 self.base.distribution[location] = indices.into_iter().map(|i| i as i32).collect();
             }
         }
@@ -208,7 +225,10 @@ impl IslandGame {
     pub fn panel_preview(&self, input: &PanelInput, command_id: u16) -> Result<TrainingPreview> {
         let game = self.panel_copy(input)?;
         let action = input.command(command_id)?;
-        game.display_training(&action)
+        // 实录只有合计值，无法反推各组状态。直接使用该值，不再叠加副本上的角色状态。
+        Ok(game
+            .calculate_with_bias(&action, input.context.trainer_bias)?
+            .into_preview(input.five_status))
     }
 }
 
@@ -354,6 +374,24 @@ mod tests {
         let active = game.panel_preview(&input, 101)?;
         assert!(active.lower[0] > inactive.lower[0]);
         assert_eq!((inactive.development, active.development), (66, 79));
+        Ok(())
+    }
+
+    #[test]
+    fn recorded_bias_is_the_total_across_both_groups() -> Result<()> {
+        let (mut game, mut input) = fixture(302424)?;
+        input.vital = 30;
+        game.restore_conditions(&[12], &mut Vec::new())?;
+        for bias in -8..=5 {
+            input.context.trainer_bias = bias;
+            if [-7, -5, -4, -3, -2, 0, 2, 4].contains(&bias) {
+                assert_eq!(game.panel_preview(&input, 101)?.failure_rate, (39 + bias) as u8);
+                assert_eq!(game.panel_preview(&input, 3101)?.failure_rate, 0);
+            } else {
+                assert!(game.validate_panel_input(&input).is_err());
+            }
+        }
+        assert_eq!(game.trainer_bias(), 2);
         Ok(())
     }
 

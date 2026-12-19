@@ -1,0 +1,83 @@
+{
+  "id": "turn-1",
+  "cmd": "decide_train",
+  "correlation": {"chara_epoch": 1, "turn": 1, "stage": "train", "decision_seq": 1},
+  "deck": {
+    "uma_id": 108802,
+    "cards": [302604, 300624, 302634, 300194, 300440, 302574],
+    "card_levels": [50, 50, 50, 50, 30, 50],
+    "inherit_blue": [10, 3, 0, 0, 0]
+  },
+  "state": {
+    "turn": 1,
+    "value_scale": "displayed",
+    "five_status": [191, 200, 119, 119, 79],
+    "five_status_limit": [1900, 1713, 1700, 1600, 1300],
+    "vital": 100,
+    "max_vital": 100,
+    "motivation": 3,
+    "skill_pt": 120,
+    "skill_pt_spent": 0,
+    "skill_score": 0,
+    "fans": 1,
+    "chara_effects": [],
+    "training_levels": [1, 1, 1, 1, 1],
+    "ordinary_levels": [1, 1, 1, 1, 1],
+    "train_click_counts": [0, 0, 0, 0, 0],
+    "bonds": [20, 30, 35, 0, 0, 25],
+    "noncard_bonds": {"yayoi": 0, "reporter": 0},
+    "noncard_positions": {"yayoi": 2, "reporter": null},
+    "pj_total": 0,
+    "hints": [false, true, false, true, false, false],
+    "seats": [
+      {"cards": [], "pj": 0},
+      {"cards": [], "pj": 0},
+      {"cards": [], "pj": 0},
+      {"cards": [3], "pj": 0},
+      {"cards": [0, 1, 4], "pj": 0},
+      {"cards": [], "pj": 0}
+    ],
+    "friend_counts": [0, 0, 0, 0, 0, 0],
+    "group_buff_active": null,
+    "learned_skills": [1, 0, 0],
+    "skill_tips": [],
+    "race_aptitudes": {"ground": [7, 1], "distance": [1, 6, 7, 3], "style": [1, 7, 7, 4]}
+  },
+  "construction": {
+    "period": 1,
+    "facilities": [10100, 10200, 10300, 10400, 10500, 10600],
+    "pioneer_pt": 0,
+    "planning_cost": 400,
+    "tickets": 0,
+    "active_plan": [],
+    "check_points": [],
+    "gain_shima_training_pt_array": [200, 400],
+    "settled": 0
+  },
+  "tucker": {
+    "card_slot": 5,
+    "stage": 0,
+    "outgoing_used": 0,
+    "history_complete": true,
+    "events_seen": [],
+    "active": {"shared": [0, 0, 0, 0, 0, 0], "event": 0},
+    "next": {"shared": [0, 0, 0, 0, 0, 0], "event": 0}
+  },
+  "home_constraints": {
+    "enabled_commands": [101, 105, 102, 103, 106, 301, 701],
+    "disabled_commands": [3101, 390, 401, 801],
+    "special_home_id": null,
+    "route_id": 88,
+    "goal_due": null,
+    "available_races": [],
+    "race_history": []
+  },
+  "observed_panels": [
+    {"command_id": 101, "five_status": [12, 0, 1, 0, 0], "skill_pt": 6, "vital": -20, "failure_rate": 0, "development": 0},
+    {"command_id": 105, "five_status": [0, 9, 0, 5, 0], "skill_pt": 6, "vital": -20, "failure_rate": 0, "development": 0},
+    {"command_id": 102, "five_status": [0, 3, 11, 0, 0], "skill_pt": 6, "vital": -20, "failure_rate": 0, "development": 0},
+    {"command_id": 103, "five_status": [2, 0, 2, 13, 0], "skill_pt": 8, "vital": -20, "failure_rate": 0, "development": 0},
+    {"command_id": 106, "five_status": [6, 0, 0, 0, 10], "skill_pt": 7, "vital": 5, "failure_rate": 0, "development": 0}
+  ],
+  "search": {"seed": 20261220, "search_n": 0, "darc": false, "verify_panels": true}
+}

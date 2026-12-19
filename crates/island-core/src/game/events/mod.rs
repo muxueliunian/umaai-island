@@ -3,6 +3,7 @@
 mod effects;
 mod hints;
 mod race;
+mod status;
 #[cfg(test)]
 mod tests;
 mod tucker;
@@ -19,7 +20,9 @@ use super::racing::Entry;
 use super::{Action, IslandGame, apply_layer};
 use crate::data::Assessment;
 pub use hints::HintLedger;
+pub(super) use status::TrainerEffects;
 pub(super) use tucker::Tucker;
+pub use tucker::TuckerEffect;
 
 /// 每回合只有一次行动，行动结果保留到 End 结算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,7 +289,7 @@ impl IslandGame {
                 let injury = Injury::new(train, severe)?;
                 let changes = injury.sample_stats(rng);
                 if rng.random_bool(injury.bad_trainer) {
-                    self.base.uma.flags = self.bad_trainer_flags();
+                    self.set_event_flags(self.bad_trainer_flags());
                 }
                 let uma = &mut self.base.uma;
                 for (i, delta) in changes.into_iter().enumerate() {

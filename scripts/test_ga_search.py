@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,6 +93,27 @@ class GaTests(unittest.TestCase):
         self.process.assert_not_called()
         self.assertFalse(self.out.exists())
 
+    def test_toml_defaults_seed_cma_checkpoint_and_empty_best(self):
+        trainer = tomllib.loads(self.conditions["island_config"])["trainer"]
+        expected = {key: trainer[key] for key in ga.GENES}
+        np.testing.assert_array_equal(ga.DEFAULT, list(expected.values()))
+        cfg = ga.Config()
+        cma = ga.CMA(cfg)
+        np.testing.assert_allclose(list(ga.decode(cma.mean).values()), list(expected.values()))
+        ga.save(self.tmp, cfg, cma, [])
+        inputs = json.loads((self.tmp / "state.json").read_bytes())["inputs"]
+        self.assertEqual(inputs["defaults"], list(expected.values()))
+        self.assertEqual(inputs["island"], self.conditions["island_config"])
+        self.assertEqual(tomllib.loads((self.tmp / "best.toml").read_text(encoding="utf-8"))["trainer"], expected)
+
+    def test_default_genes_follow_gene_order_and_validate_bounds(self):
+        lines = [f"{key} = {lo}" for key, (lo, _) in reversed(ga.GENES.items())]
+        config = "[trainer]\n" + "\n".join(lines)
+        np.testing.assert_array_equal(ga.default_genes(config), ga.LOW)
+        for bad in ("", "skilled_weight = true", "skilled_weight = nan", "skilled_weight = 1.01"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "skilled_weight"):
+                ga.default_genes(config.replace(lines[-1], bad))
+
     def test_space_and_cma(self):
         self.assertEqual(len(ga.GENES), 9)
         np.testing.assert_allclose(list(ga.decode(np.full(9, -0.2)).values()),
@@ -172,15 +194,63 @@ class GaTests(unittest.TestCase):
             for name in expected.files:
                 np.testing.assert_array_equal(resumed[name], expected[name])
 
-    def test_archive_validation_and_missing_only_fallback(self):
+    def test_stale_archive_reruns_both_baselines_without_binding_conditions(self):
         bench = ga.Bench(2, ga.DEV, phase="recheck")
-        self.assertAlmostEqual(bench.archived(0).scores.mean(), 45668.105)
-        self.assertAlmostEqual(bench.archived(128).scores.mean(), 52809.58)
+        for budget in (0, 128):
+            self.assertIsNone(bench.archived(budget))
+        self.assertIsNone(bench.conditions)
+        data = json.loads((ga.ARCHIVES / "island-s51-100.json").read_bytes())
+        with self.assertRaisesRegex(ValueError, "默认剧本配置不匹配"):
+            bench.check_conditions(data["settings"])
+        args = SimpleNamespace(workers=2, phase="recheck", out=self.tmp)
+        selected = [dict(genes=ga.decode(np.zeros(9)), gain=0)]
+        with patch.object(ga.Bench, "run", return_value={-1: sample(50000), 0: sample(50300)}) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            ga.assess(args, selected, ga.DEV)
+        self.assertEqual([c.args for c in run.call_args_list],
+                         [({0: selected[0]["genes"], -1: None}, n) for n in (0, 128)])
+        report = json.loads((self.tmp / "recheck.json").read_bytes())
+        self.assertEqual(report["baselines"], {"island": "bench", "search": "bench"})
+        self.process.assert_not_called()
+
+    def test_only_current_archive_binds_conditions_in_either_order(self):
+        island, search = "island-s51-100.json", "search-n128-no-darc-s51-100.json"
+        (self.tmp / island).write_bytes((ga.ARCHIVES / island).read_bytes())
+        current = json.loads((ga.ARCHIVES / search).read_bytes())
+        current["settings"].update(self.conditions)
+        (self.tmp / search).write_text(json.dumps(current), encoding="utf-8")
+        with patch.object(ga, "ARCHIVES", self.tmp):
+            for order in ((0, 128), (128, 0)):
+                with self.subTest(order=order):
+                    bench = ga.Bench(2, ga.DEV, phase="recheck")
+                    for budget in order:
+                        self.assertEqual(bench.archived(budget) is None, budget == 0)
+                    self.assertEqual(bench.conditions, (self.conditions["inherit"], self.conditions["race_grades"]))
+
+    def test_invalid_stale_configs_rejected_before_binding_conditions(self):
+        bench = ga.Bench(2, ga.DEV, phase="recheck")
+        for entry in ("", "hint_weight = true", "hint_weight = nan", "bond_weight = inf", "[trainer]"):
+            settings = dict(self.conditions, island_config=f"[trainer]\n{entry}\n")
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                bench.check_conditions(settings, archived=True)
+        settings = dict(self.conditions, island_config="[trainer]\nhint_weight = 2.0\n")
+        self.assertFalse(bench.check_conditions(settings, archived=True))
+        self.assertIsNone(bench.conditions)
+
+    def test_matching_archive_reuse_and_validation(self):
+        bench = ga.Bench(2, ga.DEV, phase="recheck")
         name = "island-s51-100.json"
+        archives = ga.ARCHIVES
         with patch.object(ga, "ARCHIVES", self.tmp):
             self.assertIsNone(bench.archived(128))
-            for invalid in ("duplicate", "deck", "settings", "inherit", "race_grades", "anchor"):
-                data = json.loads((ga.ROOT / "benchmark/phase2e1/candidate" / name).read_bytes())
+            for filename, budget, mean in [(name, 0, 45668.105), ("search-n128-no-darc-s51-100.json", 128, 52809.58)]:
+                data = json.loads((archives / filename).read_bytes())
+                data["settings"]["island_config"] = self.conditions["island_config"].replace("\n", "\r\n")
+                (self.tmp / filename).write_text(json.dumps(data), encoding="utf-8")
+                self.assertAlmostEqual(bench.archived(budget).scores.mean(), mean)
+            for invalid in ("duplicate", "deck", "settings", "inherit", "race_grades"):
+                data = json.loads((archives / name).read_bytes())
+                data["settings"]["island_config"] = self.conditions["island_config"]
                 if invalid == "duplicate":
                     data["profiles"][0]["runs"][1]["seed"] = 51
                 elif invalid == "deck":
@@ -189,12 +259,10 @@ class GaTests(unittest.TestCase):
                     data["settings"]["inherit"]["blue_count"][0] += 1
                 elif invalid == "race_grades":
                     data["settings"]["race_grades"][0] += 1
-                elif invalid == "anchor":
-                    data["settings"]["island_config"] += "\nhint_weight = 0.4\n"
                 else:
                     data["settings"]["darc_enabled"] = True
                 (self.tmp / name).write_text(json.dumps(data), encoding="utf-8")
-                with self.assertRaises(ValueError):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     bench.archived(0)
         self.process.assert_not_called()
 

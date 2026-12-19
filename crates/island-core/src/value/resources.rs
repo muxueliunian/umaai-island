@@ -257,17 +257,14 @@ mod tests {
         board.state.settled = window.target();
         board.state.tickets = 1;
         let held = board.stock(1);
-        assert!(held > board.weights.ticket_weight && held <= 1.5 * board.weights.ticket_weight);
+        assert_eq!(held, 1.5 * board.weights.ticket_weight);
         assert_eq!(board.development(0, true)?, -held);
-        let mut previous = held;
         for day in 61..=73 {
             board.day = day;
             board.later_ticket_days = 72_u8.saturating_sub(day);
-            let price = board.stock(1);
-            assert!(price <= previous && previous - price <= held / 8.0);
-            previous = price;
+            let fraction = f64::from((73 - day).min(8)) / 8.0;
+            assert_eq!(board.stock(1), 1.5 * fraction * board.weights.ticket_weight, "T{day}");
         }
-        assert_eq!(previous, 0.0);
         Ok(())
     }
 }

@@ -63,9 +63,11 @@ fn injury_prices_only_lost_mood_luck_and_new_illness() -> Result<()> {
     let value = IslandValue::new(IslandTrainerConfig {
         status_weights: [0.0; 5],
         vital_weight: 0.0,
+        motivation_weight: 100.0,
+        failure_penalty: 250.0,
         ..Default::default()
     });
-    // 默认干劲每级 100 分，幸运保护和练习上手各 40 分，首次患病扣 400 分。
+    // 干劲每级 100 分，幸运保护和练习上手各 40 分，首次患病扣 400 分。
     let hit = 0.61 * 0.33 + 0.39 * 0.50;
     for (mood, lucky, good, illness, expected) in [
         (1, 0, false, Ill::NONE, -400.0 * hit),

@@ -24,18 +24,18 @@ recovery = 0
 # 基策估值以终局评分为单位。
 [trainer]
 status_weights = [1.0, 1.0, 1.0, 1.0, 1.0] # 速、耐、力、根、智
-cap_discount = 0.25 # 接近上限时保留的边际收益比例
+cap_discount = 0.19043499196234812 # 接近上限时保留的边际收益比例
 pt_favor_rate = 1.0 # 只按官方折算计入技能 Pt
-vital_weight = 3.0
+vital_weight = 4.134271369348177
 vital_curve = 1.5
-motivation_weight = 100.0
-bond_weight = 4.0
-hint_weight = 0.4
-skilled_weight = 0.4
-house_upgrade_weight = 1.0
-development_weight = 1.2
+motivation_weight = 145.98565702850777
+bond_weight = 5.371822225925788
+hint_weight = 0.5476116950155153
+skilled_weight = 0.30022063753732187
+house_upgrade_weight = 0.8446630866298519
+development_weight = 1.094374809530882
 facility_weight = 100.0
-ticket_weight = 200.0
+ticket_weight = 245.87285339037646
 tucker_weight = 5.0
 failure_penalty = 250.0
 

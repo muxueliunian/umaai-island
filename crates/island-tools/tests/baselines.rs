@@ -30,9 +30,10 @@ struct Profile {
 fn read_report(bytes: &[u8]) -> Result<Report> {
     let mut report: Report = serde_json::from_slice(bytes)?;
     // 归档内嵌配置原文，检出时的换行格式可能不同。
-    if let Some(Value::String(config)) = report.settings.get_mut("island_config") {
-        *config = config.replace("\r\n", "\n");
-    }
+    let Some(Value::String(config)) = report.settings.get_mut("island_config") else {
+        anyhow::bail!("基准报告缺少配置原文");
+    };
+    *config = config.replace("\r\n", "\n");
     Ok(report)
 }
 
@@ -40,14 +41,6 @@ fn replay(archive: &str, runs: usize, settings: &[&str]) -> Result<()> {
     let root = testing::repo_root();
     let path = root.join("benchmark/baselines").join(archive);
     let mut expected = read_report(&fs::read(path)?)?;
-    // 仅给归档的预期配置补入拆分前隐含的两个默认值，仍逐字核对实际配置。
-    let Some(Value::String(config)) = expected.settings.get_mut("island_config") else {
-        anyhow::bail!("{archive} 缺少配置原文");
-    };
-    let anchor = "\nhint_weight = 0.4\n";
-    assert_eq!(config.matches(anchor).count(), 1, "{archive}");
-    let pos = config.find(anchor).context("归档缺少灵感权重")? + anchor.len();
-    config.insert_str(pos, "skilled_weight = 0.4\nhouse_upgrade_weight = 1.0\n");
     let output = Command::new(env!("CARGO_BIN_EXE_island-tools"))
         .current_dir(root)
         .args(["bench", "--profile", "all", "--seed", "1", "--runs", &runs.to_string()])

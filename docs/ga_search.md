@@ -1,6 +1,8 @@
 # 九维 CMA-ES 搜索
 
-[优化器](../scripts/ga_search.py)用 Python 3.9+ 和 NumPy 调用普通 Release 版 `island-tools`。脚本依赖 Python 3.9 引入的 `Path.is_relative_to` 和 `str.removeprefix`。下列命令从仓根运行。正式搜索与 Dev 复核放在云端，本机仅做冒烟和离线演练。
+[优化器](../scripts/ga_search.py)需要 **Python 3.11+ 和 NumPy**，调用普通 Release 版 `island-tools`。启动时用标准库 `tomllib` 从[剧本配置](../data/island_config.toml)的 `[trainer]` 读取九项默认权重，按基因顺序校验范围并初始化 CMA-ES。下列命令从仓根运行。
+
+2026-12-19（UTC）在 Colab v6e-1 的 44 核 CPU 上完成 2G-2 搜索与评测。本机于 2026-12-20 合入 `gen30_c3`。候选筛选、加赛、封存终评和胜出权重见[2G-2 汇总](../benchmark/phase2g/summary.md)。
 
 ## 本机冒烟与断点
 
@@ -11,6 +13,8 @@ python scripts/ga_search.py search --smoke --resume --gens 2 --out logs/phase2g/
 ```
 
 首次使用新目录。冒烟默认 4 个候选、每档 2 局、N=16。第二条搜索命令把**总代数**续至 2。每代结束原子替换 `gens.jsonl`、`state.npz`、`best.toml`，最后以 `state.json` 确认进度。续跑保留原目录和配置，未完成的代会重跑。`best.toml` 可传给 `bench --island-config`，没有候选通过快检时写入默认权重。
+
+断点保存九项默认值、取值范围、卡组和两份配置原文。默认值变更后，旧断点无法在新配置下续跑或复核。用新目录重新搜索，保留旧目录供历史对照。
 
 ## Colab 执行与回传
 
@@ -31,8 +35,29 @@ python scripts/colab_ga.py --reuse-session --session island-ga --max-minutes 120
 
 - `search` 默认 20 代、每代 10 个候选、初始步长 0.2、每档 4 局、N=32。从种子 10001 逐代滚动，拒绝与 51–150 相交。每代额外跑默认参照，所有候选复用同一组种子。`--max-minutes` 在每代完成后检查，不含后续复核。
 - 任一档基策出现生涯失败或落后默认超过 3000 分即跳过搜索。通过者按四档等权搜索均分，扣除 20000 倍失败率和各档落后超过 400 分的部分。搜索关闭 D-ARC。跨代按相对同代参照的净增益去重排序。
-- 在云端也可单独运行 `python scripts/ga_search.py recheck --out <目录> --top-k 3`。固定 Dev 51–100，默认复核前三名，优先使用 [2E-1 归档](../benchmark/phase2e1/candidate/)，仅缺文件时重跑对应基线。查看 `recheck.json` 和 `recheck.md`。
+- 在云端也可单独运行 `python scripts/ga_search.py recheck --out <目录> --top-k 3`。固定 Dev 51–100，默认复核前三名。基线来源见 `recheck.json` 的 `baselines`，配对表见 `recheck.md`。
 - 每个种子先将四档差值等权平均，再用 50 对计算标准误和双侧 95% t 区间。入围要求 N=128 均差至少 +300、基策均差为正、两者区间下界均为正、各档区间上界均不为负且两种策略均无生涯失败。
-- **101–150 封存，本阶段禁止执行盲测。** 独立的 `confirm` 仅接受唯一通过 Dev 的候选，要求显式 `--allow-blind`。Colab 脚本不会触发终评。
+
+### Dev 基线复用
+
+基策和 N=128 分别检查 [2E-1 归档](../benchmark/phase2e1/candidate/)。2G-2 合入后，两份归档的默认层都已过期，两项基线均会重跑。
+
+| 归档检查结果 | 处理 |
+|---|---|
+| 数据有效，内嵌剧本配置原文统一换行后与当前默认层一致 | 复用该项归档，记为 `archive` |
+| 缺文件，或数据有效但默认层不同 | 按当前默认值重跑该项，记为 `bench` |
+| 格式错误、缺少 `[trainer]`、评测设置、卡组或种子不符 | 报错并停止复核 |
+
+旧默认层须能解析为 TOML，且 `[trainer]` 表非空。九项权重中已出现的字段须为有限数值，允许缺项，不按当前搜索范围校验。已排除归档的继承和赛程设置不用于本轮评测。实时评测若返回不同的默认层，直接报错。
+
+## 种子使用记录
+
+| 种子 | 已有用途 | 当前工具限制 |
+|---|---|---|
+| 51–100 | Dev 复核 | `recheck` 固定使用此段 |
+| 101–150 | [封存终评](../benchmark/phase2g/confirm_101_150.md) | `confirm` 固定使用此段，仅接受唯一通过 Dev 的候选，须显式 `--allow-blind` |
+| 151–200 | [两名候选加赛](../benchmark/phase2g/playoff_151_200.md) | 没有加赛子命令，训练参数也不会自动排除此段 |
+
+**101–200 已使用，不能再作新盲样。** 今后重大调整可另行封存 201–250 等未用区间，并从训练和复核中排除。现有 `confirm` 只评基策和 N=128，无法指定新号段或直接复现本次含 N=32 的终评。Colab 封装仅执行训练和可选的 Dev 复核。
 
 设计背景见 [ADR-0004](adr/已采纳/0004-已采纳-离线搜索优化与种子隔离.md)。

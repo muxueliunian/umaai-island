@@ -295,9 +295,9 @@ mod tests {
         assert_eq!(IslandConfig::parse("", None)?, defaults);
         assert_eq!(IslandConfig::parse("sample_order=[0]", None)?.trainer, defaults.trainer);
         assert_eq!(defaults.trainer.pt_favor_rate, 1.0);
-        assert_eq!(defaults.trainer.hint_weight, 0.4);
-        assert_eq!(defaults.trainer.skilled_weight, 0.4);
-        assert_eq!(defaults.trainer.house_upgrade_weight, 1.0);
+        assert_eq!(defaults.trainer.hint_weight, 0.5476116950155153);
+        assert_eq!(defaults.trainer.skilled_weight, 0.30022063753732187);
+        assert_eq!(defaults.trainer.house_upgrade_weight, 0.8446630866298519);
         assert_eq!(defaults.search.pt_favor_rate, None);
         assert!(!defaults.search.darc_enabled);
         let engine = umaai::Config::load_from_data_root(crate::testing::data_dir(), None)?;
@@ -307,14 +307,19 @@ mod tests {
     }
 
     #[test]
-    fn default_facility_values_match_the_original_formula_bit_for_bit() -> Result<()> {
+    fn original_weights_reproduce_facility_values_bit_for_bit() -> Result<()> {
         use crate::data::{Facilities, Upgrade};
 
         let data = crate::IslandData::load(crate::testing::data_dir())?;
         let graph = data.facilities();
         let mut states = Facilities::INITIAL.to_vec();
         let mut checked = 0;
-        let defaults = IslandTrainerConfig::default();
+        let original = IslandTrainerConfig {
+            hint_weight: 0.4,
+            skilled_weight: 0.4,
+            house_upgrade_weight: 1.0,
+            ..Default::default()
+        };
         while let Some(state) = states.pop() {
             let slot = graph.slot(state)?;
             states.extend(graph.upgrades(state)?.iter().map(Upgrade::target));
@@ -322,7 +327,7 @@ mod tests {
             for count in 0..=6 {
                 let mut counts = [0; 7];
                 counts[slot] = count;
-                let actual = PlanningWeights::new(&defaults, &counts).facility(slot, state);
+                let actual = PlanningWeights::new(&original, &counts).facility(slot, state);
                 let expected = if level == 0.0 {
                     0.0
                 } else if slot == 5 {
@@ -352,7 +357,7 @@ mod tests {
         assert_eq!(PlanningWeights::new(&hint, &[0; 7]), defaults);
 
         let trainer = IslandConfig::parse("", Some("trainer.skilled_weight=1.0"))?.trainer;
-        assert_eq!(trainer.hint_weight, 0.4);
+        assert_eq!(trainer.hint_weight, IslandTrainerConfig::default().hint_weight);
         let skilled = PlanningWeights::new(&trainer, &[0; 7]);
         for state in [10100, 10110, 10120, 10131, 10141, 10151] {
             assert_eq!(skilled.facility(0, state), defaults.facility(0, state));

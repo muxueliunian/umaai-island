@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -26,24 +27,41 @@ DEV = range(51, 101)
 BLIND = range(101, 151)
 T_49 = 2.009575234489209
 GENES = {
-    # 默认、下限、上限
-    "skilled_weight": (0.4, 0.0, 1.0),
-    "house_upgrade_weight": (1.0, 0.2, 1.8),
-    "hint_weight": (0.4, 0.0, 1.0),
-    "cap_discount": (0.25, 0.0, 0.5),
-    "ticket_weight": (200.0, 100.0, 300.0),
-    "development_weight": (1.2, 0.6, 1.8),
-    "vital_weight": (3.0, 1.5, 4.5),
-    "bond_weight": (4.0, 2.0, 7.0),
-    "motivation_weight": (100.0, 50.0, 180.0),
+    # 下限、上限
+    "skilled_weight": (0.0, 1.0),
+    "house_upgrade_weight": (0.2, 1.8),
+    "hint_weight": (0.0, 1.0),
+    "cap_discount": (0.0, 0.5),
+    "ticket_weight": (100.0, 300.0),
+    "development_weight": (0.6, 1.8),
+    "vital_weight": (1.5, 4.5),
+    "bond_weight": (2.0, 7.0),
+    "motivation_weight": (50.0, 180.0),
 }
-DEFAULT, LOW, HIGH = np.array(list(GENES.values())).T
+LOW, HIGH = np.array(list(GENES.values())).T
 DIM = len(GENES)
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def gene_value(trainer, key):
+    lo, hi = GENES[key]
+    value = trainer.get(key)
+    require(type(value) in (float, int) and lo <= value <= hi, f"缺失或越界的基因 {key}")
+    return float(value)
+
+
+def default_genes(config):
+    trainer = tomllib.loads(config).get("trainer")
+    require(isinstance(trainer, dict), "默认配置缺少 [trainer]")
+    return np.array([gene_value(trainer, key) for key in GENES])
+
+
+ISLAND_CONFIG = (ROOT / "data/island_config.toml").read_text(encoding="utf-8")
+DEFAULT = default_genes(ISLAND_CONFIG)
 
 
 def _read(path):
@@ -126,10 +144,8 @@ def decode(point):
 def overlay(genes):
     require(genes.keys() == GENES.keys(), "必须恰好包含九个基因")
     lines = ["[trainer]"]
-    for key, (_, lo, hi) in GENES.items():
-        value = genes[key]
-        require(type(value) in (float, int) and lo <= value <= hi, f"基因越界 {key}")
-        lines.append(f"{key} = {float(value)!r}")
+    for key in GENES:
+        lines.append(f"{key} = {gene_value(genes, key)!r}")
     return "\n".join(lines) + "\n"
 
 
@@ -282,27 +298,30 @@ class Bench:
         self.workers = workers
         self.seeds = seeds
         self.conditions = None
-        self.config = (ROOT / "data/island_config.toml").read_text(encoding="utf-8")
         decks = json.loads((ROOT / "benchmark/decks.json").read_bytes())
         self.decks = {deck["profile"]: deck for deck in decks}
         require(len(decks) == len(PROFILES) and set(self.decks) == set(PROFILES), "卡组定义无效")
 
     def check_conditions(self, settings, *, archived=False):
-        """只由主线程调用，在两种模式、历史参照和每个分片间核对输入。"""
-        config = settings["island_config"].replace("\r\n", "\n")
-        if archived:
-            anchor = "hint_weight = 0.4\n"
-            require(config.count(anchor) == 1, "归档默认层缺少唯一灵感权重")
-            config = config.replace(anchor, anchor + "skilled_weight = 0.4\nhouse_upgrade_weight = 1.0\n")
-        require(config == self.config, "默认剧本配置不匹配")
+        """主线程核对评测输入。旧默认层的归档返回 False，不绑定本轮评测条件。"""
         inherit, grades = settings["inherit"], settings["race_grades"]
         require(set(inherit) == {"blue_count", "extra_count"}, "无效继承设置")
         for values, size in [(inherit["blue_count"], 5), (inherit["extra_count"], 6), (grades, 72)]:
             require(isinstance(values, list) and len(values) == size and all(type(v) is int for v in values),
                     "继承或赛程设置无效")
-        if self.conditions is None:
-            self.conditions = (inherit, grades)
-        require(self.conditions == (inherit, grades), "评测继承或赛程设置不一致")
+        config = settings["island_config"]
+        require(isinstance(config, str), "无效默认剧本配置")
+        if config.replace("\r\n", "\n") != ISLAND_CONFIG:
+            require(archived, "默认剧本配置不匹配")
+            trainer = tomllib.loads(config).get("trainer")
+            require(isinstance(trainer, dict) and trainer, "归档 [trainer] 缺失或为空")
+            for key, value in trainer.items():
+                if key in GENES:
+                    require(type(value) in (int, float) and math.isfinite(value), f"无效归档基因 {key}")
+            return False
+        require(self.conditions is None or self.conditions == (inherit, grades), "评测继承或赛程设置不一致")
+        self.conditions = (inherit, grades)
+        return True
 
     def run(self, candidates, budget):
         """候选编号映射到九维配置，None 表示直接使用默认配置。"""
@@ -352,7 +371,8 @@ class Bench:
             return None
         data = json.loads(raw)
         rows = read_report(data, self.decks, PROFILES, DEV, budget, None)
-        self.check_conditions(data["settings"], archived=True)
+        if not self.check_conditions(data["settings"], archived=True):
+            return None
         return sample_from(rows)
 
 
@@ -419,7 +439,7 @@ def atomic_write(path, data):
 def inputs():
     return dict(version=1, genes=list(GENES), defaults=DEFAULT.tolist(), low=LOW.tolist(), high=HIGH.tolist(),
                 decks=json.loads((ROOT / "benchmark/decks.json").read_bytes()),
-                island=(ROOT / "data/island_config.toml").read_text(encoding="utf-8"),
+                island=ISLAND_CONFIG,
                 engine=(ROOT / "data/ai_config.toml").read_text(encoding="utf-8"))
 
 
@@ -543,7 +563,7 @@ def assess(args, selected, seeds):
     bench = Bench(args.workers, seeds, phase=args.phase, allow_blind=getattr(args, "allow_blind", False))
     rows = [dict(genes=row["genes"], train_gain=row["gain"]) for row in selected]
     report = dict(phase=args.phase, seed=seeds.start, runs=len(seeds), baselines={}, candidates=rows)
-    # 先校验两份归档，再启动任何进程。仅文件不存在时允许重跑对应基线。
+    # 先校验两份归档，再启动任何进程。缺文件或默认层不同的模式重跑基线。
     modes = {"island": 0, "search": 128}
     bases = {k: bench.archived(n) if args.phase == "recheck" else None for k, n in modes.items()}
     for mode, budget in modes.items():

@@ -1,11 +1,33 @@
 # 本地验收与回归计划
 
-## 当前验收 · 阶段 2E-1
+## 当前验收 · 阶段 2G-2
+
+2026-12-20 本机将 [`gen30_c3`](../benchmark/phase2g/winner.toml) 的九项权重同步到 [Rust 默认值](../crates/island-core/src/config/policy.rs)和[剧本配置](../data/island_config.toml)。游戏规则、随机流和搜索参数不变。云端评测与种子使用记录见 [2G-2 汇总](../benchmark/phase2g/summary.md)和[搜索说明](ga_search.md#种子使用记录)。
+
+| 检查 | 核对内容 |
+|---|---|
+| [配置与设施](../crates/island-core/src/config.rs) | 仓内配置、空配置和内建默认值一致。将灵感、熟练路线和海之家升级权重分别设为旧值 0.4、0.4、1.0，对 49 个设施状态分别取擅长人数 0–6，逐位核对原公式 |
+| [受伤](../crates/island-core/src/value/injury_tests.rs)与[岛训券](../crates/island-core/src/value/resources.rs) | 固定干劲和失败扣分权重验证受伤损失，按新权重逐日核对 T60–73 的岛训券估值 |
+| [Release 快照](../crates/island-tools/tests/baselines.rs) | 四档基策各 100 局，关闭 D-ARC 的 N=32 搜索各 20 局。移除 2G-1 给旧配置补键的处理，内嵌配置仅统一换行后逐字比较。逐局和完整汇总均排除耗时 |
+| [优化器](../scripts/test_ga_search.py) | 检查九项默认值、断点、无候选通过时的输出，以及 Dev 归档的复用、回退和报错路径 |
+
+本机按相同档位、衣装、六卡顺序和种子完成 [480 局新旧配对](../benchmark/README.md#2g-2-默认权重与当前快照)，再替换两份 Release 快照。两版均无生涯失败。
+
+### 2G-2 本机验收结果
+
+- **工作区**　含忽略项，Debug 298/298、普通 Release 302/302 通过，后者含 3 项快照回归。`cargo fmt --all --check`、全目标 Clippy、生产代码七类禁用项检查、Rust 文档构建和 `deslop-please --lang rust` 均通过。全目标 Clippy 和文档构建均启用 `-D warnings`。
+- **GA 与 Colab**　单测 21/21 通过。`--dry-run --reuse-session --session island-v6e --max-minutes 60 --recheck` 演练通过，未写入文件或缓存。优化器调用普通 Release 复跑 Dev 51–100 基策，默认配置与显式覆盖 `winner.toml` 各 200 局，两组与新快照逐局一致。
+- **堆分配**　分配集成测试单独通过。固定 `default_tucker`、种子 1、关闭 D-ARC。T32 单次推演 511 次、26,969 字节，满足少于 650 次且不超过 36,000 字节的要求。T65 为 243 次、13,282 字节。两处 `action_board`、`select_action` 和 6 个训练预览均零分配，`list_actions` 各 1 次、144 字节。随后已重建并核实普通 Release。
+- **台服实录**　两批分别复算 745 和 1,042 个训练面板，跳过 26 和 41 帧，第二批逐槽核实实际卡片等级。共 1,787 个面板，九项误差均为零。另计 82 场比赛，新增粉丝平均绝对误差 2,078.01，最大绝对误差 24,645。
+
+<a id="当前验收--阶段-2e-1"></a>
+
+## 历史验收 · 阶段 2E-1
 
 2026-12-19，[冻结版](../benchmark/README.md#2e-1-基策筛选)通过[基策和 N=128 搜索的盲测](../benchmark/phase2e1/paired.md)。[验收记录](../benchmark/phase2e1/verification.json)汇总运行环境、检查参数、堆分配、台服实录和计时顺序。
 
 - **工作区**　格式检查、全目标 Clippy、Rust 文档构建和 `deslop-please` 均通过。Clippy 与文档构建均启用 `-D warnings`。调试模式执行 `cargo test --workspace --offline --locked -- --include-ignored`，294 项全部通过。
-- **Release**　[分配测试](../crates/island-tools/tests/baselines.rs)单独运行并通过。已按 2E-1 冻结版重录 `benchmark/baselines/island-s1-100.json` 与 `benchmark/baselines/search-n32-no-darc-s1-20.json`（旧版 `f1788c1` 对照保留于 `benchmark/phase2e1/reference/` 与 `benchmark/baselines/search-n128-no-darc-s51-100.json`），随后全工作区执行 `cargo test --workspace --release --offline --locked -- --include-ignored`，298 项（含全部 3 项快照回归测试）全部通过。分配检查后已重建普通 Release。
+- **Release**　[分配测试](../crates/island-tools/tests/baselines.rs)单独运行并通过。当时按 2E-1 冻结版重录基策与 N=32 搜索快照，随后全工作区执行 `cargo test --workspace --release --offline --locked -- --include-ignored`，298 项（含全部 3 项快照回归测试）全部通过。分配检查后已重建普通 Release。[两版基策与 N=128 逐局记录](../benchmark/README.md#wave-2-逐局复核与复用)保留作历史对照。
 
 ### 固定根堆分配
 
@@ -177,7 +199,7 @@ Release 复算 5 局，第一批 745 个面板九项始终一致。第二批 1,0
 
 ## 历史验收 · 阶段 2B
 
-以下数据对应 2B（`a774c41`）的规则、基线和夹具。当前 `benchmark/baselines/` 保存 2C 记录。2026-12-19 常规测试 230 通过、3 忽略，含忽略项 233 全过。格式、Clippy、Rust 文档链接和 `deslop-please` 全部通过，生产代码禁用项为零。
+以下数据对应 2B（`a774c41`）的规则、基线和夹具。2026-12-19 常规测试 230 通过、3 忽略，含忽略项 233 全过。格式、Clippy、Rust 文档链接和 `deslop-please` 全部通过，生产代码禁用项为零。
 
 ### 四档 Release 基线
 

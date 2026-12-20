@@ -71,28 +71,58 @@ impl<'a> Display<'a> {
         Ok(())
     }
 
-    fn header(&mut self, id: u64) -> Result<()> {
-        if self.game != Some(id) {
-            self.game = Some(id);
-            self.warnings.clear();
+    fn paint(&self, text: &str, code: &str) -> String {
+        if self.color && !code.is_empty() {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
         }
+    }
+
+    // 分段着色的一行放得下时原样输出，放不下时整行单色换行。
+    fn segments(&mut self, parts: &[(&str, &str)], fallback: &str) -> Result<()> {
+        let plain: String = parts.iter().map(|(text, _)| *text).collect();
+        if term::text_width(&plain) > self.width {
+            return self.line(fallback, &plain);
+        }
+        let painted: String = parts.iter().map(|(text, code)| self.paint(text, code)).collect();
+        writeln!(self.out, "{painted}")?;
+        Ok(())
+    }
+
+    // 局号和马娘名只在换局时显示一次，每帧的回合分隔线由面板或事件标题输出。
+    // 新局首帧是事件时还拿不到马娘名，这一行只写局号。
+    fn game(&mut self, id: u64, uma: Option<&str>) -> Result<()> {
         self.width = term::resolve_width(None);
-        let label = format!("══ 第 {id} 局 ");
+        if self.game == Some(id) {
+            return Ok(());
+        }
+        self.game = Some(id);
+        self.warnings.clear();
+        let label = match uma {
+            Some(name) => format!("══ 第 {id} 局  {name} "),
+            None => format!("══ 第 {id} 局 "),
+        };
         let line = "═".repeat(self.width.min(100).saturating_sub(term::text_width(&label)));
         self.line("90", &format!("{label}{line}"))
     }
 
     fn event_header(&mut self, day: i64, title: &str, after_action: bool, preview: bool) -> Result<()> {
+        self.line("90", &board::rule(&board::turn_label(day), self.width))?;
         let timing = if after_action { "行动后" } else { "行动前" };
         let source = if preview { "奖励预览" } else { "未收到预览" };
-        self.line("1;96", &format!("T{day:02}/78  {timing}事件  {title}  ·  {source}"))
+        self.line("1;96", &format!("{timing}事件  {title}  ·  {source}"))
     }
 
     pub(super) fn preview(&mut self, id: u64, preview: Preview<'_>) -> Result<()> {
         if self.json {
             return Ok(());
         }
-        self.header(id)?;
+        let uma = match &preview {
+            Preview::Board { input, .. } => Some(board::uma_name(input, self.width)?),
+            Preview::Event { .. } => None,
+        };
+        self.game(id, uma.as_deref())?;
         let computing = match preview {
             Preview::Board {
                 game,
@@ -198,7 +228,7 @@ impl<'a> Display<'a> {
                 Some("error") => self.error(payload)?,
                 Some("info") if payload["event"] == "frame_skipped" => {
                     if let Some(id) = payload["single_mode_chara_id"].as_u64() {
-                        self.header(id)?;
+                        self.game(id, None)?;
                     }
                     let day = payload["turn"].as_i64().context("缺少事件回合")? + 1;
                     let title = payload["story_title"].as_str().unwrap_or("待选事件");
@@ -232,7 +262,7 @@ impl<'a> Display<'a> {
 
     fn error(&mut self, payload: &Value) -> Result<()> {
         if let Some(id) = payload["single_mode_chara_id"].as_u64() {
-            self.header(id)?;
+            self.game(id, None)?;
         }
         let turn = payload["turn"]
             .as_u64()
@@ -256,23 +286,18 @@ impl<'a> Display<'a> {
         let extra = &payload["scenario_extra"];
         let first = usize::try_from(payload["action_index"].as_u64().context("缺少建议下标")?)?;
         let selected = label(frame, first)?;
-        let stage = match payload["decision_kind"].as_str() {
-            Some("plan") => "建设",
-            Some("event") => "事件",
-            _ => "行动",
-        };
-        let day = payload["turn"].as_i64().context("缺少回合")? + 1;
         let scores = payload["candidate_scores"].as_array().context("缺少候选分数")?;
         let leaders = extra["best_indices"].as_array().filter(|rows| rows.len() > 1);
+        self.luck(extra)?;
         let headline = if let Some(indices) = leaders {
             let places: Vec<_> = indices
                 .iter()
                 .filter_map(Value::as_u64)
                 .map(|i| (i + 1).to_string())
                 .collect();
-            format!("[回合 {day} {stage}] 并列：选项 {}", places.join("、"))
+            format!("▶ 并列：选项 {}", places.join("、"))
         } else {
-            format!("[回合 {day} {stage}] 首选：{selected}")
+            format!("▶ {selected}")
         };
         let mut details = Vec::new();
         if let FrameStats::Plans { cost, remaining, .. } = &frame.stats {
@@ -283,31 +308,19 @@ impl<'a> Display<'a> {
             if let Some(rounded) = score.map(|mean| mean.round() as i64).filter(|&mean| mean != expected) {
                 details.push(format!("搜索分 {rounded}"));
             }
-            let sampling = if let Some(indices) = leaders {
-                let counts: Vec<_> = indices
-                    .iter()
-                    .filter_map(Value::as_u64)
-                    .map(|i| extra["diagnostics"]["candidates"][i as usize]["samples"].to_string())
-                    .collect();
-                if counts.windows(2).all(|w| w[0] == w[1]) {
-                    format!("各采样{}", payload["candidate_n"])
-                } else {
-                    format!("采样{}", counts.join("/"))
-                }
-            } else {
-                format!("采样{}", payload["candidate_n"])
-            };
-            details.push(format!("预测评价 {expected} {rank}  {sampling}"));
+            details.push(format!("{expected} {rank}"));
         } else if extra["decision_source"] == "forced_single" {
             details.push("唯一可选".into());
         } else {
             details.push("基策".into());
         }
         let detail = details.join("  ");
-        let full = format!("{headline}  {detail}");
         let emphasis = if leaders.is_some() { "1;96" } else { "41;93" };
-        if term::text_width(&full) <= self.width {
-            self.line(emphasis, &full)?;
+        if term::text_width(&headline) + 2 + term::text_width(&detail) <= self.width {
+            self.segments(
+                &[(headline.as_str(), emphasis), ("  ", ""), (detail.as_str(), "96")],
+                emphasis,
+            )?;
         } else {
             self.line(emphasis, &headline)?;
             self.line("96", &format!("  {detail}"))?;
@@ -317,23 +330,6 @@ impl<'a> Display<'a> {
         } else if let Some(estimates) = extra["baseline_scores"].as_array() {
             let best = estimates.get(first).and_then(Value::as_f64).context("缺少基策估值")?;
             self.alternatives(frame, first, selected, best, estimates)?;
-        }
-        if let Some(total) = extra["pure_luck_total"].as_i64() {
-            let delta = extra["pure_luck_delta"]
-                .as_i64()
-                .map_or_else(|| "—".into(), |d| format!("{d:+}"));
-            let skill = extra["skill_gain_total"].as_i64().context("缺少操作收益")?;
-            let note = match extra["luck"]["previous_choice"].as_str() {
-                Some("unmatched") => "  上次实选未匹配，本段未计",
-                Some("unavailable") => "  上次实选无法复评，本段未计",
-                Some("start") if extra["luck"]["mid_entry"] == true => "  从本回合起算",
-                _ => "",
-            };
-            let color = if total < 0 { "91" } else { "92" };
-            self.line(
-                color,
-                &format!("运气 {total:+}  本轮 {delta}  操作收益 {skill:+}{note}"),
-            )?;
         }
         if let Some(warnings) = extra["diagnostics"]["warnings"].as_array() {
             let mut notes = Vec::new();
@@ -352,6 +348,27 @@ impl<'a> Display<'a> {
             }
         }
         Ok(())
+    }
+
+    // 运气放在建议之前，整行灰色，只给累计值上色。
+    fn luck(&mut self, extra: &Value) -> Result<()> {
+        let Some(total) = extra["pure_luck_total"].as_i64() else {
+            return Ok(());
+        };
+        let delta = extra["pure_luck_delta"]
+            .as_i64()
+            .map_or_else(|| "—".into(), |d| format!("{d:+}"));
+        let skill = extra["skill_gain_total"].as_i64().context("缺少操作收益")?;
+        let note = match extra["luck"]["previous_choice"].as_str() {
+            Some("unmatched") => "  上次实选未匹配，本段未计",
+            Some("unavailable") => "  上次实选无法复评，本段未计",
+            Some("start") if extra["luck"]["mid_entry"] == true => "  从本回合起算",
+            _ => "",
+        };
+        let color = if total < 0 { "91" } else { "92" };
+        let value = format!("{total:+}");
+        let rest = format!("  本轮 {delta}  操作 {skill:+}{note}");
+        self.segments(&[("运气 ", "90"), (value.as_str(), color), (rest.as_str(), "90")], "90")
     }
 
     // 首选由搜索器决定，风险重排时它可能不是均分最高的一项。
@@ -387,43 +404,13 @@ impl<'a> Display<'a> {
             .map(|(_, name, _)| term::text_width(name))
             .max()
             .unwrap_or(0);
-        for (n, (i, name, diff)) in ranked.into_iter().enumerate() {
-            let rank = n + 1 + leaders.map_or(1, Vec::len);
-            let mut row = if self.width >= 80 && widest + 20 <= self.width {
-                let pad = " ".repeat(widest.saturating_sub(term::text_width(&name)));
-                format!("#{rank}  {name}{pad}  比首选{diff:+6}")
+        for (i, name, diff) in ranked {
+            let pad = if widest + 8 <= self.width {
+                " ".repeat(widest.saturating_sub(term::text_width(&name)))
             } else {
-                format!("#{rank} {name}  比首选{diff:+}")
+                String::new()
             };
-            if let FrameStats::Actions(terminal) = &frame.stats {
-                let chosen = terminal.get(first).context("缺少首选终局统计")?;
-                let current = terminal.get(i).context("缺少候选终局统计")?;
-                let delta = ["速", "耐", "力", "根", "智", "Pt"]
-                    .iter()
-                    .enumerate()
-                    .map(|(axis, key)| {
-                        let change = (current[axis] - chosen[axis]).round() as i64;
-                        if self.width >= 80 {
-                            format!("{key}{change:+4}")
-                        } else {
-                            format!("{key}{change:+}")
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let detail = format!("终局差 {}", delta.join(" "));
-                if term::text_width(&row) + 2 + term::text_width(&detail) <= self.width {
-                    row.push_str("  ");
-                } else {
-                    row.push_str("\n    ");
-                }
-                row.push_str(&detail);
-            }
-            if frame.payload["decision_kind"] == "event"
-                && let Some(n) = frame.payload["scenario_extra"]["diagnostics"]["candidates"][i]["samples"].as_u64()
-                && n > 0
-            {
-                row.push_str(&format!("  采样{n}"));
-            }
+            let row = format!("  {name}{pad}  {diff:+5}");
             let color = if diff > 0 {
                 "36"
             } else if diff <= -500 {
@@ -431,7 +418,24 @@ impl<'a> Display<'a> {
             } else {
                 "37"
             };
-            self.line(color, &row)?;
+            let FrameStats::Actions(terminal) = &frame.stats else {
+                self.line(color, &row)?;
+                continue;
+            };
+            let chosen = terminal.get(first).context("缺少首选终局统计")?;
+            let current = terminal.get(i).context("缺少候选终局统计")?;
+            let delta = ["速", "耐", "力", "根", "智", "Pt"]
+                .iter()
+                .enumerate()
+                .map(|(axis, key)| format!("{key}{:+}", (current[axis] - chosen[axis]).round() as i64))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if term::text_width(&row) + 3 + term::text_width(&delta) <= self.width {
+                self.segments(&[(row.as_str(), color), ("   ", ""), (delta.as_str(), "90")], color)?;
+            } else {
+                self.line(color, &row)?;
+                self.line("90", &format!("    {delta}"))?;
+            }
         }
         Ok(())
     }
@@ -463,12 +467,6 @@ fn label(frame: &FrameOutput, index: usize) -> Result<String> {
     let label = frame.payload["candidate_descriptions"][index]
         .as_str()
         .context("缺少候选名称")?;
-    let action = &frame.payload["scenario_extra"]["diagnostics"]["candidates"][index]["action"];
-    if frame.payload["action_index"] == index
-        && let Some(id) = action["program_id"].as_u64()
-    {
-        return Ok(format!("{label}（赛事编号 {id}）"));
-    }
     Ok(label.to_owned())
 }
 
@@ -507,8 +505,8 @@ mod tests {
     #[test]
     fn skipped_and_ranked_events_share_timing_and_preview_titles() -> Result<()> {
         for (after, preview, title) in [
-            (false, false, "T12/78  行动前事件  雨  ·  未收到预览"),
-            (true, true, "T12/78  行动后事件  雨  ·  奖励预览"),
+            (false, false, "行动前事件  雨  ·  未收到预览"),
+            (true, true, "行动后事件  雨  ·  奖励预览"),
         ] {
             let mut out = Vec::new();
             let mut display = Display::start(&mut out, false, false)?;
@@ -532,6 +530,8 @@ mod tests {
             })))?;
             let text = String::from_utf8(out)?;
             assert_eq!(text.matches(title).count(), 2, "{text}");
+            assert_eq!(text.matches("── T12 第一年 ─").count(), 2, "{text}");
+            assert_eq!(text.matches("第 7 局").count(), 1, "{text}");
             assert!(text.contains("本次无建议（无法比较）"));
         }
         Ok(())
@@ -551,6 +551,48 @@ mod tests {
             let text = String::from_utf8(out)?;
             assert_eq!(text.contains("搜索分"), !label.is_empty());
             assert!(text.contains(label), "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn luck_precedes_the_pick_and_alternatives_show_bare_differences() -> Result<()> {
+        let plain = [
+            "运气 -99  本轮 +122  操作 +2561",
+            "▶ 根训练  41609 UC1",
+            "  休息       +215   速+17 耐+11 力-3 根-6 智+12 Pt+9",
+            "  普通外出   +123   速+10 耐+8 力-3 根-10 智+14 Pt+4",
+        ];
+        let painted = [
+            "\x1b[90m运气 \x1b[0m\x1b[91m-99\x1b[0m\x1b[90m  本轮 +122  操作 +2561\x1b[0m",
+            "\x1b[41;93m▶ 根训练\x1b[0m  \x1b[96m41609 UC1\x1b[0m",
+            "\x1b[36m  休息       +215\x1b[0m   \x1b[90m速+17 耐+11 力-3 根-6 智+12 Pt+9\x1b[0m",
+            "\x1b[36m  普通外出   +123\x1b[0m   \x1b[90m速+10 耐+8 力-3 根-10 智+14 Pt+4\x1b[0m",
+        ];
+        for (color, expected) in [(false, plain), (true, painted)] {
+            let mut out = Vec::new();
+            let mut display = Display::start(&mut out, false, false)?;
+            display.color = color;
+            display.width = 120;
+            display.write(&FrameOutput {
+                payload: json!({
+                    "type": "decision", "turn": 30, "decision_kind": "train", "action_index": 0,
+                    "candidate_descriptions": ["根训练", "休息", "普通外出"],
+                    "candidate_scores": [41609.0, 41824.0, 41732.0], "candidate_n": 2048,
+                    "scenario_extra": {
+                        "expected_score": 41609, "expected_rank": "UC1",
+                        "pure_luck_total": -99, "pure_luck_delta": 122, "skill_gain_total": 2561
+                    }
+                }),
+                stats: FrameStats::Actions(vec![
+                    [0.0; 6],
+                    [17.0, 11.0, -3.0, -6.0, 12.0, 9.0],
+                    [10.0, 8.0, -3.0, -10.0, 14.0, 4.0],
+                ]),
+            })?;
+            let text = String::from_utf8(out)?;
+            let lines: Vec<_> = text.lines().skip(1).collect();
+            assert_eq!(lines, expected, "{text:?}");
         }
         Ok(())
     }

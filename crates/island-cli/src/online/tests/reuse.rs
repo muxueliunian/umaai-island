@@ -237,7 +237,8 @@ fn live_repeats_suppress_duplicate_output_and_still_honor_submission() -> Result
     assert_eq!(session.search_count(), 1);
     let text = String::from_utf8(out)?;
     assert_eq!(text.matches("第 7 局").count(), 1, "{text}");
-    assert_eq!(text.matches("[回合 1 事件]").count(), 1, "{text}");
+    assert_eq!(text.matches("── T01 ").count(), 1, "{text}");
+    assert_eq!(text.matches("▶ ").count(), 1, "{text}");
     assert_eq!(text.matches("奖励预览已确认").count(), 1, "{text}");
     assert_eq!(text.matches("更新选项").count(), 1, "{text}");
     assert!(text.matches("AI计算中").count() <= 1, "{text}");
@@ -273,7 +274,7 @@ fn the_latest_frame_owns_the_result_when_a_preview_arrives_during_search() -> Re
         assert_eq!(session.search_count(), if equivalent { 1 } else { 2 });
         display.write(&decision)?;
         let text = String::from_utf8(out)?;
-        assert!(text.contains("奖励预览") && text.contains("[回合 1 事件]"), "{text}");
+        assert!(text.contains("奖励预览") && text.contains("▶ "), "{text}");
     }
     Ok(())
 }

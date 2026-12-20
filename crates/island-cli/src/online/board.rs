@@ -39,9 +39,32 @@ pub(super) fn render(
         board.planning(&mut out, plan)?;
     } else {
         board.training(&mut out, actions)?;
-        board.others(&mut out, actions)?;
     }
     Ok(out)
+}
+
+/// 育成马娘名，窄于 80 列时用简称。
+pub(super) fn uma_name(input: &PioneerDecision, width: usize) -> Result<String> {
+    let uma = Data::get()?.get_uma(input.frame.deck.uma_id)?;
+    Ok(if width < 80 { uma.short_name() } else { &uma.name }.to_owned())
+}
+
+/// 回合序号和所在年份，如 `T31 第二年`。
+pub(super) fn turn_label(day: i64) -> String {
+    let year = match day {
+        1..=24 => "第一年",
+        25..=48 => "第二年",
+        49..=72 => "第三年",
+        _ => "URA",
+    };
+    format!("T{day:02} {year}")
+}
+
+/// 每帧开头的分隔线，最长画到 100 列。
+pub(super) fn rule(label: &str, width: usize) -> String {
+    let head = format!("── {label} ");
+    let fill = width.min(100).saturating_sub(term::text_width(&head));
+    format!("{head}{}", "─".repeat(fill))
 }
 
 fn facility(state: u16) -> Result<String> {
@@ -54,10 +77,14 @@ fn facility(state: u16) -> Result<String> {
     Ok(format!("Lv{}{route}", state / 10 % 10))
 }
 
-pub(super) fn target(state: u16) -> Result<String> {
+fn slot(state: u16) -> Result<usize> {
     let slot = usize::from(state / 100).checked_sub(101).context("设施编号越界")?;
-    let name = FACILITIES.get(slot).context("未知设施")?;
-    Ok(format!("{name}{}", facility(state)?))
+    ensure!(slot < FACILITIES.len(), "未知设施");
+    Ok(slot)
+}
+
+pub(super) fn target(state: u16) -> Result<String> {
+    Ok(format!("{}{}", FACILITIES[slot(state)?], facility(state)?))
 }
 
 // 以完整词组为单位测量，颜色控制序列和「发展+109」这样的数值不会从中间断开。
@@ -100,87 +127,88 @@ impl Board<'_> {
     fn header(&self, out: &mut String, actions: &[Action], plan: bool) -> Result<()> {
         let data = Data::get()?;
         let state = &self.frame.state;
-        let day = state.turn;
-        let year = match day {
-            1..=24 => "第一年",
-            25..=48 => "第二年",
-            49..=72 => "第三年",
-            _ => "URA",
-        };
-        let stage = if plan {
-            "建设规划"
-        } else if actions.contains(&Action::FinalRace) {
-            "决赛系列"
-        } else if actions.contains(&Action::TargetRace) {
-            "目标赛"
-        } else if matches!(day, 37..=40 | 61..=64) {
-            "岛合宿"
-        } else if actions.contains(&Action::Race) {
-            "行动 / 可自选比赛"
-        } else {
-            "行动"
-        };
-        let uma = data.get_uma(self.frame.deck.uma_id)?;
-        let name = self.paint(if self.width < 80 { uma.short_name() } else { &uma.name }, "96");
-        self.line(out, &format!("T{day:02}/78  {year}  {stage}  {name}"));
+        let mut title = turn_label(i64::from(state.turn));
+        if let Some(stage) = self.stage(actions, plan)? {
+            write!(title, " · {stage}")?;
+        }
+        self.line(out, &self.paint(rule(&title, self.width), "90"));
 
         let mood = usize::try_from(state.motivation)?.checked_sub(1).context("干劲越界")?;
-        let label = data.consts.motivation_names.get(mood).context("缺少干劲名称")?;
-        let mood = self.paint(label, ["31", "90", "", "32", "92"].get(mood).copied().unwrap_or(""));
+        let name = data.consts.motivation_names.get(mood).context("缺少干劲名称")?;
+        let mood = self.paint(name, ["31", "90", "", "32", "92"].get(mood).copied().unwrap_or(""));
         let vital_color = match state.vital * 100 / state.max_vital.max(1) {
             ..=34 => "31",
             35..=49 => "93",
             _ => "32",
         };
         let vital = self.paint(format!("体力 {}/{}", state.vital, state.max_vital), vital_color);
-        self.line(
-            out,
-            &format!(
-                "【数值】{vital}  干劲 {mood}  技能 Pt {}  粉丝 {}",
-                state.skill_pt, state.fans
-            ),
-        );
         let status = FACILITIES
             .iter()
             .zip(state.five_status)
             .zip(state.five_status_limit)
-            .map(|((axis, n), cap)| self.paint(format!("{axis}{n}/{cap}"), if n * 10 >= cap * 9 { "93" } else { "" }))
+            .map(|((axis, n), cap)| self.paint(format!("{axis}{n}"), if n * 10 >= cap * 9 { "93" } else { "" }))
             .collect::<Vec<_>>();
-        self.line(out, &format!("        {}", status.join("  ")));
+        self.line(
+            out,
+            &format!("{vital}  {mood}  Pt {}    {}", state.skill_pt, status.join("  ")),
+        );
         Ok(())
+    }
+
+    // 普通行动回合不加标签，可选动作会出现在搜索排名里。
+    fn stage(&self, actions: &[Action], plan: bool) -> Result<Option<String>> {
+        let (name, race) = if plan {
+            ("建设规划", None)
+        } else if actions.contains(&Action::FinalRace) {
+            ("决赛系列", Some(Action::FinalRace))
+        } else if actions.contains(&Action::TargetRace) {
+            ("目标赛", Some(Action::TargetRace))
+        } else if matches!(self.frame.state.turn, 37..=40 | 61..=64) {
+            ("岛合宿", None)
+        } else {
+            return Ok(None);
+        };
+        let mut stage = name.to_owned();
+        if let Some(race) = race {
+            let id = self.game.online_race_program(&race)?;
+            let goal = self
+                .frame
+                .home_constraints
+                .goal_due
+                .filter(|g| g.program_id == Some(id));
+            match goal.map(|g| g.condition_value_1) {
+                None => {}
+                Some(0) => stage.push_str(" 参赛"),
+                Some(1) => stage.push_str(" 第1名"),
+                Some(rank) => write!(stage, " 前{rank}名")?,
+            }
+        }
+        Ok(Some(stage))
     }
 
     fn resources(&self, out: &mut String) -> Result<()> {
         let view = self.game.view().construction.context("缺少无人岛建设状态")?;
         let progress = &self.frame.construction;
-        let mut status = if let Some(period) = progress.period {
+        let mut parts = Vec::new();
+        if let Some(period) = progress.period {
             let half = progress.gain_shima_training_pt_array.first().context("缺少建设节点")?;
-            let mut text = format!("第{period}期  发展 Pt {}/{}", view.points, view.budget);
-            if view.settled == view.budget {
-                text.push_str("  已满额");
+            let status = if view.settled == view.budget {
+                "已满额".to_owned()
             } else if view.settled > 0 {
-                text.push_str("  已过半");
+                "已过半".to_owned()
             } else if view.points >= *half {
-                text.push_str("  待结算");
+                "待结算".to_owned()
             } else {
-                write!(text, "  下一节点 {half}")?;
-            }
-            text
+                format!("下一节点 {half}")
+            };
+            parts.push(format!("第{period}期  发展 {}/{}  {status}", view.points, view.budget));
         } else {
-            "评价会结束".to_owned()
-        };
-        if let Some((period, result)) = view.last_result {
-            let rating = if result == 2 { "大好评" } else { "好评" };
-            write!(status, "  第{period}期{rating}")?;
+            parts.push("评价会结束".to_owned());
         }
-        let ticket = self.paint(
+        parts.push(self.paint(
             format!("岛训券 {}", view.tickets),
             if view.tickets > 0 { "93" } else { "90" },
-        );
-        self.line(out, &format!("【无人岛】{status}  {ticket}"));
-
-        let built = view.facilities.into_iter().map(target).collect::<Result<Vec<_>>>()?;
-        let mut line = format!("【设施】{}", built.join("  "));
+        ));
         if let Some(tucker) = &self.frame.tucker {
             let stage = match tucker.stage {
                 0 => "未相遇".to_owned(),
@@ -188,22 +216,46 @@ impl Board<'_> {
                 2 => format!("外出 {}/5", tucker.outgoing_used),
                 _ => "已离场".to_owned(),
             };
-            write!(line, "  {}", self.paint(format!("塔克 {stage}"), "32"))?;
+            parts.push(self.paint(format!("塔克{stage}"), "32"));
         }
-        self.line(out, &line);
-        if !view.plan.is_empty() {
-            let mut ordered = Vec::new();
-            for id in view.plan {
-                let label = target(id)?;
-                ordered.push(if view.facilities.contains(&id) {
-                    self.paint(format!("✓{label}"), "92")
-                } else {
-                    label
-                });
-            }
-            self.line(out, &format!("【建设】{}", ordered.join(" → ")));
+        self.line(out, &parts.join("    "));
+
+        let pending = view
+            .plan
+            .iter()
+            .filter(|id| !view.facilities.contains(id))
+            .map(|&id| target(id))
+            .collect::<Result<Vec<_>>>()?;
+        if !pending.is_empty() {
+            self.line(out, &self.paint(format!("待建 {}", pending.join(" → ")), "90"));
         }
         Ok(())
+    }
+
+    // 训练等级随训练次数增长，设施等级来自建设，两者分两行显示。未建设施不占第二行。
+    fn headings(&self, training: bool) -> Result<Vec<String>> {
+        let view = self.game.view().construction.context("缺少无人岛建设状态")?;
+        let mut built = [None; 6];
+        for state in view.facilities {
+            if state / 10 % 10 > 0 {
+                built[slot(state)?] = Some(state);
+            }
+        }
+        FACILITIES
+            .iter()
+            .zip(built)
+            .enumerate()
+            .map(|(i, (name, state))| {
+                let mut head = (*name).to_owned();
+                if training && let Some(level) = self.frame.state.training_levels.get(i) {
+                    write!(head, " Lv{level}")?;
+                }
+                if let Some(state) = state {
+                    write!(head, "\n{}", self.paint(format!("设施{}", facility(state)?), "90"))?;
+                }
+                Ok(head)
+            })
+            .collect()
     }
 
     fn members(&self, pos: usize, compact: bool) -> Result<String> {
@@ -283,14 +335,14 @@ impl Board<'_> {
         wrap(&parts.join(" "), width)
     }
 
+    // 失败率为零时只显示体力变化。
     fn cost(&self, preview: &TrainingPreview, width: usize) -> String {
         let vital = if preview.vitality > 0 { "32" } else { "" };
         let energy = self.paint(format!("体{:+}", preview.vitality), vital);
-        let risk = match preview.failure_rate {
-            0 => "90",
-            1..=9 => "93",
-            _ => "31",
-        };
+        if preview.failure_rate == 0 {
+            return energy;
+        }
+        let risk = if preview.failure_rate < 10 { "93" } else { "31" };
         let failure = self.paint(format!("失败{}%", preview.failure_rate), risk);
         let separator = if width < 14 { "\n" } else { " " };
         format!("{energy}{separator}{failure}")
@@ -298,21 +350,10 @@ impl Board<'_> {
 
     fn training(&self, out: &mut String, actions: &[Action]) -> Result<()> {
         if actions.iter().any(|a| matches!(a, Action::Train(_))) {
-            let heading = FACILITIES
-                .iter()
-                .enumerate()
-                .map(|(slot, name)| {
-                    self.frame
-                        .state
-                        .training_levels
-                        .get(slot)
-                        .map_or_else(|| name.to_string(), |lv| format!("{name} Lv{lv}"))
-                })
-                .collect::<Vec<_>>();
-            self.grid(out, &heading, true, |slot, width| {
+            let headings = self.headings(true)?;
+            self.grid(out, &headings, true, |slot, width| {
                 if slot == 5 {
-                    let legend = format!("{}\n{}", self.paint("★ 友情", "92"), self.paint("! 灵感", "93"));
-                    return Ok((legend, String::new()));
+                    return Ok((String::new(), String::new()));
                 }
                 let action = Action::Train(slot.try_into()?);
                 if !actions.contains(&action) {
@@ -324,10 +365,10 @@ impl Board<'_> {
         }
         if actions.contains(&Action::IslandTrain) {
             let preview = self.game.training_preview(&Action::IslandTrain)?;
-            let title = self.paint("【岛训练】", "93");
+            let title = self.paint("岛训练", "93");
             let gains = self.gains(&preview, usize::MAX);
             let cost = self.cost(&preview, self.width);
-            self.line(out, &format!("{title}{gains}  {cost}"));
+            self.line(out, &format!("{title}  {gains}  {cost}"));
         }
         Ok(())
     }
@@ -335,7 +376,7 @@ impl Board<'_> {
     fn planning(&self, out: &mut String, plan: &PlanningInput) -> Result<()> {
         let budget = self.paint(format!("预算 {} Pt", plan.planning_cost), "96");
         self.line(out, &format!("【可升级】{budget}  每项设施本期可升一次"));
-        let headings = FACILITIES.map(str::to_owned);
+        let headings = self.headings(false)?;
         self.grid(out, &headings, self.frame.state.turn == 3, |slot, width| {
             let mut options = Vec::new();
             for edge in &plan.legal_upgrades {
@@ -353,7 +394,7 @@ impl Board<'_> {
         })
     }
 
-    // 表头和两行单元格共用同一列宽。小终端改为三列一组，防止缩到只剩单个汉字。
+    // 表头和两行单元格共用同一列宽，只按表头首行补齐。小终端改为三列一组，防止缩到只剩单个汉字。
     fn grid(
         &self,
         out: &mut String,
@@ -367,8 +408,13 @@ impl Board<'_> {
         for (part, names) in headings.chunks(columns).enumerate() {
             let slots = part * columns..(part + 1) * columns;
             let mut grid = Grid::new(names.iter().map(|name| {
-                let pad = width.saturating_sub(term::text_width(name));
-                format!("{name}{}", " ".repeat(pad))
+                let (first, rest) = name.split_once('\n').unwrap_or((name, ""));
+                let pad = " ".repeat(width.saturating_sub(term::text_width(first)));
+                if rest.is_empty() {
+                    format!("{first}{pad}")
+                } else {
+                    format!("{first}{pad}\n{rest}")
+                }
             }));
             if show_members {
                 grid.push(
@@ -385,41 +431,6 @@ impl Board<'_> {
                 grid.push(costs);
             }
             writeln!(out, "{}", grid.render(self.width))?;
-        }
-        Ok(())
-    }
-
-    fn others(&self, out: &mut String, actions: &[Action]) -> Result<()> {
-        let mut options = Vec::new();
-        for action in actions {
-            match action {
-                Action::Train(_) | Action::IslandTrain | Action::Plan(_) => continue,
-                Action::Race | Action::TargetRace | Action::FinalRace => {
-                    let id = self.game.online_race_program(action)?;
-                    let mut info = format!("{action} #{id}");
-                    if let Some(goal) = self
-                        .frame
-                        .home_constraints
-                        .goal_due
-                        .filter(|g| g.program_id == Some(id))
-                    {
-                        match goal.condition_value_1 {
-                            0 => info.push_str(" 参赛"),
-                            1 => info.push_str(" 第1名"),
-                            rank => write!(info, " 前{rank}名")?,
-                        }
-                    }
-                    let gain = self.game.race_development_preview(action)?;
-                    if gain > 0 {
-                        write!(info, " 发展+{gain}")?;
-                    }
-                    options.push(info);
-                }
-                _ => options.push(action.to_string()),
-            }
-        }
-        if !options.is_empty() {
-            self.line(out, &format!("【动作】{}", options.join("  ")));
         }
         Ok(())
     }

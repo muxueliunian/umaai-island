@@ -1,12 +1,14 @@
 //! 先恢复并核验可执行根，再获取真实候选和统计。一次请求只创建一个搜索器。
 
 mod event;
+mod reuse;
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use island_ai::pioneer::{self, PioneerDecision};
-use island_core::game::restore::{ObservedPanel, OnlineFrame, PlanningInput};
+use island_core::game::restore::{ObservedPanel, OnlineFrame, OnlineRoot, PlanningInput};
 use island_core::search::IslandTerminalStats;
 use island_core::{Action, BuildPlan, IslandConfig, IslandGame, IslandSearchTrainer, IslandTrainer, Stage};
 use rand::SeedableRng;
@@ -20,6 +22,8 @@ use umasim::search::SearchOutput;
 
 use super::{Engine, Failure, Kind};
 use crate::luck::{self, Observation};
+pub(crate) use reuse::RecentDecision;
+use reuse::{Online, SearchRoot};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +163,7 @@ struct Score {
     samples: u32,
 }
 
+#[derive(Clone)]
 struct Selection {
     index: usize,
     source: &'static str,
@@ -166,7 +171,8 @@ struct Selection {
     scores: Vec<Score>,
     terminal: Vec<[f64; 6]>,
     official: Option<f64>,
-    observation: Option<Observation>,
+    observation: Option<Arc<Observation>>,
+    reused: bool,
 }
 
 impl Selection {
@@ -180,6 +186,7 @@ impl Selection {
             terminal: Vec::new(),
             official: None,
             observation: None,
+            reused: false,
         })
     }
 
@@ -259,7 +266,7 @@ impl Selection {
         };
         let panel = !matches!(actions.first(), Some(Action::Plan(_)));
         let mut pick = Selection::searched(search.output, actions.len(), panel)?;
-        pick.observation = observation;
+        pick.observation = observation.map(Arc::new);
         Ok(pick)
     }
 
@@ -289,8 +296,11 @@ impl Selection {
         mut extra: Value,
         descriptions: Vec<String>,
         stats: FrameStats,
-    ) -> Result<(FrameOutput, Option<Observation>)> {
+    ) -> Result<PluginResult> {
         self.forecast(&mut extra)?;
+        if self.reused && self.source == "search" {
+            extra["diagnostics"]["search_reused"] = json!(true);
+        }
         if kind == "event" {
             extra["diagnostics"]["candidates"] = json!(self.scores);
         }
@@ -367,6 +377,7 @@ impl Preview<'_> {
 // 仅供终端显示的附加信息，与小黑板信封的候选按行对齐。
 pub(crate) enum FrameStats {
     None,
+    Repeat,
     Actions(Vec<[f64; 6]>),
     Plans {
         plans: Vec<BuildPlan>,
@@ -381,25 +392,16 @@ pub(crate) struct FrameOutput {
 }
 
 impl Engine {
-    // 与主搜索共用执行资源。复评失败时保留原建议，后续从下一次有效观测起算。
+    // 运气复评和主搜索共用同一个线程池。
     pub(crate) fn review(
         &self,
         session: &luck::Session,
-        observation: Observation,
+        observation: Arc<Observation>,
         pioneer: &Value,
         frame: &mut FrameOutput,
     ) -> Result<Option<luck::Session>> {
         let extra = &mut frame.payload["scenario_extra"];
-        match self.pool.install(|| session.prepare(observation, pioneer, extra)) {
-            Ok(next) => Ok(next),
-            Err(err) => {
-                let notes = extra["diagnostics"]["warnings"]
-                    .as_array_mut()
-                    .context("缺少诊断信息")?;
-                notes.push(json!(format!("运气复评中断，下次重新起算（{err:#}）")));
-                Ok(Some(luck::Session::new()?))
-            }
-        }
+        self.pool.install(|| session.prepare(observation, pioneer, extra))
     }
 }
 
@@ -412,7 +414,7 @@ impl From<Value> for FrameOutput {
     }
 }
 
-type BeforeSearch<'a> = dyn FnMut(Preview<'_>) -> Result<()> + 'a;
+type PluginResult = (FrameOutput, Option<Arc<Observation>>);
 
 struct Decision {
     response: Value,
@@ -437,27 +439,27 @@ impl Engine {
         &self,
         value: &Value,
         game_id: u64,
+        recent: &mut RecentDecision,
         mut ready: impl FnMut(Preview<'_>) -> Result<()>,
-    ) -> Result<(FrameOutput, Option<Observation>), Failure> {
+    ) -> Result<PluginResult, Failure> {
         let input = pioneer::decode(value, &self.data).map_err(|e| Failure::invalid(format!("{e:#}")))?;
+        let online = Online::new(game_id, recent, &mut ready);
         if let Some(event) = &input.event {
-            return self.event_decision(&input.frame, event, game_id, ready);
+            return self.event_decision(&input.frame, event, online);
         }
-        let decision = self.evaluate(&input, self.config.clone(), self.base.sim.seed, Some(&mut ready))?;
+        let decision = self.evaluate(&input, self.config.clone(), self.base.sim.seed, Some(online))?;
         Ok(decision.envelope(game_id, &input)?)
     }
 
-    fn evaluate(
+    fn verified_board(
         &self,
         req: &PioneerDecision,
-        config: IslandConfig,
+        config: &IslandConfig,
         seed: u64,
-        ready: Option<&mut BeforeSearch<'_>>,
-    ) -> Result<Decision, Failure> {
-        let start = Instant::now();
+    ) -> Result<(OnlineRoot, Vec<Action>), Failure> {
         let root = req
             .frame
-            .restore(req.planning.as_ref(), &self.base, &config, self.data.clone(), seed)?;
+            .restore(req.planning.as_ref(), &self.base, config, self.data.clone(), seed)?;
         if let Some(observed) = &req.observed_panels {
             let diff = root.verify_panels(observed)?;
             if !diff.is_empty() {
@@ -468,19 +470,51 @@ impl Engine {
                 });
             }
         }
+        let actions = root.game().list_actions().map_err(Failure::conflict)?;
+        Ok((root, actions))
+    }
+
+    // 排队时已被顶掉的帧只检查是否仍是上次展示的局面，不启动搜索。
+    pub(crate) fn repeats_board(&self, recent: &RecentDecision, game_id: u64, value: &Value) -> bool {
+        let seed = self.base.sim.seed;
+        let Ok(input) = pioneer::decode(value, &self.data) else {
+            return false;
+        };
+        let Ok((root, actions)) = self.verified_board(&input, &self.config, seed) else {
+            return false;
+        };
+        let board = SearchRoot::Board(Box::new(root.game().clone()), actions);
+        recent.shown(game_id, &self.config, seed, &board)
+    }
+
+    fn evaluate(
+        &self,
+        req: &PioneerDecision,
+        config: IslandConfig,
+        seed: u64,
+        online: Option<Online<'_>>,
+    ) -> Result<Decision, Failure> {
+        let start = Instant::now();
+        let (root, actions) = self.verified_board(req, &config, seed)?;
         let game = root.game();
-        let actions = game.list_actions().map_err(Failure::conflict)?;
-        let online = ready.is_some();
-        if let Some(ready) = ready {
-            ready(Preview::Board {
+        let is_online = online.is_some();
+        let choose = || {
+            self.pool
+                .install(|| Selection::choose(game, &actions, config.clone(), seed, is_online))
+                .map_err(Failure::from)
+        };
+        let pick = if let Some(online) = online {
+            let preview = Preview::Board {
                 game,
                 input: req,
                 actions: &actions,
                 searching: config.search.search_n > 0 && actions.len() > 1,
-            })?;
-        }
-        let choose_root = || Selection::choose(game, &actions, config, seed, online);
-        let pick = self.pool.install(choose_root)?;
+            };
+            let board = SearchRoot::Board(Box::new(game.clone()), actions.clone());
+            online.select(board, &config, seed, preview, choose)?
+        } else {
+            choose()?
+        };
         let i = pick.index;
         let diagnostics = json!({"elapsed_ms": start.elapsed().as_millis(), "warnings": root.warnings});
         let mut response = json!({"decision_source": pick.source, "diagnostics": diagnostics});
@@ -523,7 +557,7 @@ impl Engine {
 }
 
 impl Decision {
-    fn envelope(mut self, game_id: u64, input: &PioneerDecision) -> Result<(FrameOutput, Option<Observation>)> {
+    fn envelope(mut self, game_id: u64, input: &PioneerDecision) -> Result<PluginResult> {
         let mut plans = Vec::new();
         let mut descriptions = Vec::new();
         for i in self.pick.visible(input.planning.is_some()) {
@@ -585,6 +619,47 @@ mod tests {
     }
 
     #[test]
+    fn plan_reuse_depends_on_search_settings_and_validates_the_current_graph() -> Result<()> {
+        let engine = Engine::online(&island_core::testing::data_dir(), Some(7), Some(2))?;
+        let mut value: Value = serde_json::from_str(include_str!("../../tests/bridge_plan_t24.json"))?;
+        let fields = value.as_object_mut().context("缺少规划帧")?;
+        fields.remove("cmd");
+        fields.remove("id");
+        let req: Request = serde_json::from_value(value)?;
+        let mut input = PioneerDecision {
+            frame: req.frame,
+            planning: req.planning,
+            observed_panels: None,
+            event: None,
+        };
+        let mut recent = RecentDecision::default();
+        let mut config = engine.config.clone();
+        config.search.plan_coarse_n = 2;
+        config.search.plan_coarse_keep = 4;
+        let mut run = |input: &PioneerDecision, cfg: &IslandConfig, seed| {
+            let mut ready = |_: Preview<'_>| Ok(());
+            let online = Online::new(7, &mut recent, &mut ready);
+            engine
+                .evaluate(input, cfg.clone(), seed, Some(online))
+                .map_err(|err| anyhow::anyhow!(err.message))
+        };
+        let original = run(&input, &config, 7)?;
+        input.planning.as_mut().context("缺少规划")?.legal_upgrades.reverse();
+        let repeated = run(&input, &config, 7)?;
+        assert!(repeated.pick.reused);
+        assert_eq!(original.response["targets"], repeated.response["targets"]);
+        assert!(!run(&input, &config, 8)?.pick.reused);
+        config.search.plan_coarse_keep = 3;
+        assert!(!run(&input, &config, 8)?.pick.reused);
+        config.search.search_n = 4;
+        assert!(!run(&input, &config, 8)?.pick.reused);
+        input.planning.as_mut().context("缺少规划")?.legal_upgrades[0].cost += 1;
+        assert!(run(&input, &config, 8).is_err());
+        assert_eq!(recent.search_count(), 4);
+        Ok(())
+    }
+
+    #[test]
     fn board_preview_reports_search_only_for_multiple_actions_with_budget() -> Result<()> {
         let engine = Engine::online(&island_core::testing::data_dir(), Some(7), Some(2))?;
         for (budget, single, source) in [(0, false, "baseline"), (2, true, "forced_single"), (2, false, "search")] {
@@ -605,8 +680,10 @@ mod tests {
                 }
                 Ok(())
             };
+            let mut recent = RecentDecision::default();
+            let online = Online::new(7, &mut recent, &mut ready);
             let decision = engine
-                .evaluate(&input, config, 7, Some(&mut ready))
+                .evaluate(&input, config, 7, Some(online))
                 .map_err(|e| anyhow::anyhow!(e.message))?;
             assert_eq!(searching, Some(source == "search"));
             let (frame, _) = decision.envelope(7, &input)?;

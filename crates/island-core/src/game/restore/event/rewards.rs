@@ -162,10 +162,22 @@ pub(super) struct Gain {
     tips: Vec<Tip>,
     unlock: bool,
     development: u16,
-    from_preview: bool,
+    // 台服已提供倍率后数值且引擎也会处理友人倍率时，才需要屏蔽。
+    mask_friend_bonus: bool,
 }
 
 impl Gain {
+    fn same_settlement(&self, other: &Self) -> bool {
+        // 预览名称按技能编号显示，结算账本只区分技能组和稀有度。
+        let tip = |t: &Tip| (t.group, t.rarity, t.levels);
+        self.row == other.row
+            && self.target == other.target
+            && self.unlock == other.unlock
+            && self.development == other.development
+            && self.mask_friend_bonus == other.mask_friend_bonus
+            && self.tips.iter().map(tip).eq(other.tips.iter().map(tip))
+    }
+
     // 台服给出含爱娇的总增量；理事长加练固定为 5。基策与结算都从同一基础值加回一次。
     pub(super) fn observed_bond(&mut self, game: &IslandGame, slot: usize, amount: i32) -> Result<()> {
         ensure!(self.target.replace(slot).is_none(), "多次牵绊奖励尚未支持");
@@ -277,7 +289,7 @@ impl Gain {
         }
         let event = self.data(story)?;
         // 台服预览已含卡面倍率。只屏蔽本次结算的乘算，保留剧情编号和后续友人事件。
-        let masked = self.from_preview && game.friend_event_ids.remove(&story);
+        let masked = self.mask_friend_bonus && game.friend_event_ids.remove(&story);
         let result = game.resolve_event(&event, 0, rng);
         if masked {
             game.friend_event_ids.insert(story);
@@ -388,6 +400,20 @@ pub(crate) struct Effect {
 }
 
 impl Effect {
+    /// 按按钮内的结果顺序比较结算效果。只有多结果会消耗抽签权重。
+    pub(crate) fn same_results(left: &[Self], right: &[Self]) -> bool {
+        left.len() == right.len()
+            && left.iter().zip(right).all(|(a, b)| {
+                a.story == b.story
+                    && (left.len() == 1 || a.weight == b.weight)
+                    && match (&a.reward, &b.reward) {
+                        (Reward::General(x), Reward::General(y)) => x.same_settlement(y),
+                        (Reward::Tucker(x), Reward::Tucker(y)) => x == y,
+                        _ => false,
+                    }
+            })
+    }
+
     pub(super) fn general(story: u32, gain: Gain) -> Self {
         Self {
             story,
@@ -421,8 +447,7 @@ impl Effect {
     pub(crate) fn preview_game<'a>(&self, game: &'a IslandGame) -> Cow<'a, IslandGame> {
         let mut source = Cow::Borrowed(game);
         if let Reward::General(gain) = &self.reward
-            && gain.from_preview
-            && game.friend_event_ids.contains(&self.story)
+            && gain.mask_friend_bonus
         {
             source.to_mut().friend_event_ids.remove(&self.story);
         }
@@ -463,7 +488,7 @@ impl EventInput {
         let mut effects = Vec::new();
         for row in rows.iter().filter(|r| r.select_index == number) {
             let mut gain = Gain {
-                from_preview: true,
+                mask_friend_bonus: game.friend_event_ids.contains(&self.story_id),
                 ..Default::default()
             };
             ensure!(!row.gain_param_array.is_empty(), "奖励预览为空");

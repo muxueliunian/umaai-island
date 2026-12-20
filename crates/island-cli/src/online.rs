@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use umaai::protocol::channel::{FINAL_SCORE_SUFFIX, FRAME_THIS_TURN, PORTABLE_DIR};
 use umaai::protocol::{FinalScoreFrame, FrameKind, FrameSource, RawFrame, error_payload, final_payload, plugin_dir};
 
-use crate::bridge::{Engine, Failure, FrameOutput, Preview};
+use crate::bridge::{Engine, Failure, FrameOutput, Preview, RecentDecision};
 use crate::luck;
 
 #[derive(Default)]
@@ -127,6 +127,7 @@ struct Session {
     live_dir: Option<PathBuf>,
     last_turn: Option<u64>,
     last_contents: Option<String>,
+    recent: RecentDecision,
     luck: luck::Session,
 }
 
@@ -232,8 +233,14 @@ impl Session {
             live_dir,
             last_turn: None,
             last_contents: None,
+            recent: RecentDecision::default(),
             luck: luck::Session::new()?,
         })
+    }
+
+    #[cfg(test)]
+    fn search_count(&self) -> usize {
+        self.recent.search_count()
     }
 
     fn interrupt_luck(&mut self) {
@@ -243,7 +250,7 @@ impl Session {
 
     // 同决策点已出现内容变化却被更新帧顶掉时，旧快照不再代表实选前局面。
     // 重复通知、新回合开局买技能或秒点强制赛交由 follows 核实，不误断运气。
-    fn on_stale(&mut self, game_id: u64, uma_id: u64, value: &Value, raw: &RawFrame) {
+    fn on_stale(&mut self, engine: &Engine, game_id: u64, uma_id: u64, value: &Value, raw: &RawFrame) {
         if self.active != Some((game_id, uma_id)) {
             return;
         }
@@ -255,7 +262,11 @@ impl Session {
             Some("plan") => true,
             _ => return,
         };
-        if self.luck.is_pending_at(turn, plan) && self.last_contents.as_deref() != Some(raw.contents.as_str()) {
+        if self.luck.is_pending_at(turn, plan)
+            && self.last_contents.as_deref() != Some(raw.contents.as_str())
+            && !engine.repeats_board(&self.recent, game_id, value)
+        {
+            self.recent.discard_published();
             self.interrupt_luck();
         }
     }
@@ -311,6 +322,7 @@ impl Session {
             }
             self.active = None;
             self.last_contents = None;
+            self.recent.clear();
             let mut result = final_payload(last.turn, SCENARIO_KEY, true, None, None, None);
             result["single_mode_chara_id"] = json!(game_id);
             result["skill_pt"] = json!(last.skill_pt);
@@ -323,6 +335,7 @@ impl Session {
             .ok_or_else(|| Failure::invalid("缺少剧本编号"))?;
         if scenario != u64::from(SCENARIO_ID) {
             self.active = None;
+            self.recent.clear();
             self.interrupt_luck();
             return Ok(None);
         }
@@ -332,13 +345,16 @@ impl Session {
             .ok_or_else(|| Failure::invalid("缺少育成局号"))?;
         let uma_id = base["umaId"].as_u64().ok_or_else(|| Failure::invalid("缺少衣装编号"))?;
         if !self.current(raw, game_id, value)? {
-            self.on_stale(game_id, uma_id, value, raw);
+            self.on_stale(engine, game_id, uma_id, value, raw);
             return Ok(None);
         }
         let turn = base["turn"].as_u64().ok_or_else(|| Failure::invalid("缺少育成回合"))?;
-        let result = engine.plugin_decision(value, game_id, |preview| ready(game_id, preview));
+        let result = engine.plugin_decision(value, game_id, &mut self.recent, |preview| ready(game_id, preview));
+        if !matches!(&result, Ok((frame, _)) if frame.payload["type"] == "decision") {
+            self.recent.clear();
+        }
         if !self.current(raw, game_id, value)? {
-            self.on_stale(game_id, uma_id, value, raw);
+            self.on_stale(engine, game_id, uma_id, value, raw);
             return Ok(None);
         }
         let (mut decision, observation) = result?;
@@ -347,9 +363,19 @@ impl Session {
         let previous = fresh.as_ref().unwrap_or(&self.luck);
         let observed = observation.is_some();
         let updated = if let Some(obs) = observation {
-            let next = engine.review(previous, obs, &value["pioneer"], &mut decision)?;
+            let next = match engine.review(previous, obs, &value["pioneer"], &mut decision) {
+                Ok(next) => next,
+                Err(err) => {
+                    self.recent.clear();
+                    let notes = decision.payload["scenario_extra"]["diagnostics"]["warnings"]
+                        .as_array_mut()
+                        .context("缺少诊断信息")?;
+                    notes.push(json!(format!("运气复评中断，下次重新起算（{err:#}）")));
+                    Some(luck::Session::new()?)
+                }
+            };
             if !self.current(raw, game_id, value)? {
-                self.on_stale(game_id, uma_id, value, raw);
+                self.on_stale(engine, game_id, uma_id, value, raw);
                 return Ok(None);
             }
             next
@@ -366,6 +392,7 @@ impl Session {
         }
         self.active = Some((game_id, uma_id));
         self.last_turn = Some(turn);
+        self.recent.confirm(&mut decision);
         Ok(Some(decision))
     }
 
@@ -374,6 +401,7 @@ impl Session {
             Ok(value) => value,
             Err(e) => {
                 if raw.kind == FrameKind::ThisTurn {
+                    self.recent.clear();
                     self.interrupt_luck();
                 }
                 return Some(error_payload(SCENARIO_KEY, &format!("无法解析小黑板帧，{e}")).into());
@@ -390,8 +418,11 @@ impl Session {
                     self.luck.forced(turn, plan);
                 }
             }
-            Err(_) if raw.kind == FrameKind::ThisTurn && forced.is_none() && value["pioneer"]["stage"] != "event" => {
-                self.interrupt_luck();
+            Err(_) if raw.kind == FrameKind::ThisTurn => {
+                self.recent.clear();
+                if forced.is_none() && value["pioneer"]["stage"] != "event" {
+                    self.interrupt_luck();
+                }
             }
             _ => {}
         }
@@ -451,6 +482,8 @@ pub fn run_online(args: impl Iterator<Item = String>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    mod reuse;
+
     use super::*;
 
     pub(super) struct TestDir(pub(super) PathBuf);

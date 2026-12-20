@@ -32,6 +32,8 @@ impl std::error::Error for EventRestoreError {}
 /// 已对齐按钮和结果组的事件根。每次推演只在独立副本上结算当前选项。
 pub struct EventRoot {
     game: IslandGame,
+    event_id: u32,
+    buttons: Vec<u32>,
     groups: Vec<Vec<Effect>>,
     leaders: Vec<usize>,
     searchable: bool,
@@ -74,11 +76,12 @@ impl EventRoot {
             .map_err(EventRestoreError::Event)?;
         let value = IslandValue::new(config.trainer);
         let searchable = searchable && !root.settlement_ambiguous;
-        Self::evaluate(root.game, groups, &value, searchable, root.warnings).map_err(EventRestoreError::Event)
+        Self::evaluate(root.game, event, groups, &value, searchable, root.warnings).map_err(EventRestoreError::Event)
     }
 
     fn evaluate(
         game: IslandGame,
+        event: &EventInput,
         groups: Vec<Vec<Effect>>,
         value: &IslandValue,
         mut searchable: bool,
@@ -147,6 +150,8 @@ impl EventRoot {
         }
         Ok(Self {
             game,
+            event_id: event.event_id,
+            buttons: event.buttons(None).map(|(number, _)| number).collect(),
             groups,
             leaders,
             searchable,
@@ -182,6 +187,21 @@ impl EventRoot {
         self.searchable
     }
 
+    /// 核对事件实例、按钮编号、局面、搜索准入和有序结果组。展示文本与警告不影响搜索。
+    /// 行动时点由局面阶段区分，剧情编号随每条结算效果核对。调用方另行核对局号、种子和配置。
+    pub fn same_search(&self, other: &Self) -> bool {
+        self.event_id == other.event_id
+            && self.buttons == other.buttons
+            && self.searchable == other.searchable
+            && self.groups.len() == other.groups.len()
+            && self
+                .groups
+                .iter()
+                .zip(&other.groups)
+                .all(|(a, b)| Effect::same_results(a, b))
+            && self.game == other.game
+    }
+
     pub(crate) fn search_inputs(&self) -> Result<(&IslandGame, usize)> {
         ensure!(self.searchable, "事件缺少可续搜的完整分支");
         Ok((&self.game, self.groups.len()))
@@ -197,7 +217,8 @@ impl EventRoot {
 mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
-    use serde_json::json;
+    use serde_json::{Value, json};
+    use umaai::protocol::StoryStatus;
     use umasim::game::{FriendOutState, Game};
 
     use super::*;
@@ -205,22 +226,33 @@ mod tests {
     use crate::game::test_game;
 
     fn first_day() -> Result<IslandGame> {
+        at_stage(1, Stage::Train)
+    }
+
+    fn at_stage(day: i32, stage: Stage) -> Result<IslandGame> {
         let mut game = test_game()?;
-        game.run_stage(&IslandTrainer::default(), &mut StdRng::seed_from_u64(17))?;
-        assert!(game.next());
+        let mut rng = StdRng::seed_from_u64(17);
+        while game.turn() + 1 != day || game.stage() != stage.into() {
+            game.run_stage(&IslandTrainer::default(), &mut rng)?;
+            assert!(game.next());
+        }
         Ok(game)
     }
 
     impl EventRoot {
         /// 用已经推进至选择时点的测试局面建立事件根。
         pub(crate) fn for_test(game: IslandGame, event: &EventInput) -> Result<Self> {
+            Self::with_story(game, event, None)
+        }
+
+        fn with_story(game: IslandGame, event: &EventInput, story: Option<&StoryStatus>) -> Result<Self> {
             let mut warnings = Vec::new();
             let source = EventSource {
-                story: None,
+                story,
                 after_action: game.stage() == Stage::End.into(),
             };
             let (groups, searchable) = event.groups(&game, source, &mut warnings)?;
-            Self::evaluate(game, groups, &IslandValue::default(), searchable, warnings)
+            Self::evaluate(game, event, groups, &IslandValue::default(), searchable, warnings)
         }
     }
 
@@ -257,6 +289,152 @@ mod tests {
         assert_eq!(root.best(), Some(2));
         assert!(root.searchable());
         assert_eq!(root.search_inputs()?.1, 4);
+        Ok(())
+    }
+
+    fn reward(button: u32, params: &[(u32, i32, i32)]) -> Value {
+        let gains: Vec<_> = params
+            .iter()
+            .map(|&(id, key, amount)| {
+                json!({"display_id": id, "effect_value_0": key, "effect_value_1": amount, "effect_value_2": 0})
+            })
+            .collect();
+        json!({"select_index": button, "gain_param_array": gains})
+    }
+
+    fn preview_pair(
+        game: &IslandGame,
+        mut input: Value,
+        story: Option<&StoryStatus>,
+    ) -> Result<(EventRoot, EventRoot)> {
+        let preview = serde_json::from_value(input.clone())?;
+        input["choice_reward_array"] = Value::Null;
+        let first = serde_json::from_value(input)?;
+        Ok((
+            EventRoot::with_story(game.clone(), &first, story)?,
+            EventRoot::with_story(game.clone(), &preview, story)?,
+        ))
+    }
+
+    #[test]
+    fn tucker_preview_matches_ura_only_without_an_extra_friend_multiplier() -> Result<()> {
+        let mut game = at_stage(28, Stage::Train)?;
+        game.uma_mut().flags.aijiao = false;
+        let story = serde_json::from_value(json!({
+            "Id": 809049031, "Choices": [
+                [{"SuccessEffectValue": {"Values": [0, 13, 0, 13, 0, 0, 0, 0, 5, 0]}}],
+                [{"SuccessEffectValue": {"Values": [0, 0, 6, 0, 0, 0, 0, 16, 5, 0]}}]
+            ]
+        }))?;
+        let input = json!({
+            "event_id": 20000, "story_id": 809049031, "play_timing": 1, "support_card_id": 30257,
+            "remaining_events": 0, "choice_numbers": [1, 2], "choice_reward_array": [
+                reward(1, &[(4, 9049, 5), (1, 2, 13), (1, 4, 13)]),
+                reward(2, &[(4, 9049, 5), (1, 10, 16), (1, 3, 6)])
+            ]
+        });
+        let (first, preview) = preview_pair(&game, input.clone(), Some(&story))?;
+        assert_ne!(first.presentation().warnings, preview.presentation().warnings);
+        assert!(first.same_search(&preview));
+        for index in 0..2 {
+            assert_eq!(first.branch(index, 11)?, preview.branch(index, 11)?);
+        }
+        game.friend_event_ids.insert(809049031);
+        let (scaled, observed) = preview_pair(&game, input, Some(&story))?;
+        assert!(!scaled.same_search(&observed));
+        assert_ne!(
+            scaled.branch(0, 11)?.uma().five_status,
+            observed.branch(0, 11)?.uma().five_status
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn extra_training_preview_collapses_ineffective_treatment_for_island_training() -> Result<()> {
+        let mut game = at_stage(28, Stage::End)?;
+        game.uma_mut().flags = umaai_core::UmaFlags {
+            lucky_count: 1,
+            ..Default::default()
+        };
+        let input = json!({
+            "event_id": 7017, "story_id": 501011715, "play_timing": 6, "support_card_id": 0,
+            "remaining_events": 0, "choice_numbers": [1, 2], "last_command_id": 3101, "choice_reward_array": [
+                reward(1, &[(2, 10, 5), (4, 9002, 5), (14, 1, 5)]),
+                reward(1, &[(2, 10, 5), (4, 9002, 5), (14, 1, 5), (16, 1, 0)]),
+                reward(2, &[(1, 10, 5)])
+            ]
+        });
+        let (first, preview) = preview_pair(&game, input, None)?;
+        assert!(first.searchable() && first.same_search(&preview));
+        for index in 0..2 {
+            assert_eq!(first.branch(index, 51)?, preview.branch(index, 51)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preview_restoring_missing_speed_requires_a_new_search() -> Result<()> {
+        let story = serde_json::from_value(json!({
+            "Id": 501011510, "Choices": [
+                [{"SuccessEffectValue": {"Values": [0, 5, 0, 0, 0, 0, 0, 0, 0, 0]}}],
+                [{"SuccessEffectValue": {"Values": [0, 0, 0, 0, 5, 0, 0, 5, 0, 0]}}]
+            ]
+        }))?;
+        let input = json!({
+            "event_id": 10000, "story_id": 501011510, "play_timing": 1, "support_card_id": 0,
+            "remaining_events": 0, "choice_numbers": [1, 2], "choice_reward_array": [
+                reward(1, &[(1, 1, 5), (1, 2, 5)]), reward(2, &[(1, 10, 5), (1, 5, 5)])
+            ]
+        });
+        let (first, preview) = preview_pair(&at_stage(4, Stage::Train)?, input, Some(&story))?;
+        assert!(!first.same_search(&preview));
+        assert_eq!(
+            preview.branch(0, 7)?.uma().five_status[0],
+            first.branch(0, 7)?.uma().five_status[0] + 5
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn search_equivalence_checks_root_order_and_only_weights_used_in_sampling() -> Result<()> {
+        let rows = [(1, 10, Some(1)), (1, 30, Some(1)), (2, 15, None)];
+        let first = points(&[1, 2], &rows)?;
+        let mut single = rows;
+        single[2].2 = Some(100);
+        let mut other = points(&[1, 2], &single)?;
+        assert!(first.same_search(&other));
+        other.searchable = false;
+        assert!(!first.same_search(&other));
+        other.searchable = true;
+        other.game.uma_mut().skill_pt += 1;
+        assert!(!first.same_search(&other));
+        assert!(!first.same_search(&points(&[2, 1], &rows)?));
+        let mut alternatives = rows;
+        alternatives.swap(0, 1);
+        assert!(!first.same_search(&points(&[1, 2], &alternatives)?));
+        alternatives = rows;
+        alternatives[0].2 = Some(3);
+        assert!(!first.same_search(&points(&[1, 2], &alternatives)?));
+        Ok(())
+    }
+
+    #[test]
+    fn skill_labels_can_change_without_changing_the_hint_ledger() -> Result<()> {
+        let game = first_day()?;
+        let root = |id| {
+            let event = serde_json::from_value(json!({
+                "event_id": 1, "story_id": 2, "play_timing": 1, "support_card_id": 0,
+                "remaining_events": 0, "choice_numbers": [1, 2], "choice_reward_array": [
+                    reward(1, &[(6, id, 2)]), reward(2, &[(1, 30, 5)])
+                ]
+            }))?;
+            EventRoot::for_test(game.clone(), &event)
+        };
+        let (a, b) = (root(200011)?, root(200012)?);
+        assert_ne!(a.labels, b.labels);
+        assert!(a.same_search(&b));
+        assert_eq!(a.branch(0, 27)?, b.branch(0, 27)?);
+        assert!(!a.same_search(&root(200382)?));
         Ok(())
     }
 

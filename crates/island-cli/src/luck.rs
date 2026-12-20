@@ -1,6 +1,8 @@
 //! 只在下一份有效搜索决策到达时，按玩家实际提交的行动或建设计划结算运气。
 //! 事件、强制单选与已经过期的搜索结果不会提交样本，也不改变推荐。
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, ensure};
 use island_core::game::restore::PlanEntry;
 use island_core::search::{IslandTerminalStats, PairedReview, PairedScores};
@@ -273,7 +275,7 @@ impl Previous {
 }
 
 struct Pending {
-    observation: Observation,
+    observation: Arc<Observation>,
     previous: Previous,
     // 已结算上一选择，尚未计入当前观测。重进同一决策点、局面变化时可替换本次观测。
     before: LuckTracker,
@@ -336,7 +338,13 @@ impl Session {
     }
 
     // 先在副本上结算，调用方复核当前帧后才替换会话。重入完全相同的决策点不重复复评。
-    pub(crate) fn prepare(&self, obs: Observation, pioneer: &Value, extra: &mut Value) -> Result<Option<Self>> {
+    pub(crate) fn prepare(
+        &self,
+        obs: impl Into<Arc<Observation>>,
+        pioneer: &Value,
+        extra: &mut Value,
+    ) -> Result<Option<Self>> {
+        let obs = obs.into();
         let mut before = self.tracker.clone();
         let rewound = self.last_position.is_some_and(|old| old > obs.position());
         let previous = match &self.pending {

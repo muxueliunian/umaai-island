@@ -1,5 +1,6 @@
 //! 小黑板的待选事件。严格保留按钮顺序，基策与精搜都按按钮下标返回建议。
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -13,7 +14,7 @@ use rand::rngs::StdRng;
 use serde_json::json;
 use umaai::protocol::skipped_payload;
 
-use super::{Engine, Failure, FrameOutput, FrameStats, Observation, Preview, Selection};
+use super::{Engine, Failure, FrameOutput, FrameStats, Online, PluginResult, Preview, SearchRoot, Selection};
 
 fn single_line(text: &str) -> String {
     text.split_whitespace()
@@ -34,9 +35,9 @@ impl Engine {
         &self,
         frame: &OnlineFrame,
         event: &PioneerEvent,
-        game_id: u64,
-        mut ready: impl FnMut(Preview<'_>) -> Result<()>,
-    ) -> Result<(FrameOutput, Option<Observation>), Failure> {
+        online: Online<'_>,
+    ) -> Result<PluginResult, Failure> {
+        let game_id = online.game_id;
         let start = Instant::now();
         let day = frame.state.turn;
         let input = &event.input;
@@ -88,7 +89,7 @@ impl Engine {
             self.data.clone(),
             self.base.sim.seed,
         ) {
-            Ok(root) => root,
+            Ok(root) => Arc::new(root),
             Err(EventRestoreError::Frame(error)) => return Err(error.into()),
             Err(EventRestoreError::Event(error)) => return Ok(skip(&format!("{error:#}"), &[])),
         };
@@ -97,7 +98,7 @@ impl Engine {
             return Ok(skip(reason, view.labels));
         }
         let searching = self.config.search.search_n > 0 && root.searchable();
-        ready(Preview::Event {
+        let preview = Preview::Event {
             day,
             title: &title,
             after_action: event.after_action,
@@ -105,20 +106,22 @@ impl Engine {
             descriptions: &descriptions,
             effects: view.labels,
             searching,
-        })?;
+        };
         let baseline = || Selection::direct(root.best().context("缺少有效基策")?, buttons.len(), "baseline");
         let mut warnings = view.warnings.to_vec();
-        let pick = if searching {
+        let candidates = SearchRoot::Event(root.clone());
+        let pick = online.select(candidates, &self.config, self.base.sim.seed, preview, || {
+            if !searching {
+                return Ok(baseline()?);
+            }
             match self.choose_event(&root, buttons.len()) {
-                Ok(pick) => pick,
+                Ok(pick) => Ok(pick),
                 Err(error) => {
                     warnings.push(format!("事件搜索未完成，改用基策（{error:#}）"));
-                    baseline()?
+                    Ok(baseline()?)
                 }
             }
-        } else {
-            baseline()?
-        };
+        })?;
         let selected = buttons.get(pick.index).context("事件中选下标越界")?;
         let extra = json!({
             "single_mode_chara_id": game_id,
@@ -148,7 +151,13 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::bridge::RecentDecision;
     use crate::bridge::decide::tests::frame;
+
+    fn decide_event(engine: &Engine, frame: &OnlineFrame, event: &PioneerEvent) -> Result<PluginResult, Failure> {
+        let mut recent = RecentDecision::default();
+        engine.event_decision(frame, event, Online::new(7, &mut recent, &mut |_| Ok(())))
+    }
 
     fn event(preview: Value) -> Result<PioneerEvent> {
         Ok(PioneerEvent {
@@ -219,7 +228,7 @@ mod tests {
         let engine = Engine::online(&testing::data_dir(), None, Some(0))?;
         let frame = frame()?;
         let event = event(Value::Null)?;
-        let decide = |frame: &OnlineFrame| engine.event_decision(frame, &event, 7, |_| Ok(()));
+        let decide = |frame: &OnlineFrame| decide_event(&engine, frame, &event);
         let (skip, _) = decide(&frame).map_err(|e| anyhow::anyhow!(e.message))?;
         assert_eq!(skip.payload["type"], "info");
         assert_eq!(skip.payload["event"], "frame_skipped");
@@ -251,9 +260,7 @@ mod tests {
         frame.home_constraints.disabled_commands.clear();
         let mut event = event(json!([points(1, 100), points(1, 200), points(2, 150)]))?;
         event.after_action = true;
-        let (skip, _) = engine
-            .event_decision(&frame, &event, 7, |_| Ok(()))
-            .map_err(|e| anyhow::anyhow!(e.message))?;
+        let (skip, _) = decide_event(&engine, &frame, &event).map_err(|e| anyhow::anyhow!(e.message))?;
         assert_eq!(skip.payload["event"], "frame_skipped");
         assert_eq!(skip.payload["after_action"], true);
         assert_eq!(skip.payload["has_preview"], true);
@@ -277,9 +284,7 @@ mod tests {
     fn baseline_publishes_only_dominant_buttons_even_with_equal_display_scores() -> Result<()> {
         let engine = Engine::online(&testing::data_dir(), None, Some(0))?;
         let event = event(json!([points(1, 100), points(2, 100), points(2, 200)]))?;
-        let (decision, _) = engine
-            .event_decision(&frame()?, &event, 7, |_| Ok(()))
-            .map_err(|e| anyhow::anyhow!(e.message))?;
+        let (decision, _) = decide_event(&engine, &frame()?, &event).map_err(|e| anyhow::anyhow!(e.message))?;
         let extra = &decision.payload["scenario_extra"];
         assert_eq!(extra["decision_source"], "baseline");
         assert!(extra.get("source").is_none());

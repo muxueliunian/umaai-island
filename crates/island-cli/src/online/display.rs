@@ -12,6 +12,14 @@ use umaai_cli::render::term;
 use super::board;
 use crate::bridge::{FrameOutput, FrameStats, Preview};
 
+// 标题、按钮原文和技能名称可能单独更新，不影响对应的推演。
+#[derive(PartialEq)]
+struct EventText {
+    title: String,
+    preview: bool,
+    choices: Vec<String>,
+}
+
 pub(super) struct Display<'a> {
     out: &'a mut dyn Write,
     json: bool,
@@ -19,6 +27,7 @@ pub(super) struct Display<'a> {
     computing: bool,
     width: usize,
     game: Option<u64>,
+    event: Option<EventText>,
     warnings: BTreeSet<String>,
 }
 
@@ -31,6 +40,7 @@ impl<'a> Display<'a> {
             computing: false,
             width: term::resolve_width(None),
             game: None,
+            event: None,
             warnings: BTreeSet::new(),
         };
         if json {
@@ -130,6 +140,43 @@ impl<'a> Display<'a> {
         Ok(())
     }
 
+    fn event_text(&mut self, payload: &Value, repeat: bool) -> Result<()> {
+        let extra = &payload["scenario_extra"];
+        let current = EventText {
+            title: extra["story_title"].as_str().context("缺少事件名称")?.to_owned(),
+            preview: extra["has_preview"] == true,
+            choices: payload["candidate_descriptions"]
+                .as_array()
+                .context("缺少事件按钮")?
+                .iter()
+                .enumerate()
+                .map(|(i, button)| {
+                    let label = button.as_str().context("缺少按钮文字")?;
+                    let effect = extra["effects"][i].as_str().context("缺少按钮效果")?;
+                    Ok(format!("  {label}  {effect}"))
+                })
+                .collect::<Result<_>>()?,
+        };
+        if repeat
+            && let Some(old) = self.event.take()
+            && old != current
+        {
+            let status = if current.preview {
+                "奖励预览已确认"
+            } else {
+                "未收到奖励预览"
+            };
+            self.line("96", &format!("  · {}  {status}，建议不变", current.title))?;
+            for (i, choice) in current.choices.iter().enumerate() {
+                if old.choices.get(i) != Some(choice) {
+                    self.line("96", choice)?;
+                }
+            }
+        }
+        self.event = Some(current);
+        Ok(())
+    }
+
     pub(super) fn write(&mut self, frame: &FrameOutput) -> Result<()> {
         self.clear_progress()?;
         let payload = &frame.payload;
@@ -137,7 +184,17 @@ impl<'a> Display<'a> {
             writeln!(self.out, "{payload}")?;
         } else {
             match payload["type"].as_str() {
-                Some("decision") => self.decision(frame)?,
+                Some("decision") => {
+                    let repeat = matches!(frame.stats, FrameStats::Repeat);
+                    if payload["decision_kind"] == "event" {
+                        self.event_text(payload, repeat)?;
+                    } else {
+                        self.event = None;
+                    }
+                    if !repeat {
+                        self.decision(frame)?;
+                    }
+                }
                 Some("error") => self.error(payload)?,
                 Some("info") if payload["event"] == "frame_skipped" => {
                     if let Some(id) = payload["single_mode_chara_id"].as_u64() {

@@ -316,6 +316,35 @@ fn special_deadline_without_a_numeric_requirement_does_not_block() -> Result<()>
 }
 
 #[test]
+fn forced_races_count_new_fans_before_the_next_island_training() -> Result<()> {
+    let mut game = panel(108901, 44)?;
+    game.set_fan_count(44, 14_000)?;
+    game.record_action(44, 300, false)?;
+    assert!(game.next());
+    finish(&mut game)?;
+
+    // 截至 T47 须有三场 G3 以上前三。T46 要求 25,000 粉丝，须计入 T45 的赛后增量。
+    let before = game.clone();
+    let through_deadline = game.forced_development_before_training(47)?;
+    let through_review = game.forced_development_before_training(48)?;
+    assert_eq!(game, before);
+
+    let mut development = 0;
+    for day in 45..=47 {
+        advance(&mut game, day, Stage::Train)?;
+        assert_eq!(game.list_actions()?, [Action::Race]);
+        enter(&mut game, Action::Race)?;
+        finish(&mut game)?;
+        development += u32::from(game.last_race().context("缺少限期赛果")?.development);
+    }
+    advance(&mut game, 48, Stage::Train)?;
+    assert!(game.list_actions()?.contains(&Action::IslandTrain));
+    assert_eq!(through_deadline, (development, None));
+    assert_eq!(through_review, (development, Some(48)));
+    Ok(())
+}
+
+#[test]
 fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
     // T48 的 G1 胜利早于区间。T57 的 G1 第四和 T58 的 G2 胜利也不计入两次 G1 前三。
     let mut game = panel(100601, 48)?;

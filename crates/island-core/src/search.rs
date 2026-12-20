@@ -209,7 +209,7 @@ impl IslandSearchTrainer {
 
         let (game, count) = root.search_inputs()?;
         let search = &self.policy.search;
-        search.search_indices_with_terminal(game, count, rng, |_, index, seed| {
+        let mut output = search.search_indices_with_terminal(game, count, rng, |_, index, seed| {
             let mut game = root.branch(index, seed)?;
             let hand = search.rollout_trainer();
             let mut decision = StdRng::seed_from_u64(seed);
@@ -230,7 +230,18 @@ impl IslandSearchTrainer {
                 score: game.search_score(search.config().pt_favor_rate)?,
                 terminal,
             })
-        })
+        })?;
+        // 同样本、同均分时才比较补券机会，保留每个原始按钮的终局统计。
+        if let Some(preferred) = root.tie_break()
+            && let Some(i) = output.actions.iter().position(|&button| button == preferred)
+        {
+            let best = &output.action_results[output.best_action_idx];
+            let other = &output.action_results[i];
+            if best.count() == other.count() && best.mean() == other.mean() {
+                output.best_action_idx = i;
+            }
+        }
+        Ok(output)
     }
 
     fn decide(

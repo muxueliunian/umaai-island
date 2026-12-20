@@ -227,14 +227,10 @@ impl IslandGame {
         } else {
             0
         };
-        let development = if (3..=60).contains(&day) {
-            let bonus = evaluation.and_then(|b| b.development()).unwrap_or(0);
-            let base = 60 + u32::from(participants.count()) * if island { 3 } else { 6 };
-            let rate = 100 + u32::from(bonus) + 20 * u32::from(participants.shining_count() != 0);
-            u16::try_from(base * rate / 100)?
-        } else {
-            0
-        };
+        let shining = participants.shining_count() != 0;
+        let development = self
+            .progress()?
+            .training_development(day, island, participants.count(), shining)?;
         Ok(Training {
             middle,
             success: TrainingSuccess {

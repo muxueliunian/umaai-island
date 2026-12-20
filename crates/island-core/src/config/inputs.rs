@@ -11,7 +11,7 @@ pub struct TuckerChoices {
     pub recover_on_unlock: bool,
     /// 第三段外出选择回复体力。默认选择五维和技能 Pt。
     pub recover_on_third: bool,
-    /// 按第一至第五段依次选择追加发展 Pt。两种选择均可获得追加技能 Pt。
+    /// 各段自动外出是否允许领取发展 Pt。允许时会避开可留到用券后再触发的补券，技能 Pt 照常领取。
     pub gain_development: [bool; 5],
 }
 

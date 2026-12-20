@@ -10,6 +10,14 @@ use super::racing::{Aptitudes, HomeInput};
 use super::schedule::{Schedule, camp, island_day};
 use super::{Action, IslandGame, Stage};
 
+/// 外出追加发展 Pt 对下一次可用岛训券的影响。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TicketEffect {
+    Unchanged,
+    Earlier,
+    Wasted,
+}
+
 // 五训、休息、两种外出、保健室、岛训和自选赛。合宿外出替换休息和外出，强制赛独占当日。
 const MAX_TURN_ACTIONS: usize = 11;
 type TurnActions = Bounded<Action, MAX_TURN_ACTIONS>;
@@ -181,17 +189,31 @@ impl IslandGame {
         })
     }
 
-    pub(super) fn race_development(&self, day: u8, schedule: Schedule) -> Result<u16> {
-        if !(3..=60).contains(&day) {
-            return Ok(0);
-        }
-        let bonus = self.bonuses()?.and_then(|b| b.development()).unwrap_or(0);
-        let extra = if schedule == Schedule::Target {
-            200
-        } else {
-            self.data.effects(&self.built()?, 101, 0)?.race_percent
+    /// 比较领与不领两条路径，计入下次可用券前必须参加的比赛。
+    pub(crate) fn outing_ticket(&self, gain: u16) -> Result<TicketEffect> {
+        let state = self.progress()?;
+        let Some(window) = state.window() else {
+            return Ok(TicketEffect::Unchanged);
         };
-        Ok(((100 + i32::from(bonus) + extra) / 5).try_into()?)
+        if gain == 0 || state.resources().points >= u32::from(window.target()) {
+            return Ok(TicketEffect::Unchanged);
+        }
+        let end = window.check_point_turn();
+        let (forced, train_day) = self.forced_development_before_training(end)?;
+        let Some((gap, held)) = state.next_ticket(forced) else {
+            return Ok(TicketEffect::Unchanged);
+        };
+        if u32::from(gain) < gap {
+            return Ok(TicketEffect::Unchanged);
+        }
+        if !held {
+            return Ok(TicketEffect::Earlier);
+        }
+        // 评价前没有机会先用券，或最后一次岛训练肯定够不到线，放弃奖励也保不住补券。
+        if train_day.is_none() || (train_day == Some(end) && u32::from(self.max_island_development()?) < gap) {
+            return Ok(TicketEffect::Unchanged);
+        }
+        Ok(TicketEffect::Wasted)
     }
 
     /// 为当前行动决策点安装可见主页约束。换回合后自动失效。

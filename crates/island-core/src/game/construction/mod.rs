@@ -7,8 +7,9 @@ mod restore;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use umasim::game::SupportCard;
+use umasim::game::{PersonType, SupportCard};
 
+use super::IslandGame;
 use crate::IslandData;
 use crate::config::PlanningWeights;
 use crate::data::{Assessment, Bonuses, Facilities, PlanWindow};
@@ -96,7 +97,42 @@ pub(super) struct Construction {
     completed: Option<Assessment>,
 }
 
+impl IslandGame {
+    /// 每个已建格最多五席，只有屋外训练格能触发友情。只用已知的设施、名册和评价加成。
+    pub(super) fn max_island_development(&self) -> Result<u16> {
+        let state = self.progress()?;
+        let built = state.built();
+        let active = |i: usize| built[i] != Facilities::INITIAL[i];
+        let seats = 5 * (0..6).filter(|&i| active(i)).count();
+        let shining = (0..5).any(|i| {
+            active(i)
+                && self.persons.iter().any(|p| {
+                    p.person_type == PersonType::TeamCard
+                        || (p.person_type == PersonType::Card && p.train_type == i as i32)
+                })
+        });
+        let members = self
+            .persons
+            .iter()
+            .filter(|p| p.card_id.is_some() || p.person_type == PersonType::Npc)
+            .take(seats)
+            .count();
+        state.training_development(self.day()?, true, u8::try_from(members)?, shining)
+    }
+}
+
 impl Construction {
+    /// 训练成功的发展 Pt。实际结算与按设施容量计算的上界共用同一公式。
+    pub(super) fn training_development(&self, day: u8, island: bool, count: u8, shining: bool) -> Result<u16> {
+        if !(3..=60).contains(&day) {
+            return Ok(0);
+        }
+        let bonus = self.bonuses().and_then(|b| b.development()).unwrap_or(0);
+        let base = 60 + u32::from(count) * if island { 3 } else { 6 };
+        let rate = 100 + u32::from(bonus) + 20 * u32::from(shining);
+        Ok(u16::try_from(base * rate / 100)?)
+    }
+
     /// 按塔克卡号和突破档初始化预算，未编入时使用零档。
     pub(super) fn from_deck(data: &IslandData, deck: &[SupportCard]) -> Result<(Self, Option<u32>)> {
         let mut matches = deck.iter().filter(|card| card.data.chara_id == 9049);
@@ -221,6 +257,23 @@ impl Construction {
 
     pub(super) fn has_ticket(&self) -> bool {
         self.tickets > 0
+    }
+
+    /// 不领追加奖励时，扣除必赛所得后距下一条未过线的差额，以及届时是否有券。
+    pub(super) fn next_ticket(&self, race_points: u32) -> Option<(u32, bool)> {
+        let period = self.current?;
+        let points = self.points.saturating_add(race_points);
+        let line = [period.window.half(), period.window.target()]
+            .into_iter()
+            .map(u32::from)
+            .find(|&line| line > points)?;
+        // 设施没变时，实机可能无法确认前半线是否已发券。已有券仍须看满额线，
+        // 空券则不把无法确认的前半线当作一张可用券。
+        if !self.has_ticket() && period.reached(self.points) > period.settled {
+            return None;
+        }
+        let held = self.has_ticket() || period.reached(points) > period.settled;
+        Some((line - points, held))
     }
 
     pub(super) fn awaiting_action(&self, day: u8) -> bool {

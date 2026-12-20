@@ -7,9 +7,9 @@ use umaai_core::RaceMask;
 use umasim::game::{Game, PersonType};
 
 use super::IslandGame;
+use crate::game::RaceGoal;
 use crate::game::racing::Entry;
 use crate::game::schedule::Schedule;
-use crate::game::{RaceGoal, RaceRecord};
 
 #[cfg(test)]
 mod tests;
@@ -27,13 +27,8 @@ impl IslandGame {
                 );
             }
         }
-        let development = self.race_development(day, entry.schedule)?;
-        let fans = self
-            .fans
-            .unwrap_or_default()
-            .checked_add(entry.fans)
-            .context("粉丝总数溢出")?;
-        let optional = matches!(entry.schedule, Schedule::Required | Schedule::Optional);
+        let record = self.race_record(day, entry)?;
+        let optional = record.goal == RaceGoal::NotRequired;
         self.queue_race_prize(entry, optional)?;
         if optional
             && let [.., earlier, previous] = self.race_history()
@@ -49,16 +44,8 @@ impl IslandGame {
         {
             self.base.add_friendship(&mut self.persons, chair, 4);
         }
-        self.progress_mut()?.credit_event(day, development)?;
-        self.record_race(RaceRecord {
-            day,
-            program_id: entry.program.id,
-            grade: entry.program.grade,
-            rank: entry.rank,
-            fans,
-            development,
-            goal: if optional { RaceGoal::NotRequired } else { RaceGoal::Met },
-        })
+        self.progress_mut()?.credit_event(day, record.development)?;
+        self.record_race(record)
     }
 
     // 分支赛程和粉丝门槛可能改变引擎默认的比赛类别与最高档位，仅覆盖实际报名的当天。

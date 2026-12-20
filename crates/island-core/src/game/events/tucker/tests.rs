@@ -258,6 +258,22 @@ fn shared_specialty_checks_actual_slots_before_registering_once() -> Result<()> 
 }
 
 #[test]
+fn outing_checks_the_target_race_before_the_next_chance_to_spend() -> Result<()> {
+    let mut game = first_slot(302574)?;
+    reach(&mut game, 33, &mut StdRng::seed_from_u64(83))?;
+    game.set_fan_count(33, 100_000)?;
+    game.friend.out_state = FriendOutState::AfterUnlock;
+    let state = game.eval_state();
+    assert_eq!((state.points, state.settled, state.tickets), (480, 300, 1));
+    // T34 是目标赛，T35 才能用券。480 + 80 + 62 会提前过线，480 + 30 + 62 不会。
+    assert!(game.projected_goal_race(34)?);
+    assert_eq!(game.tucker_outing_preview()?.1, 0);
+    game.set_card_levels([40, 50, 50, 50, 50, 50])?;
+    assert_eq!(game.tucker_outing_preview()?.1, 30);
+    Ok(())
+}
+
+#[test]
 fn tucker_actual_level_controls_unlock_and_outing_at_fixed_limit_break() -> Result<()> {
     let mut game = first_slot(302574)?;
     game.use_taiwan_training()?;

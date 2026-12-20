@@ -5,7 +5,7 @@ use umasim::game::{FriendOutState, Game};
 
 use super::Board;
 use crate::data::PlanWindow;
-use crate::game::BuildPlan;
+use crate::game::{BuildPlan, TicketEffect};
 
 // 以一次普通训练约 85 Pt 为过渡带，越接近节点，已经计入的收益越多。
 fn approach(missing: u32) -> f64 {
@@ -143,15 +143,31 @@ impl Board<'_> {
         f64::from(tickets) * price * self.weights.ticket_weight
     }
 
+    // 两项共有技能 Pt +3。补券时机已知时，只计一次库存差，避免叠加普通行动的近线估值。
+    pub(super) fn outing_development(&self, gain: u16, ticket: TicketEffect) -> Result<f64> {
+        let change = match ticket {
+            TicketEffect::Wasted => return Ok(-self.stock(1)),
+            TicketEffect::Earlier => self.stock(1),
+            TicketEffect::Unchanged => 0.0,
+        };
+        let window = self.state.window.context("塔克外出追加奖励缺少建设窗口")?;
+        let (_, progress) = self.progress_gain(window, gain)?;
+        Ok(progress + change)
+    }
+
+    fn progress_gain(&self, window: PlanWindow, gain: u16) -> Result<(u32, f64)> {
+        let before = self.state.points;
+        let after = before.checked_add(u32::from(gain)).context("发展 Pt 溢出")?;
+        Ok((after, self.progress(window, after)? - self.progress(window, before)?))
+    }
+
     pub(super) fn development(&self, gain: u16, spend: bool) -> Result<f64> {
         let held = self.state.tickets;
         let after = held.checked_sub(u8::from(spend)).context("没有可用的岛训券")?;
         let Some(window) = self.state.window else {
             return Ok(self.stock(after) - self.stock(held));
         };
-        let before = self.state.points;
-        let points = before.checked_add(u32::from(gain)).context("发展 Pt 溢出")?;
-        let mut score = self.progress(window, points)? - self.progress(window, before)?;
+        let (points, mut score) = self.progress_gain(window, gain)?;
         let next = [window.half(), window.target()]
             .into_iter()
             .find(|&line| line > self.state.settled);
@@ -159,7 +175,7 @@ impl Board<'_> {
         if let Some(line) = next {
             let line = u32::from(line);
             let gap = line.saturating_sub(points);
-            let refresh = approach(gap) - approach(line.saturating_sub(before));
+            let refresh = approach(gap) - approach(line.saturating_sub(self.state.points));
             if spend {
                 score += self.stock(1) * (0.5 * refresh - (f64::from(gap) / 180.0).min(1.0));
             } else if held == 0 {

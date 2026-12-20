@@ -7,6 +7,7 @@ use umasim::game::{FriendOutState, Game, PersonType, SupportCard};
 
 use super::IslandGame;
 use crate::config::TuckerChoices;
+use crate::game::TicketEffect;
 
 #[cfg(test)]
 mod tests;
@@ -379,12 +380,18 @@ impl IslandGame {
     fn next_outing(&self, day: u8, choices: &TuckerChoices) -> Result<(usize, Outing)> {
         let slot = self.tucker_slot()?;
         ensure!(self.base.can_friend_outing(), "塔克外出未解锁或已经用完");
-        let outing = Tucker::outing(
+        let mut outing = Tucker::outing(
             day,
             self.card_effects.get(slot).context("塔克等级槽位越界")?.level,
             &self.base.friend.out_used,
             choices,
         )?;
+        // 自动外出可以等用掉手里的券再过线。已下发的独立按钮仍按实选结算。
+        if let Some(gain) = outing.development
+            && self.outing_ticket(gain)? == TicketEffect::Wasted
+        {
+            outing.development = Some(0);
+        }
         Ok((slot, outing))
     }
 

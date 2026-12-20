@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use umaai::Config;
 
 use super::IslandValue;
+use crate::game::TicketEffect;
 use crate::game::restore::{Effect, EventInput, EventOutcome, EventSource, OnlineFrame, Preview, RestoreError};
 use crate::{IslandConfig, IslandData, IslandGame};
 
@@ -36,6 +37,7 @@ pub struct EventRoot {
     buttons: Vec<u32>,
     groups: Vec<Vec<Effect>>,
     leaders: Vec<usize>,
+    tie_break: Option<usize>,
     searchable: bool,
     effects: Vec<Vec<EventOutcome>>,
     scores: Vec<f64>,
@@ -130,6 +132,15 @@ impl EventRoot {
             }
             effects.push(outcomes);
         }
+        let mut tie_break = None;
+        if let Some((take, gain)) = Effect::outing_bonus_pair(&groups, &game)? {
+            let ticket = game.outing_ticket(gain)?;
+            let skip = 1 - take;
+            let delta = value.board(&game)?.outing_development(gain, ticket)?;
+            scores[take] = super::finite(scores[skip] + delta)?;
+            high[take] = scores[take];
+            tie_break = Some(if ticket == TicketEffect::Wasted { skip } else { take });
+        }
         // 先按下界、上界依次比较。并列的顶层区间只需与其余区间比较。
         let best = (0..scores.len())
             .max_by(|&i, &j| {
@@ -140,7 +151,12 @@ impl EventRoot {
             .context("没有可用事件选项")?;
         let tied = |i: usize| scores[i] == scores[best] && high[i] == high[best];
         let ranked = !uncertain || (0..scores.len()).all(|i| tied(i) || high[i] <= scores[best]);
-        let leaders = (0..scores.len()).filter(|&i| ranked && tied(i)).collect();
+        let mut leaders: Vec<_> = (0..scores.len()).filter(|&i| ranked && tied(i)).collect();
+        if leaders.len() > 1
+            && let Some(preferred) = tie_break
+        {
+            leaders.retain(|&i| i == preferred);
+        }
         if uncertain {
             searchable = false;
             if ranked {
@@ -153,6 +169,7 @@ impl EventRoot {
             buttons: event.buttons(None).map(|(number, _)| number).collect(),
             groups,
             leaders,
+            tie_break,
             searchable,
             effects,
             scores,
@@ -179,6 +196,11 @@ impl EventRoot {
     /// 基策首选，返回零基显示位置。选项无法可靠排序时为空。
     pub fn best(&self) -> Option<usize> {
         self.leaders.first().copied()
+    }
+
+    /// 两个已核实的塔克追加奖励同分时，返回能保留补券机会的按钮位置。其他事件保留并列。
+    pub fn tie_break(&self) -> Option<usize> {
+        self.tie_break
     }
 
     /// 是否能够推演已知选项直到终局。
@@ -365,12 +387,33 @@ mod tests {
         game.friend.out_used[0] = true;
         let (first, preview) = preview_pair(&game, input.clone(), None)?;
         assert!(first.same_search(&preview));
+        // T24 本日行动已结束，本期无法再用券，放弃发展 Pt 无法保留补券机会。
+        assert_eq!(first.tie_break(), Some(0));
+        assert_eq!(preview.tie_break(), first.tie_break());
         for index in 0..2 {
             assert_eq!(first.branch(index, 17)?, preview.branch(index, 17)?);
         }
         input["choice_reward_array"][0]["gain_param_array"][0]["effect_value_0"] = json!(30);
         let changed = serde_json::from_value(input.clone())?;
-        assert!(!first.same_search(&EventRoot::for_test(game.clone(), &changed)?));
+        let adjusted = EventRoot::for_test(game.clone(), &changed)?;
+        assert!(!first.same_search(&adjusted));
+        assert_eq!(adjusted.tie_break(), Some(0));
+        assert_eq!(Effect::outing_bonus_pair(&adjusted.groups, &game)?, Some((0, 30)));
+        let received = adjusted.branch(0, 17)?.eval_state();
+        assert_eq!(received.points, game.eval_state().points + 30);
+        input["choice_numbers"] = json!([2, 1]);
+        let reversed = EventRoot::for_test(game.clone(), &serde_json::from_value(input.clone())?)?;
+        assert_eq!(reversed.tie_break(), Some(1));
+        assert_eq!(reversed.scores, [adjusted.scores[1], adjusted.scores[0]]);
+        for other in [
+            reward(2, &[(1, 30, 4)]),
+            reward(2, &[(1, 30, 3), (1, 1, 1)]),
+            reward(2, &[(1, 30, 3), (45, 30, 0)]),
+        ] {
+            input["choice_reward_array"][1] = other;
+            let conflict = EventRoot::for_test(game.clone(), &serde_json::from_value(input.clone())?)?;
+            assert_eq!(conflict.tie_break(), None);
+        }
         input["last_command_id"] = json!(701);
         assert!(EventRoot::for_test(game, &serde_json::from_value(input)?).is_err());
         Ok(())

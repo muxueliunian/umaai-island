@@ -1,9 +1,13 @@
 use super::*;
 use crate::data::Facilities;
-use crate::game::{Stage, TurnOutcome, test_game};
+use crate::game::restore::{Effect, EventInput, EventSource};
+use crate::game::{Action, IslandGame, Stage, TicketEffect, TurnOutcome, test_game};
 use crate::testing;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use umasim::game::{FriendOutState, Game};
+use umasim::search::FlatSearchGame;
+use umasim::trainer::RandomTrainer;
 
 fn fixture(period: Option<u8>, facilities: [u16; 6], budget: u32) -> ConstructionInput {
     ConstructionInput {
@@ -94,6 +98,148 @@ fn costly_first_step() -> ConstructionInput {
     input.active_plan = vec![entry(2, 10110, 10120), entry(3, 10210, 10220), entry(1, 10610, 10620)];
     input.pioneer_pt = 350;
     input
+}
+
+fn outing_near_half_line(tickets: u8) -> Result<(IslandGame, ConstructionInput)> {
+    let mut game = test_game()?;
+    game.use_taiwan_training()?;
+    game.base.turn = 16;
+    game.friend.out_state = FriendOutState::AfterUnlock;
+    let mut input = costly_first_step();
+    input.pioneer_pt = 150;
+    input.tickets = Some(tickets);
+    Ok((game, input))
+}
+
+#[test]
+fn outing_preview_and_action_preserve_the_next_ticket_refresh() -> Result<()> {
+    for (tickets, allow, gain) in [(0, true, 80), (1, true, 0), (0, false, 0)] {
+        let (mut game, input) = outing_near_half_line(tickets)?;
+        game.stage = Stage::Train;
+        game.outcome = TurnOutcome::Ready;
+        game.tucker_choices.gain_development[0] = allow;
+        let data = game.data.clone();
+        game.progress_mut()?.restore(&data, 17, &input, None)?;
+        assert_eq!(game.tucker_outing_preview()?.1, gain);
+        game.apply_root_action(&Action::TuckerOuting, &mut StdRng::seed_from_u64(13))?;
+        assert_eq!(game.eval_state().points, input.pioneer_pt + u32::from(gain));
+    }
+    Ok(())
+}
+
+#[test]
+fn outing_preserves_the_full_refresh_even_when_the_half_line_cannot_build() -> Result<()> {
+    let (mut game, mut input) = outing_near_half_line(1)?;
+    let data = game.data.clone();
+    game.base.turn = 19;
+    game.stage = Stage::End;
+    input.pioneer_pt = 450;
+    for settled in [None, Some(0), Some(200)] {
+        input.settled = settled;
+        let ambiguous = game.progress_mut()?.restore_after_action(&data, 20, &input)?;
+        assert_eq!(ambiguous, settled.is_none());
+        assert_eq!(game.outing_ticket(80)?, TicketEffect::Wasted);
+        assert_eq!(game.outing_ticket(30)?, TicketEffect::Unchanged);
+    }
+    input.tickets = Some(0);
+    game.progress_mut()?.restore_after_action(&data, 20, &input)?;
+    assert_eq!(game.outing_ticket(80)?, TicketEffect::Earlier);
+    Ok(())
+}
+
+#[test]
+fn outing_does_not_save_a_refresh_beyond_the_last_island_trainings_reach() -> Result<()> {
+    let (template, mut input) = outing_near_half_line(1)?;
+    let data = template.data.clone();
+    let mut game = IslandGame::newgame(
+        100101,
+        &[302604, 300624, 302634, 300194, 300440, 302574],
+        template.base.inherit.clone(),
+        &template.base.race_grades,
+        data.clone(),
+    )?;
+    game.use_taiwan_training()?;
+    game.base.turn = 22;
+    game.stage = Stage::End;
+    assert!(!game.projected_goal_race(23)? && !game.projected_goal_race(24)?);
+    input.facilities = [10100, 10200, 10300, 10400, 10500, 10610];
+    input.active_plan = vec![entry(1, 10610, 10620), entry(2, 10100, 10110), entry(3, 10200, 10210)];
+    input.check_points[0].result_state = 1;
+    input.settled = Some(200);
+    // T24 只剩海之家五席，没有屋外友情，最多补 77 Pt。
+    for (points, expected) in [(420, TicketEffect::Unchanged), (423, TicketEffect::Wasted)] {
+        input.pioneer_pt = points;
+        game.progress_mut()?.restore_after_action(&data, 23, &input)?;
+        assert_eq!(game.max_island_development()?, 77);
+        assert_eq!(game.outing_ticket(80)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn last_action_cannot_save_a_refresh_for_the_next_period() -> Result<()> {
+    let (mut game, mut input) = outing_near_half_line(1)?;
+    let data = game.data.clone();
+    game.base.turn = 23;
+    game.stage = Stage::End;
+    input.pioneer_pt = 420;
+    input.settled = Some(200);
+    for held in [0, 1] {
+        input.tickets = Some(held);
+        assert!(!game.progress_mut()?.restore_after_action(&data, 24, &input)?);
+        let expected = if held == 0 {
+            TicketEffect::Earlier
+        } else {
+            TicketEffect::Unchanged
+        };
+        assert_eq!(game.outing_ticket(80)?, expected);
+    }
+    // 行动本身已过线、设施还没升级，选哪边都只发一次券。
+    input.pioneer_pt = 500;
+    input.tickets = Some(0);
+    assert!(!game.progress_mut()?.restore_after_action(&data, 24, &input)?);
+    assert_eq!(game.outing_ticket(80)?, TicketEffect::Unchanged);
+    Ok(())
+}
+
+#[test]
+fn outing_buttons_settle_the_chosen_reward_before_the_next_island_training() -> Result<()> {
+    let event: EventInput = serde_json::from_value(serde_json::json!({
+        "event_id": 211075, "story_id": 400011111, "play_timing": 6, "support_card_id": 0,
+        "remaining_events": 0, "last_command_id": 390, "choice_numbers": [1, 2]
+    }))?;
+    for held in [0, 1] {
+        let (mut game, input) = outing_near_half_line(held)?;
+        game.stage = Stage::End;
+        game.outcome = TurnOutcome::Settled;
+        game.friend.out_used[0] = true;
+        let data = game.data.clone();
+        assert!(!game.progress_mut()?.restore_after_action(&data, 17, &input)?);
+        let source = EventSource {
+            story: None,
+            after_action: true,
+        };
+        let (buttons, searchable) = event.groups(&game, source, &mut Vec::new())?;
+        assert!(searchable);
+        // 前半线 200，首项费用 300。设施不变时，领取仍会用掉本次补券机会。
+        for (index, expected) in [(0, (230, 200, 1)), (1, (150, 0, held))] {
+            let mut branch = Effect::branch(&game, &buttons[index], 37)?;
+            let state = branch.eval_state();
+            assert_eq!((state.points, state.settled, state.tickets), expected);
+            assert_eq!(state.facilities, input.facilities);
+            if held == 1 {
+                let mut rng = StdRng::seed_from_u64(19);
+                assert!(branch.next());
+                branch.run_stage(&RandomTrainer, &mut rng)?;
+                assert!(branch.next());
+                branch.apply_root_action(&Action::IslandTrain, &mut rng)?;
+                assert!(branch.next());
+                branch.run_stage(&RandomTrainer, &mut rng)?;
+                assert_eq!(branch.eval_state().tickets, u8::from(index == 1));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]

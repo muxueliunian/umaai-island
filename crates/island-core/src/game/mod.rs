@@ -32,8 +32,8 @@ use umasim::game::base::{BaseGame, BasePerson, RuleStreams};
 use umasim::game::{Game, InheritInfo, Trainer};
 
 pub use action::Action;
-pub(crate) use commands::Admission;
 pub use commands::HomeCommands;
+pub(crate) use commands::{Admission, TicketEffect};
 use construction::Construction;
 pub(crate) use construction::PlanPreview;
 pub use construction::{BuildPlan, ConstructionView};

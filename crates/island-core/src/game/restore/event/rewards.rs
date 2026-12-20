@@ -182,6 +182,17 @@ impl Gain {
             && self.tips.iter().map(tip).eq(other.tips.iter().map(tip))
     }
 
+    // 只有技能 Pt +3 和可选的发展 Pt 才能单独比较补券时机。
+    fn outing_development(&self) -> Option<u16> {
+        let mut expected = Self {
+            development: self.development,
+            mask_friend_bonus: self.mask_friend_bonus,
+            ..Default::default()
+        };
+        expected.row.value.status_pt[5] = 3;
+        self.same_settlement(&expected).then_some(self.development)
+    }
+
     // 塔克本地模型和实测预览均按倍率后、封顶前的奖励核对，避免已满状态掩盖差异。
     fn matches_tucker(&self, game: &IslandGame, story: u32, number: u32) -> Result<bool> {
         let mut expected = Self {
@@ -199,10 +210,7 @@ impl Gain {
                     expected.add_tip(200382, 5)?;
                 }
             }
-            400011111 => {
-                expected.development = game.outing_bonus(number == 1)?;
-                expected.row.value.status_pt[5] = 3;
-            }
+            400011111 => return Ok(self.outing_development() == Some(game.outing_bonus(number == 1)?)),
             _ => return Ok(false),
         }
         Ok(self.same_settlement(&expected))
@@ -423,6 +431,30 @@ pub(crate) struct Effect {
 }
 
 impl Effect {
+    /// 只识别两边都已核实的塔克外出追加奖励。返回领取发展 Pt 的按钮位置及点数。
+    pub(crate) fn outing_bonus_pair(groups: &[Vec<Self>], game: &IslandGame) -> Result<Option<(usize, u16)>> {
+        let [left, right] = groups else {
+            return Ok(None);
+        };
+        let ([a], [b]) = (left.as_slice(), right.as_slice()) else {
+            return Ok(None);
+        };
+        if a.story != 400011111 || b.story != a.story {
+            return Ok(None);
+        }
+        let points = |row: &Self| -> Result<Option<u16>> {
+            match &row.reward {
+                Reward::Tucker(number, None) => Ok(Some(game.outing_bonus(*number == 1)?)),
+                Reward::Tucker(_, Some(gain)) | Reward::General(gain) => Ok(gain.outing_development()),
+            }
+        };
+        Ok(match (points(a)?, points(b)?) {
+            (Some(gain), Some(0)) if gain > 0 => Some((0, gain)),
+            (Some(0), Some(gain)) if gain > 0 => Some((1, gain)),
+            _ => None,
+        })
+    }
+
     /// 按按钮内的结果顺序比较结算效果。只有多结果会消耗抽签权重。
     pub(crate) fn same_results(left: &[Self], right: &[Self]) -> bool {
         left.len() == right.len()

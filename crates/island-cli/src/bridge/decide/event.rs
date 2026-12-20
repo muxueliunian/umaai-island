@@ -155,10 +155,15 @@ impl EventDecision {
                 }
             }
         })?;
+        let leaders = if root.tie_break().is_some() {
+            vec![pick.index]
+        } else {
+            pick.event_leaders(view.leaders)?
+        };
         let mut extra = json!({
             "decision_source": pick.source,
             "story_id": self.story_id,
-            "best_indices": pick.event_leaders(view.leaders)?,
+            "best_indices": leaders,
             "baseline_scores": view.scores,
             "diagnostics": {
                 "warnings": warnings,
@@ -254,6 +259,87 @@ mod tests {
         json!({"select_index": button, "gain_param_array": [
             {"display_id": 1, "effect_value_0": 30, "effect_value_1": pt, "effect_value_2": 0}
         ]})
+    }
+
+    fn outing_frame(points: u32, tickets: u8) -> Result<OnlineFrame> {
+        let mut frame = frame()?;
+        frame.state.turn = if points >= 400 { 11 } else { 8 };
+        frame.state.pj_total = 6;
+        frame.home_constraints.enabled_commands.clear();
+        frame.home_constraints.disabled_commands.clear();
+        let tucker = frame.tucker.as_mut().context("缺少塔克")?;
+        tucker.stage = 2;
+        tucker.outgoing_used = 1;
+        let state = &mut frame.construction;
+        state.active_plan = serde_json::from_value(json!([
+            {"priority":1, "facility_id":106, "prev_state_id":10600, "target_state_id":10610},
+            {"priority":2, "facility_id":101, "prev_state_id":10100, "target_state_id":10110},
+            {"priority":3, "facility_id":102, "prev_state_id":10200, "target_state_id":10210}
+        ]))?;
+        state.facilities[5] = 10610;
+        if points >= 400 {
+            state.facilities[..2].copy_from_slice(&[10110, 10210]);
+        }
+        state.settled = None;
+        state.pioneer_pt = points;
+        state.tickets = Some(tickets);
+        Ok(frame)
+    }
+
+    fn outing_event(preview: bool) -> Result<PioneerEvent> {
+        let mut take = points(1, 3);
+        let gains = take["gain_param_array"].as_array_mut().context("缺少奖励列表")?;
+        gains.push(json!({
+            "display_id": 45, "effect_value_0": 80, "effect_value_1": 0, "effect_value_2": 0
+        }));
+        let rewards = preview.then(|| json!([take, points(2, 3)]));
+        Ok(PioneerEvent {
+            input: serde_json::from_value(json!({
+                "event_id": 211075, "story_id": 400011111, "play_timing": 6, "support_card_id": 0,
+                "last_command_id": 390, "remaining_events": 0, "choice_numbers": [2, 1], "choice_reward_array": rewards
+            }))?,
+            story: None,
+            after_action: true,
+        })
+    }
+
+    #[test]
+    fn outing_baseline_distinguishes_early_tickets_from_wasted_refreshes() -> Result<()> {
+        let engine = Engine::online(&testing::data_dir(), None, Some(0))?;
+        for (progress, tickets, choice) in [(320, 0, 1), (320, 1, 2), (319, 1, 1), (648, 1, 1)] {
+            let frame = outing_frame(progress, tickets)?;
+            for preview in [false, true] {
+                let (output, _) =
+                    decide_event(&engine, &frame, &outing_event(preview)?).map_err(|e| anyhow::anyhow!(e.message))?;
+                let extra = &output.payload["scenario_extra"];
+                assert_eq!(extra["choice_number"], choice, "{progress} Pt / {tickets} 券");
+                assert_eq!(extra["best_indices"], json!([2 - choice]));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn outing_with_identical_rollouts_picks_the_bonus_even_when_buttons_are_reversed() -> Result<()> {
+        let engine = Engine::online(&testing::data_dir(), Some(7), Some(4))?;
+        let frame = outing_frame(648, 1)?;
+        let mut recent = RecentDecision::default();
+        for preview in [false, true] {
+            let event = outing_event(preview)?;
+            let (output, _) = engine
+                .event_decision(&frame, Ok(&event), Online::new(7, &mut recent, &mut |_| Ok(())))
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            let row = output.payload;
+            let extra = &row["scenario_extra"];
+            assert_eq!(extra["decision_source"], "search");
+            assert_eq!(row["candidate_scores"][0], row["candidate_scores"][1]);
+            assert_eq!(row["action_index"], 1);
+            assert_eq!(extra["choice_number"], 1);
+            assert_eq!(extra["best_indices"], json!([1]));
+            assert_eq!(extra["diagnostics"]["search_reused"] == true, preview);
+        }
+        assert_eq!(recent.search_count(), 1);
+        Ok(())
     }
 
     #[test]

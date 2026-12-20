@@ -33,9 +33,9 @@
 
 ## 2G-2 默认权重与当前快照
 
-2026-12-20 本机合入 [`gen30_c3` 的九项权重](phase2g/winner.toml)，搜索预算仍为 32，D-ARC 默认关闭。Colab v6e-1 的 44 核 CPU 于 2026-12-19（UTC）完成云端评测。候选选择、加赛与终评见 [2G-2 汇总](phase2g/summary.md)。
+2026-12-20 本机合入 [`gen30_c3` 的九项权重](phase2g/winner.toml)，当时的搜索预算为 32，D-ARC 默认关闭。Colab v6e-1 的 44 核 CPU 于 2026-12-19（UTC）完成云端评测。候选选择、加赛与终评见 [2G-2 汇总](phase2g/summary.md)。
 
-[Release 回归](../crates/island-tools/tests/baselines.rs)使用[基策 1–100](baselines/island-s1-100.json)和[搜索 N=32、关闭 D-ARC、1–20](baselines/search-n32-no-darc-s1-20.json)两份快照。其余历史记录保留原配置。复跑命令见[复跑与配对](#复跑与配对)。
+[Release 回归](../crates/island-tools/tests/baselines.rs)使用[基策 1–100](baselines/island-s1-100.json)和[搜索 N=32、关闭 D-ARC、1–20](baselines/search-n32-no-darc-s1-20.json)两份快照。默认精搜预算提高到 1024 后，复跑仍以 `settings.search_n` 核对实际预算，基策为 0，搜索显式指定 32。原始归档保持不变。复跑命令见[复跑与配对](#复跑与配对)。
 
 本机日服复跑共 480 局。下表按相同档位和种子计算新权重减 2E-1 冻结版（`ec60fad`）的官方分差，基策每档 100 对，搜索每档 20 对。四档等权行先在每个种子内取平均，再计算均差和配对标准误（SE）。两版均无生涯失败。这些种子用于回归，封存终评另计。
 

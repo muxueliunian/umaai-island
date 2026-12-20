@@ -61,9 +61,9 @@ search  → trainer, value, game
 - [训练计算](crates/island-core/src/game/training/mod.rs)在游戏层生成内部结果 `Training`。成功分支记录五维原值与技能 Pt 增量、体力变化和发展 Pt，失败分支记录失败率与失败时的体力变化。[估值](crates/island-core/src/value/mod.rs)按概率加权，行动结算只应用实际分支。公开的 `IslandGame::training_preview` 先检查准入，再从同一计算结果换算上下层展示值并收集灵感槽位。
 - `IslandValue` 以评分为单位估计局面、动作和事件选项。结合五维边际、技能 Pt、灵感、体力、干劲、牵绊、失败风险、设施、发展 Pt 和岛训券。非递归的 `IslandTrainer` 比较合法候选，平分保留原顺序。T65–72 的库存估值与基策共用截至 T72 的后续非目标赛日数。若余券超过该天数且能用券，基策直接选岛训练。
 - 主局在 `Plan` 按前半与满额节点的两组六项设施状态生成等价代表，保留路线差异。只对推演分支在 `fork_for_rollout` 时开启 `rollout_fast_plan`，后续规划由 `BuildPlan::greedy` 直接构造一份代表，不走 DFS。[规划偏好](crates/island-core/src/config/policy.rs)由五维权重、卡组各擅长人数、熟练路线权重和海之家升级倍率构成，供游戏层和估值层共用。灵感权重只用于训练、事件和局面的灵感折算。贪心在六槽内按设施增益除以（100 + 升级费用）选取可负担的边，最后还原两节点的等价代表。根动作与主局都调用 `apply_decision`。
-- `IslandSearchTrainer` 在整局的多候选行动和规划点执行并行、严格的 RACE，单候选直取，事件交给基策。仅当规划候选超过 K 时，先按估值保留至多 2K，再用小预算 RACE 按均值保留 K 个，恢复原序后精搜并映射回原下标。[默认配置](data/island_config.toml)取 K=24，粗筛预算 16，精搜预算 32。CLI 预算为零时直接跑基策。
+- `IslandSearchTrainer` 在整局的多候选行动和规划点执行并行、严格的 RACE，单候选直取，事件交给基策。仅当规划候选超过 K 时，先按估值保留至多 2K，再用小预算 RACE 按均值保留 K 个，恢复原序后精搜并映射回原下标。[默认配置](data/island_config.toml)取 K=24，每个候选粗筛预算 16 次、精搜预算 1024 次。CLI 预算为零时直接跑基策。
 - 末期用券与 D-ARC 门控均调用 `game.projected_goal_race`，以从 1 开始的游戏回合查询当前日至 T78 的目标赛和 URA。条件目标默认取同序号最早未跳过的日期，完成后不重复。
-- 无人岛搜索读取 `island_config.toml`，`ai_config.toml` 的通用搜索默认值同步为 32 和 1.0。D-ARC 默认关闭，CLI 的 `--darc` 和 `--no-darc` 互斥。显式启用后仅在精搜参与风险重排，`Stage::Plan` 风险预算固定为零，仍保留多候选决策的独立复评。引擎首轮采样后，用本局 `umasim::luck::LuckTracker` 的副本和本轮观测计算风险上下文，冻结到 `RacePrimed::finish`，首轮波动优先取精搜子集中基策所选动作的官方评分标准差，终轮取中选动作。
+- 无人岛搜索读取 `island_config.toml`。`ai_config.toml` 的通用搜索预算与剧本默认值保持一致，技能 Pt 偏好默认为 1.0。D-ARC 默认关闭，CLI 的 `--darc` 和 `--no-darc` 互斥。显式启用后仅在精搜参与风险重排，`Stage::Plan` 风险预算固定为零，仍保留多候选决策的独立复评。引擎首轮采样后，用本局 `umasim::luck::LuckTracker` 的副本和本轮观测计算风险上下文，冻结到 `RacePrimed::finish`，首轮波动优先取精搜子集中基策所选动作的官方评分标准差，终轮取中选动作。
 - 开启 D-ARC 的多候选决策在精搜后只复评中选动作。将下标映射回原动作表，从精搜后决策流的副本按回合及原下标加盐派生独立流，均匀采样 `min(256, search_n)` 次。官方均分交给引擎的 `unbiased_actual_official_score`，成功后提交一次历史。复评不改变本次裁决、主局或主决策流。粗筛、关闭 D-ARC 和强制单候选均跳过复评。门控和局限见[近似清单](docs/stubs.md)。
 - `FlatSearchGame` 完整实现在 `search/game.rs`。推演到终局，`max_depth = 0`。生涯失败的搜索分固定为 −50,000，正常局仅对已折算的 Pt 分量乘一次 `search.pt_favor_rate`，省略时继承 `trainer.pt_favor_rate`，默认 1.0。`IslandTerminal` 独立记录五维原值、`total_pt()`、失败标志和官方评分。CLI 的技能 Pt 列显示 `skill_pt`。
 

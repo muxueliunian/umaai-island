@@ -27,7 +27,9 @@
 | `island-ai.exe`、`bin/island.exe` | 本地启动器和决策程序 |
 | `island-data/` | 无人岛仓 `data/` 的内容，含 `island_config.toml` 和 `ai_config.toml` |
 
-原有骏大祭使用的 `data/` 与无人岛分开。小黑板不依赖 `umaapi` 服务或额外运行的 `island-bridge.exe`。默认搜索预算在 `island-data/island_config.toml` 的 `[search]` 段。
+原有骏大祭使用的 `data/` 与无人岛分开。小黑板不依赖 `umaapi` 服务或额外运行的 `island-bridge.exe`。
+
+`island-data/island_config.toml` 的 `[search]` 段默认设置 `search_n = 1024`，每个候选最多精搜 1024 次。RACE 可能提前结束，面板显示首选的实际采样次数。修改后只需重启 `island-ai.exe`。可用 `--search-n 32` 临时复现旧预算。
 
 本次验证使用 URA SDK 2026.12.4、发送插件 2026.12.20.1 和 [UmaSimData 发布的 EventLoggerPlugin](https://github.com/umaai-project/UmaSimData/tree/master/ura_plugins/Plugins) 2026.11.20。旧事件记录插件有同版本号的另一份构建，缺少 `CurrentRun`、`LastRun`。建议同时部署验证过的两个插件包。
 

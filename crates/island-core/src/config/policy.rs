@@ -176,7 +176,7 @@ pub struct IslandSearchConfig {
 impl Default for IslandSearchConfig {
     fn default() -> Self {
         Self {
-            search_n: 32,
+            search_n: 1024,
             pt_favor_rate: None,
             plan_coarse_n: 16,
             plan_coarse_keep: 24,

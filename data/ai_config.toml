@@ -53,7 +53,7 @@ race_grades = "standard"
 scheme = { kind = "race" }
 
 # 与无人岛默认预算对齐。调整无人岛搜索请覆盖 island_config.toml 的 [search]。
-search_n = 32
+search_n = 1024
 
 # 最大搜索深度（0 = 搜到终局；> 0 需剧本提供 leaf 估值器）
 max_depth = 0

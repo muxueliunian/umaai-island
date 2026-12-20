@@ -6,7 +6,7 @@ use std::fs;
 use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
-use island_core::testing;
+use island_core::{IslandConfig, testing};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -41,6 +41,15 @@ fn replay(archive: &str, runs: usize, settings: &[&str]) -> Result<()> {
     let root = testing::repo_root();
     let path = root.join("benchmark/baselines").join(archive);
     let mut expected = read_report(&fs::read(path)?)?;
+    // 两份归档记录的是旧版配置全文。仅更新预期原文中的默认值，实际预算仍按顶层 0 / 32 核对。
+    if let Some(Value::String(config)) = expected.settings.get_mut("island_config") {
+        let budget = IslandConfig::default().search.search_n;
+        *config = config.replacen(
+            "\n[search]\nsearch_n = 32 ",
+            &format!("\n[search]\nsearch_n = {budget} "),
+            1,
+        );
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_island-tools"))
         .current_dir(root)
         .args(["bench", "--profile", "all", "--seed", "1", "--runs", &runs.to_string()])

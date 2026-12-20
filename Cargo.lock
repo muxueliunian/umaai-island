@@ -474,6 +474,7 @@ dependencies = [
  "anyhow",
  "island-core",
  "rand",
+ "serde",
  "serde_json",
  "umaai",
  "umaai-core",

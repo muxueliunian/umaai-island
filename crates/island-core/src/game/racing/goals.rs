@@ -108,26 +108,31 @@ pub(super) fn fan_requirement(
     if today > 72 {
         return Ok(0);
     }
-    let career = route(taiwan, uma, today)?;
-    let next = career
-        .targets
-        .range(today..=72)
-        .find(|(_, targets)| targets.iter().any(|t| t.determine_race == 0));
-    let end = next.map_or(72, |(&day, _)| day);
-    let mut required = 0;
-    for (_, deadline) in career.deadlines.range(today..=end) {
-        if let Deadline::Fans(count) = *deadline {
-            required = required.max(count);
+    route(taiwan, uma, today)?.fan_requirement(today, program_minimum)
+}
+
+impl Route {
+    fn fan_requirement(&self, today: u8, program_minimum: impl Fn(u32) -> Result<u32>) -> Result<u32> {
+        let next = self
+            .targets
+            .range(today..=72)
+            .find(|(_, targets)| targets.iter().any(|t| t.determine_race == 0));
+        let end = next.map_or(72, |(&day, _)| day);
+        let mut required = 0;
+        for (_, deadline) in self.deadlines.range(today..=end) {
+            if let Deadline::Fans(count) = *deadline {
+                required = required.max(count);
+            }
         }
-    }
-    if let Some((_, targets)) = next {
-        let mut minimum = u32::MAX;
-        for target in targets.iter().filter(|t| t.determine_race == 0) {
-            minimum = minimum.min(program_minimum(target.program)?);
+        if let Some((_, targets)) = next {
+            let mut minimum = u32::MAX;
+            for target in targets.iter().filter(|t| t.determine_race == 0) {
+                minimum = minimum.min(program_minimum(target.program)?);
+            }
+            required = required.max(minimum);
         }
-        required = required.max(minimum);
+        Ok(required)
     }
-    Ok(required)
 }
 
 #[cfg(test)]

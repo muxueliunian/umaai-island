@@ -1,21 +1,18 @@
-//! 无人岛手动与自动跑局。在线示例只处理当前帧。
+//! 无人岛手动与自动跑局。在线模式读取 URA 小黑板。
 
 mod manual;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use island_core::{IslandConfig, IslandData, IslandGame, IslandSearchTrainer, IslandTrainer, build_game};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use umaai::Config;
-use umaai::protocol::{BaseParams, FrameKind, FrameSource, connected_payload, error_payload, plugin_dir};
 use umaai::runner::Runner;
 use umaai_cli::frontend::{PrintFrontend, PrintOptions, Verbosity};
-use umaai_cli::logging::init_logger;
 use umaai_cli::render::term;
 use umaai_core::Data;
 use umasim::game::Game;
@@ -34,7 +31,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// 参数分派：版本 / 在线示例 / 跑局
+/// 参数分派：版本 / 小黑板 / 跑局
 fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let command = args.next();
@@ -43,7 +40,7 @@ fn run() -> Result<()> {
             println!("island manual                       手动选择计划、行动和事件选项");
             println!("island [island|random] [--seed N]   启发式或随机跑局");
             println!("island search [--seed N] [--search-n N] [--darc|--no-darc]   全程 RACE 搜索，零预算使用启发式");
-            println!("island online --root <目录>         测试通用帧接入");
+            println!("island online [--root <目录>]       台服小黑板监听或回放，使用 online --help 查看参数");
             println!("island --version                    查看版本");
             Ok(())
         }
@@ -51,73 +48,9 @@ fn run() -> Result<()> {
             println!("island {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some("online") => run_online(args.collect()),
+        Some("online") => island_cli::run_online(args),
         other => run_game(other.unwrap_or("island"), args),
     }
-}
-
-// 真机超时只代表本次没有新帧，回放的空帧表示文件已读完。
-fn poll_frame<T>(live: bool, mut read: impl FnMut() -> Result<Option<T>>) -> Result<Option<T>> {
-    loop {
-        let frame = read()?;
-        if frame.is_some() || !live {
-            return Ok(frame);
-        }
-    }
-}
-
-/// 在线示例：真机目录监听或回放目录，逐帧输出 `protocol::output` JSON 行
-fn run_online(args: Vec<String>) -> Result<()> {
-    let mut root: Option<PathBuf> = None;
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        match arg.as_str() {
-            "--root" => {
-                let value = iter.next().ok_or_else(|| anyhow!("--root 需要一个目录"))?;
-                root = Some(PathBuf::from(value));
-            }
-            other => return Err(anyhow!("未知参数 {other}（online 只支持 --root <目录>）")),
-        }
-    }
-    let root = root.unwrap_or_else(|| PathBuf::from("."));
-    init_logger("warn")?;
-    // 帧还原要读引擎静态表与剧本资产：与跑局同一数据根初始化（同根幂等）
-    Data::init(DATA_ROOT)?;
-    let cfg = Config::load_with_overlay_file(DATA_ROOT, ".").context("载入配置失败")?;
-    let race_grades = cfg.race_grades()?.to_vec();
-    let data = Arc::new(IslandData::load(DATA_ROOT).context("载入剧本数据失败")?);
-    let island_cfg = IslandConfig::load_with_overlay_file(DATA_ROOT, ".").context("载入剧本配置失败")?;
-    let scenario_id = data.scenario_id;
-    let params = BaseParams {
-        extra_count: cfg.inherit().extra_count,
-        race_grades: &race_grades,
-        friend_chara_id: 9049,
-        friend_first_event: 809049001,
-    };
-    let live = plugin_dir(&root).is_dir();
-    let mut source = if live {
-        FrameSource::open_live(&root)?
-    } else {
-        FrameSource::open_replay(&root)?
-    };
-    println!("{}", connected_payload(island_ai::SCENARIO_KEY));
-    while let Some(frame) = poll_frame(live, || source.next_frame(Duration::from_millis(50)))? {
-        // 单帧失败不终止循环：输出错误行，宿主决定是否继续（协议口径）
-        let payload = match frame.kind {
-            FrameKind::ThisTurn => {
-                match island_ai::decide_frame(&frame.contents, &params, &island_cfg, data.clone(), 0) {
-                    Ok(value) => value,
-                    Err(err) => error_payload(island_ai::SCENARIO_KEY, &format!("{err:#}")),
-                }
-            }
-            FrameKind::FinalScore => match island_ai::final_example(&frame.contents, scenario_id) {
-                Ok(value) => value,
-                Err(err) => error_payload(island_ai::SCENARIO_KEY, &format!("{err:#}")),
-            },
-        };
-        println!("{payload}");
-    }
-    Ok(())
 }
 
 #[derive(Default)]
@@ -248,16 +181,6 @@ mod tests {
         }
         for invalid in [["--seed", "-1"], ["--search-n", "x"]] {
             assert!(RunOptions::parse("search", invalid.into_iter().map(String::from)).is_err());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn only_live_sources_retry_empty_polls() -> Result<()> {
-        for live in [true, false] {
-            let mut frames = [None, Some(7)].into_iter();
-            let frame = poll_frame(live, || frames.next().context("读取次数超出预期"))?;
-            assert_eq!(frame, live.then_some(7));
         }
         Ok(())
     }

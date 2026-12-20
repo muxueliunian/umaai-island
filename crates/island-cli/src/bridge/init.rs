@@ -24,7 +24,7 @@ pub(super) struct Init {
     threads: Option<usize>,
 }
 
-pub(super) struct Engine {
+pub(crate) struct Engine {
     pub(super) data: Arc<IslandData>,
     pub(super) base: Config,
     pub(super) config: IslandConfig,
@@ -58,17 +58,8 @@ impl Engine {
             }
         };
         let root = root.canonicalize()?;
-        let data = Arc::new(IslandData::load(&root)?);
-        let base = Config::load_from_data_root(&root, None)?;
-        let config = IslandConfig::load(root.join("island_config.toml"), None)?;
         let digest = asset_digest(&root)?;
-        let mut pool = ThreadPoolBuilder::new();
-        if let Some(threads) = init.threads {
-            pool = pool.num_threads(threads);
-        }
-        let pool = pool.build()?;
-        // 全局数据只在其他可失败的初始化工作完成后安装。
-        Data::init(&root)?;
+        let engine = Self::from_root(&root, init.threads)?;
         let response = json!({
             "protocol_version": 1, "region": "tw", "scenario_id": SCENARIO_ID,
             "engine_version": env!("CARGO_PKG_VERSION"), "data_digest": digest,
@@ -77,7 +68,33 @@ impl Engine {
                 "panel_verify": true, "plan_stage": true
             }
         });
-        Ok((Self { data, base, config, pool }, response))
+        Ok((engine, response))
+    }
+
+    pub(crate) fn online(root: &Path, seed: Option<u64>, search_n: Option<usize>) -> Result<Self> {
+        let mut engine = Self::from_root(&root.canonicalize()?, None)?;
+        if let Some(n) = search_n {
+            ensure!(n <= 4096, "搜索预算不能超过 4096");
+            engine.config.search.search_n = n;
+        }
+        if let Some(seed) = seed {
+            engine.base.sim.seed = seed;
+        }
+        Ok(engine)
+    }
+
+    fn from_root(root: &Path, threads: Option<usize>) -> Result<Self> {
+        let data = Arc::new(IslandData::load(root)?);
+        let base = Config::load_from_data_root(root, None)?;
+        let config = IslandConfig::load(root.join("island_config.toml"), None)?;
+        let mut pool = ThreadPoolBuilder::new();
+        if let Some(threads) = threads {
+            pool = pool.num_threads(threads);
+        }
+        let pool = pool.build()?;
+        // 全局数据只在其他可失败的初始化工作完成后安装。
+        Data::init(root)?;
+        Ok(Self { data, base, config, pool })
     }
 }
 

@@ -13,7 +13,7 @@ island-sim ──┬── island-core
              └── umaai / umasim / umaai-core
 island-tools ┬── island-core
              └── umaai / umasim / umaai-core
-island-launcher  版本查询，尚未配置发布渠道
+island-launcher ── 子进程 → island online
 ```
 
 [工作区清单](Cargo.toml) 声明六个包。`island-ai` 与 `island-sim` 互不依赖，均不依赖终端。发布启动器独立，接入发布渠道时优先复用引擎 `umaai-launcher`。当前不引入更新库和虚构的分发地址。
@@ -35,11 +35,11 @@ island-launcher  版本查询，尚未配置发布渠道
 | 赛事和指令 | [赛历](crates/island-core/src/game/racing/calendar.rs)、[目标](crates/island-core/src/game/racing/goals.rs)、[报名与限期](crates/island-core/src/game/racing/mod.rs)、[行动准入](crates/island-core/src/game/commands.rs)、[赛果](crates/island-core/src/game/events/race.rs) |
 | Game 与 TrainingValueSource 契约 | [traits.rs](crates/island-core/src/game/traits.rs) |
 | 台服在线还原与面板双检 | [完整局面](crates/island-core/src/game/restore/online.rs)、[训练校验](crates/island-core/src/game/restore/panels.rs)、[建设](crates/island-core/src/game/construction/restore.rs)、[赛历](crates/island-core/src/game/racing/online.rs) |
-| 常驻进程与决策响应 | [island-bridge](crates/island-cli/src/bridge/main.rs)、[决策](crates/island-cli/src/bridge/decide.rs)、[进程边界](docs/adr/已采纳/0005-已采纳-台服在线决策采用独立常驻进程.md) |
-| 通用帧示例 | [通用帧](crates/island-core/src/game/restore/mod.rs)、[island-ai](crates/island-ai/src/lib.rs) |
+| 常驻进程与决策响应 | [island-bridge](crates/island-cli/src/bridge/main.rs)、[共用决策](crates/island-cli/src/bridge/decide.rs)、[进程边界](docs/adr/已采纳/0005-已采纳-台服在线决策采用独立常驻进程.md) |
+| URA 小黑板 | [本地启动器](crates/island-launcher/src/main.rs)、[在线入口](crates/island-cli/src/online.rs)、[插件帧适配](crates/island-ai/src/pioneer.rs)、[职责划分](docs/adr/已采纳/0006-已采纳-小黑板与桥接进程共用单次决策.md) |
 | 只读估值和基策 | [value](crates/island-core/src/value/mod.rs)、[资源](crates/island-core/src/value/resources.rs)、[事件](crates/island-core/src/value/events.rs)、[trainer.rs](crates/island-core/src/trainer.rs) |
 | RACE、终局统计、搜索契约与 D-ARC | [search.rs](crates/island-core/src/search.rs)、[search/game.rs](crates/island-core/src/search/game.rs)、[search/luck.rs](crates/island-core/src/search/luck.rs) |
-| 终端、人工核对 | [main.rs](crates/island-cli/src/main.rs)、[manual.rs](crates/island-cli/src/manual.rs) |
+| 终端、人工核对 | [main.rs](crates/island-cli/src/main.rs)、[manual.rs](crates/island-cli/src/manual.rs)、[在线回合面板](crates/island-cli/src/online/board.rs)、[搜索结果与终端输出](crates/island-cli/src/online/display.rs) |
 | 整局集成测试 | [默认、无塔克、指定和轮换卡组](crates/island-core/tests/forward.rs) |
 | 多卡组基准和配对 | [bench](crates/island-tools/src/bench.rs)、[统计](crates/island-tools/src/report.rs)、[归档规则](benchmark/README.md) |
 | [性能剖面](docs/perf_profiling.md) | [固定根](crates/island-tools/src/profile/mod.rs)、[阶段计时](crates/island-tools/src/profile/stages.rs)、[根搜索](crates/island-tools/src/profile/root.rs)、[搜索观测](crates/island-core/src/search/observation.rs)、[分配计数](crates/island-tools/src/profile/allocs.rs) |
@@ -86,7 +86,7 @@ search  → trainer, value, game
 
 - `Train` 是行动决策点，也承载 URA 比赛。普通行动结束时的节点由 `End` 结算。经典年合宿的节点延至 T41 的 `Begin`。T65 赠券、T73 清券也在 `Begin`。
 - `CheckPoint` 提交评价并切换预算，`Review` 发放回复、奖励与灵感。第 2、4 期大好评提升普通训练等级并加入额外 PJ。T74、76、78 只允许 URA。
-- 续跑须使用完整局面。只读快照不保存累计费用或待发奖励。`island online` 的通用帧缺少建设状态，不能据此续跑。`island-bridge` 从台服完整输入还原行动或规划决策点，推演时不补发历史奖励。
+- 续跑须使用完整局面。只读快照不保存累计费用或待发奖励。`island online` 从插件的 `pioneer` 段读取局内事实，`island-bridge` 从宿主请求读取。两者均从当前行动或规划决策点推演，不补发历史奖励。仅有通用帧时无法提供实战建议。
 
 ## 决策与事件顺序
 

@@ -6,24 +6,25 @@
 
 ## 本地运行
 
-台服 2.18.6 的交互式育成使用 [island-bridge v1](docs/umaapi-bridge.md)。在仓根执行 `cargo build --release --offline --locked -p island-cli --bin island-bridge`，由宿主无参启动 `target/release/island-bridge.exe`，通过标准输入输出交换 JSON Lines。支持回合行动与建设规划。
+**台服小黑板**。在同一安装目录打开 URA 和 `island-ai.exe`，从开局开始接收数据。终端会在行动前和建设规划时显示建议。安装、读档和局包回放见[小黑板使用说明](docs/ura.md)。
+
+`umaapi` 使用独立的 [island-bridge v1](docs/umaapi-bridge.md)。由宿主无参启动 `target/release/island-bridge.exe`，通过标准输入输出交换 JSON Lines。两个入口共用台服局面还原、面板校验和搜索。
 
 在仓根使用 PowerShell 7。首次从已有提交的仓库检出后，先运行 `git submodule update --init --recursive`。Rust 版本和组件由 [rust-toolchain.toml](rust-toolchain.toml) 指定。以下命令使用本机已有的依赖缓存。
 
 ```powershell
 cargo test --workspace --offline --locked --release
-cargo build --release --offline --locked -p island-cli --bin island
+cargo build --release --offline --locked -p island-cli -p island-launcher
 ./target/release/island.exe island
 ./target/release/island.exe random
 ./target/release/island.exe search --seed 7
 ./target/release/island.exe manual
-./target/release/island.exe online --root tests/fixtures/replay
 cargo run --release --offline --locked -p island-sim --bin compare-plans -- --seed 42 --runs 5
 ```
 
 - `island` 使用启发式基策，`random` 随机选择，`search` 全程使用 RACE。三者的 `--seed` 同时初始化规则流和决策流。`search --search-n 32` 指定搜索预算，`--search-n 0` 使用基策，风险重排默认关闭，`--darc` 开启，`--no-darc` 显式关闭。`manual` 在决策点交互，无需逐行录入事件。
 - `compare-plans` 用共同随机数比较三份二期建设计划，统计 T24 的建设结果，续跑到 T78 输出终局。
-- `online` 在指定根目录（默认当前目录）检测插件目录。有插件目录时实时监听，50 ms 超时后继续等待。否则读取文件流，读尽即退出。通用帧缺少完整建设状态，无法据此提供实战建议。本次未修改插件。
+- `online --root <目录>` 可监听便携版 URA，也可回放解压出的无人岛局包。仅有 `baseGame` 的旧通用帧缺少建设和历史数据。
 
 ## 开发入口
 

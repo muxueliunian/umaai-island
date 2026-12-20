@@ -164,7 +164,39 @@ impl Races {
             .count()
     }
 
-    fn check_deadline(&mut self, day: u8, base: &BaseGame, goal: Deadline, fans: Option<u32>) -> Result<()> {
+    // 在同一份历史上计算当天必须保留的比赛等级和限期实际完成场数。
+    fn required_grade(&self, day: u8, taiwan: bool, base: &BaseGame) -> Result<Option<u16>> {
+        let Some(span) = base.uma.find_free_race(base.turn) else {
+            return Ok(None);
+        };
+        let deadline = u8::try_from(span.end_turn + 1)?;
+        let Some(Deadline::Races { grade, max_rank, count }) = goals::deadline(taiwan, base.uma.uma_id, deadline)?
+        else {
+            return Ok(None);
+        };
+        let completed = self.counted(span.start_turn, span.end_turn, grade, max_rank);
+        let needed = usize::from(count).saturating_sub(completed);
+        if needed == 0 || !span.mask.contains_turn(base.turn) {
+            return Ok(None);
+        }
+        let mut available = 0;
+        for later in day + 1..=deadline {
+            if !span.mask.contains_turn(i32::from(later) - 1) {
+                continue;
+            }
+            // 未揭示的条件目标不视为已占用，也不向后读取比赛结果。
+            let targets = goals::targets(taiwan, base.uma.uma_id, later)?;
+            if targets.is_empty() || targets.iter().any(|t| t.determine_race != 0) {
+                available += 1;
+            }
+        }
+        Ok((needed > available).then_some(grade))
+    }
+
+    fn check_deadline(&mut self, day: u8, taiwan: bool, base: &BaseGame, fans: Option<u32>) -> Result<()> {
+        let Some(goal) = goals::deadline(taiwan, base.uma.uma_id, day)? else {
+            return Ok(());
+        };
         let failure = match goal {
             Deadline::Fans(required) => fans.is_some_and(|n| n < required).then_some(CareerFailure::Fans),
             Deadline::Races { grade, max_rank, count } => {
@@ -428,10 +460,6 @@ impl IslandGame {
         Ok(true)
     }
 
-    fn deadline(&self, day: u8) -> Result<Option<Deadline>> {
-        goals::deadline(self.taiwan_training, self.base.uma.uma_id, day)
-    }
-
     /// 至下一场固定目标赛的粉丝缺口，兼顾沿途限期。同日多场取最低门槛，未知粉丝不计缺口。
     pub(crate) fn fan_shortfall(&self) -> Result<u32> {
         let Some(fans) = self.fans else {
@@ -494,30 +522,7 @@ impl IslandGame {
     }
 
     fn required_grade(&self, day: u8) -> Result<Option<u16>> {
-        let Some(span) = self.base.uma.find_free_race(self.base.turn) else {
-            return Ok(None);
-        };
-        let deadline = u8::try_from(span.end_turn + 1)?;
-        let Some(Deadline::Races { grade, max_rank, count }) = self.deadline(deadline)? else {
-            return Ok(None);
-        };
-        let completed = self.races.counted(span.start_turn, span.end_turn, grade, max_rank);
-        let needed = usize::from(count).saturating_sub(completed);
-        if needed == 0 || !span.mask.contains_turn(self.base.turn) {
-            return Ok(None);
-        }
-        let mut available = 0;
-        for later in day + 1..=deadline {
-            if !span.mask.contains_turn(i32::from(later) - 1) {
-                continue;
-            }
-            // 未揭示的条件目标不视为已占用，也不向后读取比赛结果。
-            let targets = self.race_targets(later)?;
-            if targets.is_empty() || targets.iter().any(|t| t.determine_race != 0) {
-                available += 1;
-            }
-        }
-        Ok((needed > available).then_some(grade))
+        self.races.required_grade(day, self.taiwan_training, &self.base)
     }
 
     pub(super) fn race_schedule(&self, day: u8) -> Result<Schedule> {
@@ -684,9 +689,7 @@ impl IslandGame {
     }
 
     pub(super) fn check_race_deadline(&mut self, day: u8) -> Result<()> {
-        if let Some(deadline) = self.deadline(day)? {
-            self.races.check_deadline(day, &self.base, deadline, self.fans)?;
-        }
-        Ok(())
+        self.races
+            .check_deadline(day, self.taiwan_training, &self.base, self.fans)
     }
 }

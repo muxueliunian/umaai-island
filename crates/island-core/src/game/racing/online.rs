@@ -74,10 +74,71 @@ struct Route {
 static ROUTES: LazyLock<serde_json::Result<BTreeMap<u32, Route>>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../../../data/tw_routes.json")));
 
-impl HomeInput {
-    fn check_route(&self, uma: u32, day: u8, warnings: &mut Vec<String>) -> Result<()> {
+impl Route {
+    fn for_uma(uma: u32) -> Result<Option<&'static Self>> {
         let chara = goals::taiwan_chara(uma)?;
         let routes = ROUTES.as_ref().map_err(|err| anyhow!("解析台服路线表失败：{err}"))?;
+        Ok(routes.get(&chara))
+    }
+
+    // 只读取服务端实际保留的路线分支，不能按日期猜测同日的多个目标。
+    fn active_goal(&self, day: u8, rows: &[u32]) -> Result<Option<GoalInput>> {
+        let mut active = self
+            .goals
+            .iter()
+            .filter(|goal| goal.turn == day && rows.contains(&goal.route_race_id))
+            .copied();
+        let goal = active.next();
+        ensure!(active.next().is_none(), "T{day} 多个目标行同时生效");
+        Ok(goal)
+    }
+
+    fn validate(&self, uma: u32, input: &HomeInput, warnings: &mut Vec<String>) -> Result<()> {
+        if let Some(id) = input.route_id {
+            ensure!(id == self.id, "衣装 {uma} 的 route_id 应为 {}，收到 {id}", self.id);
+        } else {
+            warnings.push(format!("缺少 route_id，按衣装 {uma} 采用台服路线 {}", self.id));
+        }
+        if let Some(goal) = input.goal_due {
+            let row = GoalInput { program_id: None, ..goal };
+            ensure!(
+                self.goals.contains(&row),
+                "T{} goal_due 与台服路线目标行不符",
+                goal.turn
+            );
+        }
+        Ok(())
+    }
+}
+
+impl HomeInput {
+    /// 按台服生效的路线行和当日报名清单登记目标。URA 比赛组须对应唯一可报节目。
+    /// 仅用于行动前主页，建设规划不登记当日比赛。
+    pub fn set_entries(&mut self, uma: u32, day: u8, rows: &[u32], offered: Vec<u32>) -> Result<()> {
+        let route = Route::for_uma(uma)?.context("台服缺少角色路线")?;
+        ensure!(self.route_id == Some(route.id), "衣装 {uma} 与台服路线不符");
+        let mut due = route.active_goal(day, rows)?;
+        if let Some(goal) = &mut due
+            && goal.condition_type == 1
+        {
+            let id = match goal.condition_id {
+                10001..=10003 => {
+                    let [id] = offered.as_slice() else {
+                        anyhow::bail!("T{day} URA 报名节目不唯一");
+                    };
+                    *id
+                }
+                id => id,
+            };
+            ensure!(offered.contains(&id), "T{day} 目标节目 {id} 未出现在报名清单");
+            goal.program_id = Some(id);
+        }
+        self.available_races = offered;
+        self.goal_due = due;
+        Ok(())
+    }
+
+    fn check_route(&self, uma: u32, day: u8, warnings: &mut Vec<String>) -> Result<()> {
         if let Some(goal) = self.goal_due {
             ensure!(goal.turn == day, "goal_due 与当前回合 T{day} 不符");
             ensure!(
@@ -85,20 +146,11 @@ impl HomeInput {
                 "goal_due 仅比赛目标须指定 program_id"
             );
         }
-        let Some(route) = routes.get(&chara) else {
-            warnings.push(format!("台服缺少角色 {chara} 的路线编号映射，按衣装核对目标"));
+        let Some(route) = Route::for_uma(uma)? else {
+            warnings.push(format!("台服缺少衣装 {uma} 的路线编号映射，按衣装核对目标"));
             return Ok(());
         };
-        if let Some(id) = self.route_id {
-            ensure!(id == route.id, "衣装 {uma} 的 route_id 应为 {}，收到 {id}", route.id);
-        } else {
-            warnings.push(format!("缺少 route_id，按衣装 {uma} 采用台服路线 {}", route.id));
-        }
-        if let Some(goal) = self.goal_due {
-            let row = GoalInput { program_id: None, ..goal };
-            ensure!(route.goals.contains(&row), "T{day} goal_due 与台服路线目标行不符");
-        }
-        Ok(())
+        route.validate(uma, self, warnings)
     }
 
     fn offers(&self) -> Result<BTreeSet<u32>> {

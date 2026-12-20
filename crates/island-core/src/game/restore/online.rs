@@ -77,6 +77,24 @@ impl OnlineRoot {
 }
 
 impl DeckInput {
+    /// 返回台服各槽已解锁的 106 型固有对应的友情训练下标。须先初始化引擎数据。
+    pub fn friendship_specialties(&self, data: &IslandData) -> Result<[Option<u8>; 6]> {
+        let catalog = umaai_core::Data::get()?;
+        let mut specialties = [None; 6];
+        for (slot, &code) in self.cards.iter().enumerate() {
+            let card = catalog.get_card(code / 10)?;
+            if card.unique_effect_type == 6
+                && data
+                    .card_effects(code / 10, code % 10, Some(self.card_levels[slot]), true)?
+                    .unlocked
+            {
+                ensure!((0..5).contains(&card.card_type), "106 型固有缺少擅长训练");
+                specialties[slot] = Some(card.card_type.try_into()?);
+            }
+        }
+        Ok(specialties)
+    }
+
     fn build(&self, config: &Config, data: Arc<IslandData>, warnings: &mut Vec<String>) -> Result<IslandGame> {
         let blue_count = self.inherit_blue.unwrap_or_else(|| {
             warnings.push("inherit_blue 未知，按零蓝星推演".into());

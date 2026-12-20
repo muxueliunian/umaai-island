@@ -1,7 +1,4 @@
-# 剧本终端前端：跑局 bin `island` + 在线示例
-#
-# 复用 `umaai-cli` 的呈现件（样例面，pub 面不承诺稳定）；在线示例只做命令行接线，
-# 真实宿主（Web / Android）自建帧循环。
+# 剧本终端前端、台服小黑板与常驻 JSON Lines 进程。
 [package]
 name = "island-cli"
 default-run = "island"

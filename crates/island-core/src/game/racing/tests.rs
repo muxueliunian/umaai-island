@@ -15,7 +15,7 @@ fn advance(game: &mut IslandGame, day: u8, stage: Stage) -> Result<()> {
         let current = game.day()?;
         assert!(current <= day);
         if game.stage == Stage::Train {
-            if let Some(Deadline::Fans(fans)) = game.deadline(current)? {
+            if let Some(Deadline::Fans(fans)) = goals::deadline(game.taiwan_training, game.uma.uma_id, current)? {
                 game.set_fan_count(current, fans)?;
             }
             game.record_action(current, 0, false)?;
@@ -548,7 +548,7 @@ fn fan_shortfall_matches_daily_checks_across_deadlines_branches_and_ura() -> Res
     fn daily_requirement(game: &IslandGame) -> Result<u32> {
         let mut required = 0;
         for day in game.day()?..=72 {
-            if let Some(Deadline::Fans(count)) = game.deadline(day)? {
+            if let Some(Deadline::Fans(count)) = goals::deadline(game.taiwan_training, game.uma.uma_id, day)? {
                 required = required.max(count);
             }
             let mut thresholds = Vec::new();

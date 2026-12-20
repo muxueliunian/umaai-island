@@ -3,7 +3,6 @@
 mod effects;
 mod hints;
 mod race;
-mod status;
 #[cfg(test)]
 mod tests;
 mod tucker;
@@ -12,15 +11,14 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail, ensure};
 use rand::Rng;
+use umaai_core::Data;
 use umaai_core::gamedata::EventData;
-use umaai_core::{Data, Ill, UmaFlags};
 use umasim::game::{BaseAction, Game, PersonType};
 
 use super::racing::Entry;
 use super::{Action, IslandGame, apply_layer};
 use crate::data::Assessment;
 pub use hints::HintLedger;
-pub(super) use status::TrainerEffects;
 pub(super) use tucker::Tucker;
 pub use tucker::TuckerEffect;
 
@@ -129,19 +127,6 @@ impl IslandGame {
         Ok([(1.0 - p, Injury::new(train, false)?), (p, Injury::new(train, true)?)])
     }
 
-    /// 练习下手命中后，优先消耗一次幸运保护，否则解除练习上手并同步设置两处标志。
-    pub(crate) fn bad_trainer_flags(&self) -> UmaFlags {
-        let mut flags = self.base.uma.flags.clone();
-        if flags.lucky_count > 0 {
-            flags.lucky_count -= 1;
-        } else {
-            flags.good_trainer = false;
-            flags.bad_trainer = true;
-            flags.ill.insert(Ill::BAD_TRAINER);
-        }
-        flags
-    }
-
     pub(super) fn before_panel(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
         self.begin_tucker(day, rng)?;
         if self.progress_mut()?.begin(day)? {
@@ -150,11 +135,28 @@ impl IslandGame {
         Ok(())
     }
 
-    pub(super) fn end_events(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
-        self.after_action(rng)?;
+    fn settle_construction(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
         if self.progress_mut()?.end(day)? {
             self.award_support_hint(rng)?;
         }
+        Ok(())
+    }
+
+    // 待选队列只含已经下发的事件。角色新年之后，已解锁且尚未领取的塔克新年仍须结算。
+    pub(super) fn finish_online_event(&mut self, rng: &mut impl Rng) -> Result<()> {
+        if self.outcome == TurnOutcome::Settled {
+            let day = self.day()?;
+            self.settle_construction(day, rng)?;
+            self.check_race_deadline(day)?;
+        } else if let Some(event) = self.tucker_new_year() {
+            self.resolve_event(&event, 0, rng)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn end_events(&mut self, day: u8, rng: &mut impl Rng) -> Result<()> {
+        self.after_action(rng)?;
+        self.settle_construction(day, rng)?;
         for slot in std::mem::take(&mut self.pending_hints) {
             self.award_training_hint(slot, rng)?;
         }

@@ -1,11 +1,14 @@
 //! 台服在线完整决策根，以及仅用于查看候选的通用行动面板。
 
+mod event;
 mod online;
 mod panels;
 mod state;
 
 pub use super::construction::{CheckPoint, ConstructionInput, LegalUpgrade, PlanEntry, PlanningInput};
 pub use super::racing::{GoalInput, HomeInput, RaceInput};
+pub(crate) use event::{Effect, Preview};
+pub use event::{EventInput, EventSource};
 pub use online::{DeckInput, OnlineFrame, OnlineHistory, OnlineRoot};
 pub use panels::{ObservedPanel, PanelMismatch};
 pub use state::{Bonds, Positions, SkillTip, StateInput, TuckerEffect, TuckerEvent, TuckerInput};

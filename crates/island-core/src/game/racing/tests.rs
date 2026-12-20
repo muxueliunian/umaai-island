@@ -41,8 +41,14 @@ fn panel(uma: u32, day: u8) -> Result<IslandGame> {
     Ok(game)
 }
 
-/// 终盘分支测试面板。跳过其余训练，保留 T65 赠券，并满足区间场数和粉丝条件。
+/// 自选赛及终盘分支测试面板。终盘保留 T65 赠券，并满足区间场数和粉丝条件。
 pub(crate) fn test_race_panel(uma: u32, day: u8) -> Result<IslandGame> {
+    if (uma, day) == (102902, 20) {
+        let mut game = panel(uma, day)?;
+        game.set_race_entries(day, &[633, 649])?;
+        game.set_fan_count(day, 350)?;
+        return Ok(game);
+    }
     ensure!((65..=72).contains(&day), "需要 T65–72 的行动面板");
     let mut game = match uma {
         106201 => {
@@ -463,13 +469,9 @@ fn optional_entry_accepts_missing_offers_and_fans_but_respects_known_constraints
 }
 
 #[test]
-fn low_aptitudes_scale_the_same_entry_in_preview_value_and_settlement() -> Result<()> {
-    let mut game = panel(102902, 20)?;
-    game.set_race_entries(20, &[633, 649])?;
-    game.set_fan_count(20, 350)?;
+fn low_aptitudes_scale_the_same_entry_in_preview_and_settlement() -> Result<()> {
+    let game = test_race_panel(102902, 20)?;
     assert_eq!(game.fan_shortfall()?, 650);
-    let value = crate::IslandValue::default();
-    let mut last_score = f64::INFINITY;
     for (ground, distance, rank, fans, pt, stats) in [
         (7, 6, 1, 3349, 38, 8),
         (5, 7, 3, 837, 9, 2),
@@ -489,13 +491,6 @@ fn low_aptitudes_scale_the_same_entry_in_preview_value_and_settlement() -> Resul
         assert_eq!(preview.fans, fans);
         assert_eq!(branch.race_fans_preview(20, 633)?, fans);
         assert_eq!(preview.development, game.race_development_preview(&Action::Race)?);
-        let score = value.score_action(&branch, &Action::Race)?;
-        assert!(score < last_score);
-        last_score = score;
-        let mut enough = branch.clone();
-        enough.set_fan_count(20, 1000)?;
-        let incentive = score - value.score_action(&enough, &Action::Race)?;
-        assert!((incentive - 1000.0 * f64::from(fans.min(650)) / 650.0).abs() < 1e-8);
         let before = branch.uma().clone();
         enter(&mut branch, Action::Race)?;
         finish(&mut branch)?;

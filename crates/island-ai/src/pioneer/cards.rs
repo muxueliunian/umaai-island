@@ -19,12 +19,17 @@ struct TaiwanTables {
     levels: BTreeMap<u32, Levels>,
     groups: BTreeMap<u32, u32>,
     skills: BTreeMap<u32, u8>,
+    top_rank_score: i32,
 }
 
 fn tables() -> Result<&'static TaiwanTables> {
     static TABLES: LazyLock<serde_json::Result<TaiwanTables>> =
         LazyLock::new(|| serde_json::from_str(include_str!("../../../../data/tw_pioneer.json")));
     TABLES.as_ref().map_err(|e| anyhow!("无法加载台服经验与技能表：{e}"))
+}
+
+pub(super) fn top_rank_score() -> Result<i32> {
+    Ok(tables()?.top_rank_score)
 }
 
 #[derive(Deserialize)]

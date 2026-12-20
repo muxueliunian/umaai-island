@@ -86,7 +86,9 @@ impl Engine {
     fn from_root(root: &Path, threads: Option<usize>) -> Result<Self> {
         let data = Arc::new(IslandData::load(root)?);
         let base = Config::load_from_data_root(root, None)?;
-        let config = IslandConfig::load(root.join("island_config.toml"), None)?;
+        let mut config = IslandConfig::load(root.join("island_config.toml"), None)?;
+        // 两个实局入口均不向搜索注入跨帧历史。小黑板单独按实选做配对复评。
+        config.search.darc_enabled = false;
         let mut pool = ThreadPoolBuilder::new();
         if let Some(threads) = threads {
             pool = pool.num_threads(threads);

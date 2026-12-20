@@ -1,8 +1,11 @@
-//! 训练和事件共用的五维原值换算。每笔独立奖励各自经过 1200 分界和上限。
+//! 训练和事件共用的属性与角色状态结算。五维奖励逐笔应用 1200 分界和上限。
+
+mod status;
 
 use anyhow::{Context, Result, ensure};
 
 use super::IslandGame;
+pub(super) use status::TrainerEffects;
 
 /// 单层正增量跨 1200 后折半，负增量直接扣原值。封顶后超过 1200 的原值向下归偶。
 pub(crate) fn apply_layer(before: i32, limit: i32, gain: i32) -> Result<i32> {

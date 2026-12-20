@@ -72,15 +72,16 @@ impl IslandGame {
             }
             uma.five_status[i] = after;
         }
-        if result.add_flags.is_some() || result.remove_flags.is_some() {
-            self.set_event_flags(self.event_flags(&result));
-        }
+        // 牵绊按事件前的爱娇状态结算，同一结果新获得的爱娇从下一笔奖励生效。
         if result.value.friendship != 0
             && let Some(slot) = self.base.event_person_target(event, &self.persons)
         {
             ensure!(slot < self.persons.len(), "事件牵绊对象越界");
             self.base
                 .add_friendship(&mut self.persons, slot, result.value.friendship);
+        }
+        if result.add_flags.is_some() || result.remove_flags.is_some() {
+            self.set_event_flags(self.event_flags(&result));
         }
         if matches!(event.id, 4012 | 4013) {
             let gain = self.base.inherit.inherit(rng);

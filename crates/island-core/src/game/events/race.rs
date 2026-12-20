@@ -49,7 +49,7 @@ impl IslandGame {
         {
             self.base.add_friendship(&mut self.persons, chair, 4);
         }
-        self.progress_mut()?.credit_race(day, development)?;
+        self.progress_mut()?.credit_event(day, development)?;
         self.record_race(RaceRecord {
             day,
             program_id: entry.program.id,

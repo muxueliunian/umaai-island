@@ -1,6 +1,7 @@
 //! 台服无人岛的桥接进程与 URA 小黑板共用同一套还原、面板校验和搜索。
 
 mod bridge;
+mod luck;
 mod online;
 
 use anyhow::{Result, bail};

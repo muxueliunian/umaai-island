@@ -1,8 +1,8 @@
 //! 每个搜索训练员维护一份离线决策历史。首轮观测仅试算，精搜成功后一次性提交。
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use umasim::game::Game;
 use umasim::luck::{ActualChoiceInput, DecisionInput, DecisionSurface, LuckTracker, P90Config};
 use umasim::search::{ActionResult, RaceFinish, RacePrimed, RiskConfig, RiskContext, RiskGate, RolloutOutcome};
@@ -10,13 +10,11 @@ use umasim::search::{ActionResult, RaceFinish, RacePrimed, RiskConfig, RiskConte
 use super::{IslandTerminal, IslandTerminalStats};
 use crate::{IslandGame, MAX_TURN, Stage};
 
-#[derive(Clone)]
 struct Session {
     tracker: LuckTracker,
     previous: Option<ObservationStart>,
 }
 
-#[derive(Clone)]
 struct ObservationStart {
     turn: i32,
     surface: DecisionSurface,
@@ -39,8 +37,8 @@ impl Session {
     }
 }
 
-/// 同局追踪器。克隆训练员时复制已提交观测，推演基策不接触它。
-pub(super) struct History(Mutex<Session>);
+/// 同局追踪器。克隆训练员时共享不可变的已提交观测，后续独立推进。
+pub(super) struct History(Mutex<Arc<Session>>);
 
 impl Clone for History {
     fn clone(&self) -> Self {
@@ -54,8 +52,12 @@ impl Clone for History {
 
 impl History {
     pub(super) fn new() -> Result<Self> {
-        let tracker = LuckTracker::new(P90Config::default(), MAX_TURN + 1)?;
-        Ok(Self(Mutex::new(Session { tracker, previous: None })))
+        let tracker = LuckTracker::new(P90Config::default(), MAX_TURN)?;
+        Ok(Self(Mutex::new(Arc::new(Session { tracker, previous: None }))))
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Arc<Session>>> {
+        self.0.lock().map_err(|_| anyhow!("运气追踪状态不可用"))
     }
 
     pub(super) fn finish<F>(
@@ -87,8 +89,9 @@ impl History {
         if hand_sigma.is_finite() && hand_sigma > 0.0 {
             input.rollout_stdev = hand_sigma;
         }
-        let mut state = self.0.lock().map_err(|_| anyhow!("运气追踪状态不可用"))?;
-        let prior = state.prior(input);
+        // 只在取得快照和提交时持锁。并行精搜与独立复评都使用同一份历史。
+        let start = self.lock()?.clone();
+        let prior = start.prior(input);
         let context = preview(&prior, input, gate(game, config, first.terminal_results)?)?;
         let finished = primed.finish(Some((config, context)))?;
         let out = &finished.output;
@@ -110,14 +113,22 @@ impl History {
             actual_official_score: chosen.official_score.mean(),
             unbiased_actual_official_score: Some(unbiased),
         })?;
-        state.previous = Some(ObservationStart {
-            turn: input.turn,
-            surface: input.surface,
-            prior,
-            #[cfg(test)]
-            context,
+        let next = Arc::new(Session {
+            previous: Some(ObservationStart {
+                turn: input.turn,
+                surface: input.surface,
+                prior,
+                #[cfg(test)]
+                context,
+            }),
+            tracker,
         });
-        state.tracker = tracker;
+        let mut state = self.lock()?;
+        ensure!(
+            Arc::ptr_eq(&state, &start),
+            "自博弈历史已被其他决策更新，无法提交本次观测"
+        );
+        *state = next;
         Ok(finished)
     }
 }
@@ -207,6 +218,84 @@ mod tests {
     use crate::{Action, IslandConfig, IslandData, IslandSearchTrainer, IslandTrainer, build_game, testing};
 
     #[test]
+    fn tracker_uses_the_final_zero_based_turn_as_its_bound() -> Result<()> {
+        let mut tracker = History::new()?.lock()?.tracker.clone();
+        let mut input = DecisionInput {
+            turn: MAX_TURN,
+            surface: DecisionSurface::Train,
+            hand_official_score: 100.0,
+            best_official_score: 100.0,
+            rollout_stdev: 0.0,
+            career_failed_rate: 0.0,
+            hard_quit_triggered: false,
+        };
+        tracker.observe_decision(input)?;
+        input.turn += 1;
+        assert!(tracker.observe_decision(input).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn stateless_searches_leave_selfplay_history_untouched() -> Result<()> {
+        let mut game = crate::game::test_game()?;
+        let mut rng = StdRng::seed_from_u64(51);
+        game.run_stage(&IslandTrainer::default(), &mut rng)?;
+        assert!(game.next());
+        let actions = [Action::Train(0), Action::Train(1)];
+        let mut config = IslandConfig::default();
+        config.search.search_n = 2;
+        let mut control = rng.clone();
+        let baseline = IslandSearchTrainer::new(config.clone())?.search_root(&game, &actions, &mut control)?;
+        config.search.darc_enabled = true;
+        let trainer = IslandSearchTrainer::new(config)?;
+        let mut online_rng = rng.clone();
+        let bridge = trainer.search_root(&game, &actions, &mut rng)?;
+        let online = trainer.search_online(&game, &actions, &mut online_rng)?;
+        assert_eq!(rng, control);
+        assert_eq!(online_rng, control);
+        assert_eq!(bridge.terminal_results, baseline.terminal_results);
+        assert_eq!(online.output.terminal_results, baseline.terminal_results);
+        assert_eq!(bridge.best_action_idx, baseline.best_action_idx);
+        assert_eq!(online.output.best_action_idx, baseline.best_action_idx);
+        assert_eq!(online.recheck.evaluate_hand()?.total_samples, 1);
+        assert!(trainer.history.lock()?.previous.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_decision_finishing_late_cannot_overwrite_a_newer_commit() -> Result<()> {
+        let mut game = crate::game::test_game()?;
+        let mut rng = StdRng::seed_from_u64(12);
+        game.run_stage(&IslandTrainer::default(), &mut rng)?;
+        assert!(game.next());
+        let mut config = IslandConfig::default();
+        config.search.search_n = 2;
+        config.search.darc_enabled = true;
+        let trainer = IslandSearchTrainer::new(config)?;
+        let policy = &trainer.policy;
+        let primed = policy.search.sample_race_first(&game, 2, &mut rng, |g, _, _| {
+            Ok(RolloutOutcome {
+                score: 100.0,
+                terminal: IslandTerminal::of(g),
+            })
+        })?;
+        let mut published = None;
+        let recheck = |_| {
+            // 在先发请求复评期间完成另一份决策，控制交错顺序，不依赖线程时序。
+            assert!(trainer.history.0.try_lock().is_ok());
+            let actions = [Action::Train(0), Action::Train(1)];
+            trainer.select_action(&game, &actions, &mut StdRng::seed_from_u64(42))?;
+            published = Some(trainer.history.lock()?.clone());
+            Ok(100.0)
+        };
+        let conflict = trainer.history.finish(&game, primed, 0, &policy.scope.risk, recheck);
+        assert!(conflict.is_err());
+        let current = trainer.history.lock()?;
+        assert!(Arc::ptr_eq(&current, &published.context("缺少提交的观测")?));
+        Ok(())
+    }
+
+    #[test]
     fn first_round_uses_hand_sigma_and_only_the_recheck_updates_pending_luck() -> Result<()> {
         let mut game = crate::game::test_game()?;
         let mut rng = StdRng::seed_from_u64(12);
@@ -232,11 +321,13 @@ mod tests {
                 },
             })
         })?;
-        trainer.history.finish(&game, primed, 0, &policy.scope.risk, |pick| {
+        let recheck = |pick| {
             assert_eq!(pick, 1);
+            assert!(trainer.history.0.try_lock().is_ok(), "复评期间不应持有历史锁");
             Ok(125.0)
-        })?;
-        let state = trainer.history.0.lock().map_err(|_| anyhow!("缺少追踪状态"))?;
+        };
+        trainer.history.finish(&game, primed, 0, &policy.scope.risk, recheck)?;
+        let state = trainer.history.lock()?;
         let frozen = state.previous.as_ref().context("缺少首轮观测")?.context;
         let committed = state.tracker.snapshot().context("缺少提交观测")?;
         assert!(frozen.sigma_rem.context("缺少预览波动")? > committed.sigma_rem);

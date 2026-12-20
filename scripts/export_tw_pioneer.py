@@ -1,4 +1,4 @@
-"""从台服主表导出小黑板的支援卡经验阈值、情热状态和已学技能分类。"""
+"""从台服主表导出小黑板的支援卡经验阈值、情热状态、技能分类与灵感分组、评价上限。"""
 
 import argparse
 import json
@@ -30,11 +30,13 @@ def export(master: Path) -> bytes:
             levels[rarity] = dict(limits=limits, exp=exp)
         # 每技能每类只计一次。保留零掩码，区分无对应效果与主表缺项。
         skills = {}
+        skill_groups = {}
         for row in db.execute("SELECT * FROM skill_data ORDER BY id"):
             effects = {row[k] for k in row.keys() if k.startswith("ability_type_")
                        and row[k.replace("ability_type_", "float_ability_value_")] > 0}
             groups = ({21, 22, 27}, {31}, {9})
             skills[row["id"]] = sum(1 << i for i, group in enumerate(groups) if group & effects)
+            skill_groups[row["id"]] = [row["group_id"], row["rarity"]]
         groups = {}
         for card, effect, category in db.execute("""
             SELECT c.id, c.effect_id, e.effect_category FROM support_card_data c
@@ -46,7 +48,13 @@ def export(master: Path) -> bytes:
             groups[card] = effect
         if set(levels) != {1, 2, 3} or not skills or not groups:
             raise ValueError("经验表、技能或团体卡数据缺失")
-    return (json.dumps(dict(levels=levels, groups=groups, skills=skills), separators=(",", ":")) + "\n").encode()
+        # 评级名称仍查引擎常量。台服本版只发布了其中的前 98 档。
+        thresholds = [r[0] for r in db.execute("SELECT min_value FROM single_mode_rank ORDER BY id")]
+        constants = json.loads(OUTPUT.with_name("constants.json").read_text(encoding="utf-8"))
+        if not thresholds or thresholds != constants["rank_scores"][:len(thresholds)]:
+            raise ValueError("台服评价分档与引擎常量不一致")
+    tables = dict(levels=levels, groups=groups, skills=skills, skill_groups=skill_groups, top_rank_score=thresholds[-1])
+    return (json.dumps(tables, separators=(",", ":")) + "\n").encode()
 
 
 def main():

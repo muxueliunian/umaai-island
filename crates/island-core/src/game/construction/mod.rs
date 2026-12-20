@@ -265,10 +265,19 @@ impl Construction {
         Ok(())
     }
 
-    /// 比赛只在赛后事件入账发展 Pt，不再消耗行动。调用方已取走该回合的待发奖励。
-    pub(super) fn credit_race(&mut self, day: u8, gain: u16) -> Result<()> {
-        ensure!(day == self.last_action && self.pending.is_none(), "赛后奖励时点无效");
+    /// 赛后或外出后的独立事件只入账额外发展 Pt，不再消耗行动。
+    pub(super) fn credit_event(&mut self, day: u8, gain: u16) -> Result<()> {
+        ensure!(day == self.last_action && self.pending.is_none(), "行动后奖励时点无效");
         self.add_development(day, gain)
+    }
+
+    /// 待选事件只增加发展 Pt，行动前不推进日期，过线奖励仍由建设节点结算。
+    pub(super) fn credit_online_event(&mut self, day: u8, gain: u16) -> Result<()> {
+        if self.awaiting_action(day) {
+            self.add_development(day, gain)
+        } else {
+            self.credit_event(day, gain)
+        }
     }
 
     fn add_development(&mut self, turn: u8, gain: u16) -> Result<()> {

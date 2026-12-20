@@ -1,4 +1,4 @@
-//! 台服稳定决策点的完整事实。事件、建设和奖励均已由服务器结算。
+//! 台服决策点的局面还原。行动后待选事件可能早于当日建设结算。
 
 use std::sync::Arc;
 
@@ -61,10 +61,12 @@ pub struct OnlineHistory {
     pub race_history: Vec<RaceInput>,
 }
 
-/// 行动或规划决策根。只读面板复算取自相同的前置条件。
+/// 在线决策根。只读面板复算取自相同的前置条件。
 pub struct OnlineRoot {
-    pub(super) game: IslandGame,
+    pub(crate) game: IslandGame,
     pub(super) panel: Option<PanelInput>,
+    /// 行动后的已建设施可匹配多个结算节点，不能续搜。
+    pub(crate) settlement_ambiguous: bool,
     /// 不影响当前面板校验的缺省项和推演近似。
     pub warnings: Vec<String>,
 }
@@ -134,9 +136,21 @@ impl OnlineFrame {
         data: Arc<IslandData>,
         seed: u64,
     ) -> Result<OnlineRoot, RestoreError> {
+        let stage = if planning.is_some() { Stage::Plan } else { Stage::Train };
+        self.restore_at(stage, planning, base, config, data, seed)
+    }
+
+    pub(crate) fn restore_at(
+        &self,
+        stage: Stage,
+        planning: Option<&PlanningInput>,
+        base: &Config,
+        config: &IslandConfig,
+        data: Arc<IslandData>,
+        seed: u64,
+    ) -> Result<OnlineRoot, RestoreError> {
         let mut warnings = Vec::new();
         let day = self.state.turn;
-        let stage = if planning.is_some() { Stage::Plan } else { Stage::Train };
         if self.construction.tickets.is_none() && (4..=72).contains(&day) {
             return Err(RestoreError::Incomplete("缺少岛训券实时库存 tickets"));
         }
@@ -154,16 +168,22 @@ impl OnlineFrame {
         game.configure(config)?;
         game.stage = stage;
         game.base.turn = i32::from(day) - 1;
-        game.outcome = if stage == Stage::Plan && day != 3 {
+        game.outcome = if stage.after_action(day) {
             TurnOutcome::Settled
         } else {
             TurnOutcome::Ready
         };
         game.check_online_deck(&self.state, self.tucker.as_ref(), &mut warnings)?;
-        game.construction
-            .as_mut()
-            .context("缺少建设状态")?
-            .restore(&game.data, day, &self.construction, planning)?;
+        let construction = game.construction.as_mut().context("缺少建设状态")?;
+        let settlement_ambiguous = if stage == Stage::End {
+            construction.restore_after_action(&game.data, day, &self.construction)?
+        } else {
+            construction.restore(&game.data, day, &self.construction, planning)?;
+            false
+        };
+        if settlement_ambiguous {
+            warnings.push("行动后设施未变，无法确认建设节点是否已发券和灵感，仅按基策估值".into());
+        }
         for review in &self.construction.check_points {
             if review.result_state == 2 {
                 game.great_reviews += 1;
@@ -186,6 +206,7 @@ impl OnlineFrame {
         Ok(OnlineRoot {
             game,
             panel: (stage == Stage::Train).then_some(panel),
+            settlement_ambiguous,
             warnings,
         })
     }

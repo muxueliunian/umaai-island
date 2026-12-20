@@ -6,7 +6,7 @@
 
 ## 本地运行
 
-**台服小黑板**。在同一安装目录打开 URA 和 `island-ai.exe`，从开局开始接收数据。终端会在行动前和建设规划时显示建议。安装、读档和局包回放见[小黑板使用说明](docs/ura.md)。
+在同一安装目录打开 URA 和 `island-ai.exe`，从开局开始接收数据。**台服小黑板**在行动、建设规划和事件选择时显示建议，搜索后显示预测评价等级。安装、运气统计、读档与局包回放见[小黑板使用说明](docs/ura.md)。
 
 `umaapi` 使用独立的 [island-bridge v1](docs/umaapi-bridge.md)。由宿主无参启动 `target/release/island-bridge.exe`，通过标准输入输出交换 JSON Lines。两个入口共用台服局面还原、面板校验和搜索。
 

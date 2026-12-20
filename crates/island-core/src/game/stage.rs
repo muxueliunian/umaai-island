@@ -27,6 +27,13 @@ pub enum Stage {
     Review,
 }
 
+impl Stage {
+    // 在线决策时，End 中的待选事件和后四次规划都已用掉当天行动。
+    pub(super) fn after_action(self, day: u8) -> bool {
+        self == Self::End || (self == Self::Plan && day != 3)
+    }
+}
+
 /// 单个阶段内可独立计时的操作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StageOperation {

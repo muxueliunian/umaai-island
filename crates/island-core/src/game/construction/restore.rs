@@ -34,7 +34,7 @@ pub struct CheckPoint {
     pub result_state: u8,
 }
 
-/// 行动前或规划提交前的建设事实。后四次规划使用评价奖励已入账的新一期状态。
+/// 行动、规划或待选事件的建设事实。后四次规划使用评价奖励已入账的新一期状态。
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionInput {
@@ -54,7 +54,7 @@ pub struct ConstructionInput {
     pub check_points: Vec<CheckPoint>,
     /// 本期前半线和满额线，五期结束后为两个零。
     pub gain_shima_training_pt_array: Vec<u32>,
-    /// 已结算的最高进度线。缺省时按决策时点和发展 Pt 还原。
+    /// 已结算的最高进度线。缺省时按时点、发展 Pt 和已建设施核对，行动后无法唯一确定时仅用基策。
     pub settled: Option<u16>,
 }
 
@@ -142,7 +142,7 @@ impl ConstructionInput {
     }
 
     // 累计费用必须从期初状态定价。当额度连第一项也付不起时，已结算节点仍然有效。
-    fn locked_plan(&self, data: &IslandData, period: Period) -> Result<CommittedPlan> {
+    fn locked_plan(&self, data: &IslandData, period: Period) -> Result<(CommittedPlan, [u16; 6])> {
         ensure!((1..=6).contains(&self.active_plan.len()), "缺少完整锁定计划或项目过多");
         let mut start = self.facilities;
         let mut rows = Vec::with_capacity(self.active_plan.len());
@@ -160,13 +160,41 @@ impl ConstructionInput {
         }
         Self::check_opening(&start, period.number)?;
         let plan = BuildPlan::from_priorities(&rows)?.compile(data, &start, period.window.target())?;
-        plan.apply_through(period.settled, &mut start);
-        ensure!(start == self.facilities, "已建设施与锁定计划的结算前缀不符");
-        Ok(plan)
+        Ok((plan, start))
     }
 
-    fn tickets_at(&self, day: u8) -> Result<u8> {
+    // 行动后的发展 Pt 可能已经过线，但建设事件尚未发生。相同设施也可能对应不同的发券与灵感进度。
+    fn match_prefix(
+        &self,
+        period: &mut Period,
+        plan: CommittedPlan,
+        start: [u16; 6],
+        day: u8,
+        after_action: bool,
+    ) -> Result<bool> {
+        let reached = if (37..=40).contains(&day) {
+            0
+        } else {
+            period.reached(self.pioneer_pt)
+        };
+        let required = if after_action { self.settled } else { Some(reached) };
+        let mut matching = [0, period.window.half(), period.window.target()]
+            .into_iter()
+            .filter(|&line| line <= reached && required.is_none_or(|value| value == line))
+            .filter(|&line| {
+                let mut built = start;
+                plan.apply_through(line, &mut built);
+                built == self.facilities
+            });
+        // 多解时仅保留可确认的最低结算线，不允许依此局面续跑。
+        period.settled = matching.next().context("已建设施、已结算线与锁定计划的结算前缀不符")?;
+        period.plan = Some(plan);
+        Ok(matching.next().is_some())
+    }
+
+    fn tickets_at(&self, day: u8, after_action: bool) -> Result<u8> {
         let range = match day {
+            65 if after_action => 1..=3,
             1..=3 | 73..=78 => 0..=0,
             4..=64 => 0..=1,
             65 => 2..=3,
@@ -187,7 +215,8 @@ impl ConstructionInput {
         deck_id: u8,
         day: u8,
         planning: Option<&PlanningInput>,
-    ) -> Result<Option<Period>> {
+        after_action: bool,
+    ) -> Result<(Option<Period>, bool)> {
         data.upgrade_options(&self.facilities)?;
         let Some(number) = self.period else {
             ensure!(
@@ -198,7 +227,7 @@ impl ConstructionInput {
                 self.pioneer_pt == 0 && self.active_plan.is_empty(),
                 "五期评价后仍有建设进度或计划"
             );
-            return Ok(None);
+            return Ok((None, false));
         };
         let mut period = Period::new(data, deck_id, number)?;
         let window = period.window;
@@ -208,7 +237,7 @@ impl ConstructionInput {
             self.gain_shima_training_pt_array == [u32::from(window.half()), target],
             "第 {number} 期建设进度线与卡组档位不符"
         );
-        if day <= window.first_turn() {
+        if day < window.first_turn() || (day == window.first_turn() && !after_action) {
             ensure!(self.pioneer_pt == 0, "本期首次行动前发展 Pt 应为零");
         }
         if let Some(input) = planning {
@@ -221,13 +250,11 @@ impl ConstructionInput {
         if planning.is_some() || day < window.first_turn() {
             ensure!(self.active_plan.is_empty(), "规划提交前不得带入锁定计划");
             Self::check_opening(&self.facilities, number)?;
-        } else {
-            if !(37..=40).contains(&day) {
-                period.settled = period.reached(self.pioneer_pt);
-            }
-            period.plan = Some(self.locked_plan(data, period)?);
+            return Ok((Some(period), false));
         }
-        Ok(Some(period))
+        let (plan, start) = self.locked_plan(data, period)?;
+        let ambiguous = self.match_prefix(&mut period, plan, start, day, after_action)?;
+        Ok((Some(period), ambiguous))
     }
 }
 
@@ -240,6 +267,27 @@ impl Construction {
         input: &ConstructionInput,
         planning: Option<&PlanningInput>,
     ) -> Result<()> {
+        self.restore_at(data, day, input, planning, false).map(|_| ())
+    }
+
+    /// 还原行动后、评价会前的建设状态。返回 true 表示无法唯一确定已结算线。
+    pub(in crate::game) fn restore_after_action(
+        &mut self,
+        data: &IslandData,
+        day: u8,
+        input: &ConstructionInput,
+    ) -> Result<bool> {
+        self.restore_at(data, day, input, None, true)
+    }
+
+    fn restore_at(
+        &mut self,
+        data: &IslandData,
+        day: u8,
+        input: &ConstructionInput,
+        planning: Option<&PlanningInput>,
+        after_action: bool,
+    ) -> Result<bool> {
         ensure!((1..=78).contains(&day), "建设回合越界");
         let last_action = if let Some(offer) = planning {
             let window = data.planning_window(self.deck_id, offer.period)?;
@@ -251,7 +299,7 @@ impl Construction {
         };
         let count = (last_action / 12).min(5);
         ensure!(input.period == (count < 5).then_some(count + 1), "T{day} 建设期次不符");
-        let current = input.restore_period(data, self.deck_id, day, planning)?;
+        let (current, ambiguous) = input.restore_period(data, self.deck_id, day, planning, after_action)?;
         let settled = current.map_or(0, |period| period.settled);
         ensure!(
             input.settled.is_none_or(|value| value == settled),
@@ -262,12 +310,12 @@ impl Construction {
             current,
             facilities: input.facilities,
             points: input.pioneer_pt,
-            tickets: input.tickets_at(day)?,
-            last_action,
+            tickets: input.tickets_at(day, after_action)?,
+            last_action: if after_action { day } else { last_action },
             senior_tickets_granted: day >= 65,
             pending: None,
             completed: input.completed(data, count)?,
         };
-        Ok(())
+        Ok(ambiguous)
     }
 }

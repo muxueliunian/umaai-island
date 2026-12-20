@@ -107,7 +107,7 @@ pub struct IslandGame {
     // 卡组顺序与底座一致。仅在建局、设置实级和切服时解析，推演分支共享。
     card_effects: Arc<[CardEffects]>,
     support_history: training::SupportHistory,
-    trainer_effects: events::TrainerEffects,
+    trainer_effects: rewards::TrainerEffects,
     house: Vec<usize>,
     specialty: [i32; 5],
     review_levels: u8,

@@ -10,7 +10,7 @@ use crate::game::{Action, IslandGame};
 use crate::value::IslandValue;
 
 /// 按预期收益选择行动和事件的无人岛训练员。决策不读取任何随机流。
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct IslandTrainer {
     value: IslandValue,
 }

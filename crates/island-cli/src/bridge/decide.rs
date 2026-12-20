@@ -1,11 +1,14 @@
 //! 先恢复并核验可执行根，再获取真实候选和统计。一次请求只创建一个搜索器。
 
+mod event;
+
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use island_ai::pioneer::{self, PioneerDecision};
 use island_core::game::restore::{ObservedPanel, OnlineFrame, PlanningInput};
-use island_core::{Action, BuildPlan, IslandConfig, IslandGame, IslandSearchTrainer, IslandTrainer};
+use island_core::search::IslandTerminalStats;
+use island_core::{Action, BuildPlan, IslandConfig, IslandGame, IslandSearchTrainer, IslandTrainer, Stage};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
@@ -13,8 +16,10 @@ use serde_json::{Value, json};
 use umaai::protocol::DecisionEnvelope;
 use umaai_core::Data;
 use umasim::game::{Game, Trainer};
+use umasim::search::SearchOutput;
 
 use super::{Engine, Failure, Kind};
+use crate::luck::{self, Observation};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,7 +35,9 @@ struct Correlation {
 struct Search {
     seed: u64,
     search_n: usize,
-    darc: bool,
+    // v1 保留必填布尔字段，单次无状态决策不启用自博弈风险重排。
+    #[serde(rename = "darc")]
+    _darc: bool,
     verify_panels: Option<bool>,
     min_race_aptitude: Option<u8>,
     plan_coarse_n: Option<usize>,
@@ -76,7 +83,6 @@ impl Request {
             return Err(Failure::invalid("value_scale 必须为 displayed"));
         }
         config.search.search_n = options.search_n;
-        config.search.darc_enabled = options.darc;
         if let Some(n) = options.plan_coarse_n {
             config.search.plan_coarse_n = n;
         }
@@ -159,9 +165,206 @@ struct Selection {
     kept: usize,
     scores: Vec<Score>,
     terminal: Vec<[f64; 6]>,
+    official: Option<f64>,
+    observation: Option<Observation>,
 }
 
-// 仅供终端显示的附加信息，与小黑板信封的候选按行对齐，不改变两个 JSON 协议。
+impl Selection {
+    fn direct(index: usize, count: usize, source: &'static str) -> Result<Self> {
+        ensure!(index < count, "中选下标越界");
+        Ok(Self {
+            index,
+            source,
+            kept: count,
+            scores: vec![Score::default(); count],
+            terminal: Vec::new(),
+            official: None,
+            observation: None,
+        })
+    }
+
+    fn searched(output: SearchOutput<usize, IslandTerminalStats>, count: usize, panel: bool) -> Result<Self> {
+        let chosen = *output.actions.get(output.best_action_idx).context("精搜下标越界")?;
+        ensure!(
+            output.actions.len() == output.action_results.len()
+                && output.actions.len() == output.terminal_results.len(),
+            "精搜结果数量不匹配"
+        );
+        let mut pick = Self::direct(chosen, count, "search")?;
+        pick.kept = output.actions.len();
+        if panel {
+            pick.terminal.resize(count, [0.0; 6]);
+        }
+        // 精搜按原候选下标回填，不能把终局统计的位置当成动作编号。
+        for ((&i, result), stats) in output
+            .actions
+            .iter()
+            .zip(&output.action_results)
+            .zip(&output.terminal_results)
+        {
+            let score = pick.scores.get_mut(i).context("候选映射越界")?;
+            ensure!(result.count() > 0 && result.mean().is_finite(), "候选没有有效采样");
+            *score = Score {
+                mean_score: Some(result.mean()),
+                samples: result.count(),
+            };
+            if i == chosen {
+                let official = stats.official_score.mean();
+                ensure!(
+                    stats.official_score.count() > 0 && official.is_finite(),
+                    "没有终局官方评分"
+                );
+                pick.official = Some(official);
+            }
+            if panel {
+                pick.terminal[i] = [
+                    stats.speed.mean(),
+                    stats.stamina.mean(),
+                    stats.power.mean(),
+                    stats.guts.mean(),
+                    stats.wisdom.mean(),
+                    stats.pt.mean(),
+                ];
+            }
+        }
+        Ok(pick)
+    }
+
+    fn choose(game: &IslandGame, actions: &[Action], config: IslandConfig, seed: u64, online: bool) -> Result<Self> {
+        ensure!(!actions.is_empty(), "候选为空");
+        let mut decision = StdRng::seed_from_u64(seed);
+        if actions.len() == 1 {
+            return Selection::direct(0, 1, "forced_single");
+        }
+        if config.search.search_n == 0 {
+            let i = IslandTrainer::new(config).select_action(game, actions, &mut decision)?;
+            return Selection::direct(i, actions.len(), "baseline");
+        }
+        let trainer = IslandSearchTrainer::new(config)?;
+        if !online {
+            let output = trainer.search_root(game, actions, &mut decision)?;
+            return Selection::searched(output, actions.len(), false);
+        }
+        let search = trainer.search_online(game, actions, &mut decision)?;
+        let observation = if search.recheck.samples_per_action() == 0 {
+            None
+        } else {
+            Some(Observation::new(
+                game,
+                actions,
+                &search.output,
+                search.hand_index,
+                search.recheck,
+            )?)
+        };
+        let panel = !matches!(actions.first(), Some(Action::Plan(_)));
+        let mut pick = Selection::searched(search.output, actions.len(), panel)?;
+        pick.observation = observation;
+        Ok(pick)
+    }
+
+    // 规划只展示进入精搜的计划，零预算时只展示基策选择。行动和事件保留完整原序。
+    fn visible(&self, plan: bool) -> impl Iterator<Item = usize> + '_ {
+        (0..self.scores.len()).filter(move |&i| !plan || i == self.index || self.scores[i].samples > 0)
+    }
+
+    // 基策在估值层比较完整区间，终端不能单凭展示的下界判断并列。
+    fn event_leaders(&self, baseline: &[usize]) -> Result<Vec<usize>> {
+        let winner = self.scores.get(self.index).context("事件中选下标越界")?;
+        if winner.mean_score.is_none() {
+            return Ok(baseline.to_vec());
+        }
+        Ok(self
+            .scores
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| (row.samples == winner.samples && row.mean_score == winner.mean_score).then_some(i))
+            .collect())
+    }
+
+    fn publish(
+        self,
+        day: u8,
+        kind: &'static str,
+        mut extra: Value,
+        descriptions: Vec<String>,
+        stats: FrameStats,
+    ) -> Result<(FrameOutput, Option<Observation>)> {
+        self.forecast(&mut extra)?;
+        if kind == "event" {
+            extra["diagnostics"]["candidates"] = json!(self.scores);
+        }
+        let mut selected = None;
+        let mut scores = Vec::with_capacity(descriptions.len());
+        for i in self.visible(kind == "plan") {
+            if i == self.index {
+                selected = Some(scores.len());
+            }
+            scores.push(self.scores[i].mean_score);
+        }
+        ensure!(scores.len() == descriptions.len(), "候选评分与名称数量不一致");
+        let winner = self.scores[self.index];
+        let payload = DecisionEnvelope {
+            turn: i32::from(day) - 1,
+            scenario: island_ai::SCENARIO_KEY,
+            decision_kind: kind,
+            action_index: selected.context("中选动作未进入展示候选")?,
+            score: winner.mean_score.unwrap_or(0.0),
+            candidate_scores: &scores,
+            candidate_descriptions: &descriptions,
+            candidate_n: i64::from(winner.samples),
+            scenario_extra: extra,
+        }
+        .to_json();
+        let stats = if kind == "train" {
+            FrameStats::Actions(self.terminal)
+        } else {
+            stats
+        };
+        Ok((FrameOutput { payload, stats }, self.observation))
+    }
+
+    // 展示的分数与评级使用同一个整数。搜索分受 Pt 偏好和失败惩罚影响，不能用于评档。
+    fn forecast(&self, extra: &mut Value) -> Result<()> {
+        if let Some(official) = self.official {
+            let score = official.round() as i32;
+            let rank = Data::get()?.consts.get_rank_name(pioneer::rank_lookup_score(score)?);
+            extra["expected_score"] = json!(score);
+            extra["expected_rank"] = json!(rank);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) enum Preview<'a> {
+    Board {
+        game: &'a IslandGame,
+        input: &'a PioneerDecision,
+        actions: &'a [Action],
+        searching: bool,
+    },
+    Event {
+        day: u8,
+        title: &'a str,
+        after_action: bool,
+        preview: bool,
+        descriptions: &'a [String],
+        effects: &'a [String],
+        searching: bool,
+    },
+}
+
+impl Preview<'_> {
+    // 强制单选不创建复评观测，但会话仍需识别同日回退。
+    pub(crate) fn forced_position(&self) -> Option<(i32, bool)> {
+        match self {
+            Self::Board { game, actions: [_], .. } => Some((game.turn(), game.stage() == Stage::Plan.into())),
+            _ => None,
+        }
+    }
+}
+
+// 仅供终端显示的附加信息，与小黑板信封的候选按行对齐。
 pub(crate) enum FrameStats {
     None,
     Actions(Vec<[f64; 6]>),
@@ -177,6 +380,29 @@ pub(crate) struct FrameOutput {
     pub(crate) stats: FrameStats,
 }
 
+impl Engine {
+    // 与主搜索共用执行资源。复评失败时保留原建议，后续从下一次有效观测起算。
+    pub(crate) fn review(
+        &self,
+        session: &luck::Session,
+        observation: Observation,
+        pioneer: &Value,
+        frame: &mut FrameOutput,
+    ) -> Result<Option<luck::Session>> {
+        let extra = &mut frame.payload["scenario_extra"];
+        match self.pool.install(|| session.prepare(observation, pioneer, extra)) {
+            Ok(next) => Ok(next),
+            Err(err) => {
+                let notes = extra["diagnostics"]["warnings"]
+                    .as_array_mut()
+                    .context("缺少诊断信息")?;
+                notes.push(json!(format!("运气复评中断，下次重新起算（{err:#}）")));
+                Ok(Some(luck::Session::new()?))
+            }
+        }
+    }
+}
+
 impl From<Value> for FrameOutput {
     fn from(payload: Value) -> Self {
         Self {
@@ -186,58 +412,7 @@ impl From<Value> for FrameOutput {
     }
 }
 
-fn choose(game: &IslandGame, actions: &[Action], config: IslandConfig, seed: u64) -> Result<Selection> {
-    ensure!(!actions.is_empty(), "候选为空");
-    let mut decision = StdRng::seed_from_u64(seed);
-    let mut scores = vec![Score::default(); actions.len()];
-    let mut terminal = Vec::new();
-    let (index, source, kept) = if actions.len() == 1 {
-        (0, "forced_single", 1)
-    } else if config.search.search_n == 0 {
-        let i = IslandTrainer::new(config).select_action(game, actions, &mut decision)?;
-        (i, "baseline", actions.len())
-    } else {
-        let trainer = IslandSearchTrainer::new(config)?;
-        let output = trainer.search_root(game, actions, &mut decision)?;
-        let chosen = *output.actions.get(output.best_action_idx).context("精搜下标越界")?;
-        ensure!(
-            output.actions.len() == output.action_results.len()
-                && output.actions.len() == output.terminal_results.len(),
-            "精搜结果数量不匹配"
-        );
-        // 精搜按原候选下标回填，不能把终局统计的位置当成动作编号。
-        if !matches!(actions.first(), Some(Action::Plan(_))) {
-            terminal.resize(actions.len(), [0.0; 6]);
-            for (&i, stats) in output.actions.iter().zip(&output.terminal_results) {
-                *terminal.get_mut(i).context("终局统计下标越界")? = [
-                    stats.speed.mean(),
-                    stats.stamina.mean(),
-                    stats.power.mean(),
-                    stats.guts.mean(),
-                    stats.wisdom.mean(),
-                    stats.pt.mean(),
-                ];
-            }
-        }
-        for (&i, result) in output.actions.iter().zip(&output.action_results) {
-            let score = scores.get_mut(i).context("候选映射越界")?;
-            ensure!(result.count() > 0 && result.mean().is_finite(), "候选没有有效采样");
-            *score = Score {
-                mean_score: Some(result.mean()),
-                samples: result.count(),
-            };
-        }
-        (chosen, "search", output.actions.len())
-    };
-    ensure!(index < actions.len(), "中选下标越界");
-    Ok(Selection {
-        index,
-        source,
-        kept,
-        scores,
-        terminal,
-    })
-}
+type BeforeSearch<'a> = dyn FnMut(Preview<'_>) -> Result<()> + 'a;
 
 struct Decision {
     response: Value,
@@ -253,20 +428,22 @@ impl Engine {
             frame: req.frame,
             planning: req.planning,
             observed_panels: req.observed_panels,
+            event: None,
         };
-        Ok(self
-            .evaluate(&input, config, req.search.seed, |_, _, _| Ok(()))?
-            .response)
+        Ok(self.evaluate(&input, config, req.search.seed, None)?.response)
     }
 
     pub(crate) fn plugin_decision(
         &self,
         value: &Value,
         game_id: u64,
-        ready: impl FnOnce(&IslandGame, &PioneerDecision, &[Action]) -> Result<()>,
-    ) -> Result<FrameOutput, Failure> {
+        mut ready: impl FnMut(Preview<'_>) -> Result<()>,
+    ) -> Result<(FrameOutput, Option<Observation>), Failure> {
         let input = pioneer::decode(value, &self.data).map_err(|e| Failure::invalid(format!("{e:#}")))?;
-        let decision = self.evaluate(&input, self.config.clone(), self.base.sim.seed, ready)?;
+        if let Some(event) = &input.event {
+            return self.event_decision(&input.frame, event, game_id, ready);
+        }
+        let decision = self.evaluate(&input, self.config.clone(), self.base.sim.seed, Some(&mut ready))?;
         Ok(decision.envelope(game_id, &input)?)
     }
 
@@ -275,7 +452,7 @@ impl Engine {
         req: &PioneerDecision,
         config: IslandConfig,
         seed: u64,
-        ready: impl FnOnce(&IslandGame, &PioneerDecision, &[Action]) -> Result<()>,
+        ready: Option<&mut BeforeSearch<'_>>,
     ) -> Result<Decision, Failure> {
         let start = Instant::now();
         let root = req
@@ -293,8 +470,16 @@ impl Engine {
         }
         let game = root.game();
         let actions = game.list_actions().map_err(Failure::conflict)?;
-        ready(game, req, &actions)?;
-        let choose_root = || choose(game, &actions, config, seed);
+        let online = ready.is_some();
+        if let Some(ready) = ready {
+            ready(Preview::Board {
+                game,
+                input: req,
+                actions: &actions,
+                searching: config.search.search_n > 0 && actions.len() > 1,
+            })?;
+        }
+        let choose_root = || Selection::choose(game, &actions, config, seed, online);
         let pick = self.pool.install(choose_root)?;
         let i = pick.index;
         let diagnostics = json!({"elapsed_ms": start.elapsed().as_millis(), "warnings": root.warnings});
@@ -338,34 +523,21 @@ impl Engine {
 }
 
 impl Decision {
-    fn envelope(mut self, game_id: u64, input: &PioneerDecision) -> Result<FrameOutput> {
-        let day = input.frame.state.turn;
+    fn envelope(mut self, game_id: u64, input: &PioneerDecision) -> Result<(FrameOutput, Option<Observation>)> {
         let mut plans = Vec::new();
-        let index = self.pick.index;
-        let plan = matches!(self.actions[index], Action::Plan(_));
-        let winner = self.pick.scores[index];
-        let mut scores = Vec::new();
         let mut descriptions = Vec::new();
-        let mut selected = None;
-        for (i, (action, score)) in self.actions.iter().zip(&self.pick.scores).enumerate() {
-            // 规划空间大，只展示精搜保留的计划。基策无采样时只展示中选计划。
-            if plan && i != index && score.samples == 0 {
-                continue;
-            }
-            if i == index {
-                selected = Some(scores.len());
-            }
+        for i in self.pick.visible(input.planning.is_some()) {
+            let action = self.actions.get(i).context("候选行动下标越界")?;
             if let Action::Plan(plan) = action {
                 plans.push(*plan);
             }
-            scores.push(score.mean_score);
             descriptions.push(action_label(action)?);
         }
         self.response["single_mode_chara_id"] = json!(game_id);
-        self.response["source"] = json!(self.pick.source);
-        let action_index = selected.context("中选动作未进入展示候选")?;
-        let stats = if let Some(planning) = &input.planning {
-            let winner = plans.get(action_index).context("中选计划下标越界")?;
+        let (kind, stats) = if let Some(planning) = &input.planning {
+            let Some(Action::Plan(winner)) = self.actions.get(self.pick.index) else {
+                anyhow::bail!("中选计划下标越界");
+            };
             let cost = winner.targets().iter().try_fold(0u32, |sum, target| {
                 let edge = planning
                     .legal_upgrades
@@ -375,23 +547,12 @@ impl Decision {
                 sum.checked_add(edge.cost).context("计划费用溢出")
             })?;
             let remaining = planning.planning_cost.checked_sub(cost).context("计划费用超出预算")?;
-            FrameStats::Plans { plans, cost, remaining }
+            ("plan", FrameStats::Plans { plans, cost, remaining })
         } else {
-            FrameStats::Actions(self.pick.terminal)
+            ("train", FrameStats::None)
         };
-        let payload = DecisionEnvelope {
-            turn: i32::from(day) - 1,
-            scenario: island_ai::SCENARIO_KEY,
-            decision_kind: if plan { "plan" } else { "train" },
-            action_index,
-            score: winner.mean_score.unwrap_or(0.0),
-            candidate_scores: &scores,
-            candidate_descriptions: &descriptions,
-            candidate_n: i64::from(winner.samples),
-            scenario_extra: self.response,
-        }
-        .to_json();
-        Ok(FrameOutput { payload, stats })
+        self.pick
+            .publish(input.frame.state.turn, kind, self.response, descriptions, stats)
     }
 }
 
@@ -408,5 +569,51 @@ fn action_label(action: &Action) -> Result<String> {
             Ok(labels.join(" → "))
         }
         _ => Ok(action.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn frame() -> Result<OnlineFrame> {
+        let mut value: Value = serde_json::from_str(include_str!("../../tests/bridge_t1.json"))?;
+        let fields = value.as_object_mut().context("缺少请求字段")?;
+        fields.remove("cmd");
+        fields.remove("id");
+        Ok(serde_json::from_value::<Request>(value)?.frame)
+    }
+
+    #[test]
+    fn board_preview_reports_search_only_for_multiple_actions_with_budget() -> Result<()> {
+        let engine = Engine::online(&island_core::testing::data_dir(), Some(7), Some(2))?;
+        for (budget, single, source) in [(0, false, "baseline"), (2, true, "forced_single"), (2, false, "search")] {
+            let mut input = PioneerDecision {
+                frame: frame()?,
+                planning: None,
+                observed_panels: Some(Vec::new()),
+                event: None,
+            };
+            input.frame.home_constraints.enabled_commands = if single { vec![301] } else { vec![301, 701] };
+            let mut config = engine.config.clone();
+            config.search.search_n = budget;
+            let mut searching = None;
+            let mut ready = |preview: Preview<'_>| {
+                assert_eq!(preview.forced_position().is_some(), single);
+                if let Preview::Board { searching: active, .. } = preview {
+                    searching = Some(active);
+                }
+                Ok(())
+            };
+            let decision = engine
+                .evaluate(&input, config, 7, Some(&mut ready))
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            assert_eq!(searching, Some(source == "search"));
+            let (frame, _) = decision.envelope(7, &input)?;
+            let extra = &frame.payload["scenario_extra"];
+            assert_eq!(extra["decision_source"], source);
+            assert!(extra.get("source").is_none());
+        }
+        Ok(())
     }
 }

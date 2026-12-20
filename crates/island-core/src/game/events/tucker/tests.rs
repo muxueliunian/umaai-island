@@ -420,12 +420,12 @@ fn failed_outing_keeps_the_action_and_retries_the_whole_reward() -> Result<()> {
 
 #[test]
 fn extra_uses_the_outing_day_and_level_not_the_construction_band() -> Result<()> {
-    assert_eq!(outing_extra(7, 50, true), None);
-    assert_eq!(outing_extra(8, 40, true), Some(30));
-    assert_eq!(outing_extra(8, 41, true), Some(80));
-    assert_eq!(outing_extra(60, 1, false), Some(0));
-    assert_eq!(outing_extra(60, 50, true), Some(80));
-    assert_eq!(outing_extra(61, 50, true), None);
+    assert_eq!(Tucker::outing_extra(7, 50, true), None);
+    assert_eq!(Tucker::outing_extra(8, 40, true), Some(30));
+    assert_eq!(Tucker::outing_extra(8, 41, true), Some(80));
+    assert_eq!(Tucker::outing_extra(60, 1, false), Some(0));
+    assert_eq!(Tucker::outing_extra(60, 50, true), Some(80));
+    assert_eq!(Tucker::outing_extra(61, 50, true), None);
 
     let mut game = test_game()?;
     let mut rng = StdRng::seed_from_u64(60);

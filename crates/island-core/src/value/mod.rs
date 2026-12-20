@@ -3,7 +3,10 @@
 mod events;
 #[cfg(test)]
 mod injury_tests;
+mod online;
 mod resources;
+
+pub use online::{EventPresentation, EventRestoreError, EventRoot};
 
 use anyhow::{Context, Result, ensure};
 use umaai_core::Data;
@@ -15,7 +18,7 @@ use crate::config::{IslandTrainerConfig, PlanningWeights};
 use crate::game::{Action, Admission, EvalState, IslandGame, Training, TrainingFailure, apply_layer};
 
 /// 无内部随机状态的局面、动作及事件估值器。所有输入均为已知的行动前信息。
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct IslandValue {
     weights: IslandTrainerConfig,
 }
@@ -134,6 +137,13 @@ impl IslandValue {
     /// 按事件内的原始选项下标计算各结果的加权期望。越界或无有效结果时报错。
     pub fn score_event_choice(&self, game: &IslandGame, event: &EventData, choice: usize) -> Result<f64> {
         finite(self.board(game)?.event(event, choice, 1.0)?)
+    }
+
+    pub(crate) fn event_development(&self, game: &IslandGame, gain: u16) -> Result<f64> {
+        if gain == 0 {
+            return Ok(0.0);
+        }
+        finite(self.board(game)?.development(gain, false)?)
     }
 }
 
@@ -325,6 +335,30 @@ mod tests {
         assert!(board.vital(90) - board.vital(80) > board.vital(100) - board.vital(90));
         board.day = 77;
         assert_eq!(board.recover(50), 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn optional_race_incentive_tracks_the_projected_fan_shortfall() -> Result<()> {
+        let mut game = test_race_panel(102902, 20)?;
+        game.set_race_filter(20, 1)?;
+        let value = IslandValue::default();
+        let mut last_score = f64::INFINITY;
+        for (ground, distance) in [(7, 6), (5, 7), (7, 4), (3, 7)] {
+            game.set_race_aptitudes(crate::Aptitudes {
+                ground: [ground; 2],
+                distance: [distance; 4],
+                style: [1; 4],
+            })?;
+            let fans = game.race_fans_preview(20, 633)?;
+            let score = value.score_action(&game, &Action::Race)?;
+            assert!(score < last_score);
+            last_score = score;
+            let mut enough = game.clone();
+            enough.set_fan_count(20, 1000)?;
+            let incentive = score - value.score_action(&enough, &Action::Race)?;
+            assert!((incentive - 1000.0 * f64::from(fans.min(650)) / 650.0).abs() < 1e-8);
+        }
         Ok(())
     }
 

@@ -185,7 +185,7 @@ impl IslandGame {
         if schedule::camp(day) || (self.stage == Stage::Train && self.target_today(day)?) {
             ensure!(*active == TuckerEffect::default(), "合宿或目标赛日的塔克当日效果应为零");
         }
-        if self.stage == Stage::Train || day == 3 {
+        if !self.stage.after_action(day) {
             ensure!(*next == TuckerEffect::default(), "行动前不能预知行动后的塔克效果");
         }
         self.tucker.install_effects(active, next);
@@ -253,7 +253,7 @@ impl IslandGame {
             ensure!(ordinary == Some(input.training_levels), "非合宿的有效与普通等级不一致");
         }
         if let Some(counts) = input.train_click_counts {
-            let past = input.turn - u8::from(self.stage == Stage::Train || input.turn == 3);
+            let past = input.turn - u8::from(!self.stage.after_action(input.turn));
             ensure!(
                 counts.iter().map(|&v| u64::from(v)).sum::<u64>() <= u64::from(past),
                 "训练成功次数超过已行动日数"

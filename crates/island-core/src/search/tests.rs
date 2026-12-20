@@ -1,3 +1,5 @@
+mod event;
+
 use std::sync::Arc;
 
 use umaai::Config;
@@ -130,6 +132,15 @@ fn narrow_plan_race_maps_winner_back_to_the_original_actions() -> Result<()> {
     assert_eq!(fine.output.actions, out.actions);
     assert!(out.actions.iter().all(|i| coarse.output.actions.contains(i)));
     assert_eq!(fine.output.terminal_results, out.terminal_results);
+    let mut online_rng = StdRng::seed_from_u64(51);
+    let online = trainer.search_online(&game, &actions, &mut online_rng)?;
+    assert_eq!(online.output.actions, out.actions);
+    assert_eq!(online.output.terminal_results, out.terminal_results);
+    assert_eq!(online.output.best_action_idx, out.best_action_idx);
+    let hand = trainer.policy.hand.select_action(&game, &actions, &mut rng.clone())?;
+    assert_eq!(online.hand_index, hand);
+    assert_eq!(online.recheck.samples_per_action(), 1);
+    assert_eq!(online_rng, rng);
     assert_eq!(game, before);
     let mut untouched = rng.clone();
     assert_eq!(trainer.shortlist(&game, &actions[..2], &mut untouched, drop)?, [0, 1]);
@@ -141,7 +152,87 @@ fn narrow_plan_race_maps_winner_back_to_the_original_actions() -> Result<()> {
     let mut with_recheck = StdRng::seed_from_u64(51);
     assert_eq!(enabled.select_action(&game, &actions, &mut with_recheck)?, picked);
     assert_eq!(with_recheck, rng);
+    let mut risk_rng = StdRng::seed_from_u64(51);
+    let reused = enabled.search_online(&game, &actions, &mut risk_rng)?;
+    assert_eq!(reused.recheck.basis()?, online.recheck.basis()?);
+    assert_eq!(reused.output.terminal_results, online.output.terminal_results);
+    assert_eq!(reused.hand_index, online.hand_index);
+    assert_eq!(risk_rng, rng);
     assert_eq!(game, before);
+    Ok(())
+}
+
+#[test]
+fn online_review_pairs_actual_and_hand_without_advancing_the_decision_stream() -> Result<()> {
+    fn thread_safe<T: Send + Sync>() {}
+    thread_safe::<PairedReview>();
+    let game = root(75, Stage::Train)?;
+    let actions = game.list_actions()?;
+    assert!(actions.len() > 1);
+    let mut config = IslandConfig::default();
+    for (n, per_action) in [(1, 0), (7, 3), (300, 128)] {
+        config.search.search_n = n;
+        let trainer = IslandSearchTrainer::new(config.clone())?;
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut original = rng.clone();
+        let online = trainer.search_online(&game, &actions, &mut rng)?;
+        let control = trainer.search_root(&game, &actions, &mut original)?;
+        assert_eq!(online.output.terminal_results, control.terminal_results);
+        assert_eq!(online.output.best_action_idx, control.best_action_idx);
+        assert_eq!(rng, original);
+        let review = online.recheck;
+        assert_eq!(review.samples_per_action(), per_action);
+        if per_action == 0 {
+            assert!(review.basis().is_err());
+            continue;
+        }
+        let hand = online.hand_index;
+        let same = review.evaluate(hand)?;
+        assert!(same.same_as_hand);
+        assert_eq!(same.hand_official, same.actual_official);
+        assert_eq!(same.total_samples, per_action);
+        let other = (hand + 1) % actions.len();
+        assert!(review.evaluate(other).is_err());
+        let again = trainer.search_online(&game, &actions, &mut StdRng::seed_from_u64(42))?;
+        assert!(review.same_root(&again.recheck));
+        let paired = again.recheck.evaluate(other)?;
+        assert_eq!(paired.hand_official, same.hand_official);
+        assert_eq!(paired.total_samples, per_action * 2);
+        // 同时评两项作为对照，分开的两次复评必须逐项复用同一批独立场景。
+        let seed = umaai_core::rng::decision_seed(game.rule_master().context("缺少种子")?, 74, 1, 0);
+        let pair = [actions[hand].clone(), actions[other].clone()];
+        let expected = independent_search(&trainer.policy.search, per_action).search(
+            &game,
+            &pair,
+            &mut StdRng::seed_from_u64(seed),
+            IslandTerminal::of,
+        )?;
+        assert_eq!(paired.hand_official, expected.terminal_results[0].official_score.mean());
+        assert_eq!(
+            paired.actual_official,
+            expected.terminal_results[1].official_score.mean()
+        );
+        assert_eq!(again.recheck.evaluate(other)?, paired);
+        assert_eq!(rng, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn same_root_requires_the_same_rollout_weights_even_when_the_hand_is_unchanged() -> Result<()> {
+    let game = root(75, Stage::Train)?;
+    let actions = game.list_actions()?;
+    let review =
+        |config| IslandSearchTrainer::new(config)?.search_online(&game, &actions, &mut StdRng::seed_from_u64(3));
+    let mut config = IslandConfig::default();
+    config.search.search_n = 2;
+    let first = review(config.clone())?;
+    // T75 已清券，两份基策在当前根上选择相同，但估值配置不同。
+    config.trainer.ticket_weight += 1.0;
+    let other = review(config)?;
+    assert_eq!(first.hand_index, other.hand_index);
+    assert_eq!(first.output.actions, other.output.actions);
+    assert!(!first.recheck.same_root(&other.recheck));
     Ok(())
 }
 

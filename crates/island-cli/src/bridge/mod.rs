@@ -10,7 +10,7 @@ use island_core::game::restore::RestoreError;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub(crate) use decide::{FrameOutput, FrameStats};
+pub(crate) use decide::{FrameOutput, FrameStats, Preview};
 pub(crate) use init::Engine;
 
 #[derive(Debug, Serialize)]

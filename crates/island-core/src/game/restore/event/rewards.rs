@@ -1,0 +1,484 @@
+//! 台服奖励预览。select_index 对应真实按钮，同号多行是互斥结果。
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use rand::Rng;
+use serde::Deserialize;
+use umaai_core::gamedata::{ActionValue, EventChoice, EventData, ExtraStatus};
+use umaai_core::{Data, Ill, UmaFlags};
+use umasim::game::{FriendOutState, Game, PersonType};
+
+use super::{EventInput, IslandGame};
+use crate::Action;
+use crate::game::rewards::TrainerEffects;
+
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct RewardRow {
+    pub(super) select_index: u32,
+    gain_param_array: Vec<Param>,
+    prob: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Param {
+    display_id: u32,
+    effect_value_0: i32,
+    effect_value_1: i32,
+    effect_value_2: i32,
+}
+
+fn stat_slot(value: &mut ActionValue, key: i32) -> Result<&mut i32> {
+    match key {
+        1..=5 => Ok(&mut value.status_pt[(key - 1) as usize]),
+        10 => Ok(&mut value.vital),
+        11 => Ok(&mut value.max_vital),
+        20 => Ok(&mut value.motivation),
+        30 => Ok(&mut value.status_pt[5]),
+        _ => bail!("未知奖励参数 {key}"),
+    }
+}
+
+impl RewardRow {
+    // 允许预览省略共通奖励，已经列出的每项须与本体吻合且只能出现一次。
+    pub(super) fn check_third_outing(&self, game: &IslandGame) -> Result<()> {
+        ensure!(
+            self.prob != Some(0) && !self.gain_param_array.is_empty(),
+            "第三段外出预览无效"
+        );
+        let (mut value, specialty) = game.third_outing_preview(self.select_index)?;
+        let mut specialty = i32::from(specialty);
+        if game.uma.flags.aijiao {
+            value.friendship += 2;
+        }
+        let take = |expected: &mut i32, amount: i32| amount > 0 && amount == std::mem::take(expected);
+        for p in &self.gain_param_array {
+            let matches = match (p.display_id, p.effect_value_0, p.effect_value_1) {
+                (1, key, n) => take(stat_slot(&mut value, key)?, n),
+                (4, 9049, n) => take(&mut value.friendship, n),
+                (13, n, 0) => value.status_pt[..5].iter_mut().all(|v| take(v, n)),
+                (46, n, 0) => take(&mut specialty, n),
+                _ => false,
+            };
+            ensure!(matches && p.effect_value_2 == 0, "塔克第三段外出预览与本体奖励冲突");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Skills {
+    skill_groups: BTreeMap<u32, (u32, u8)>,
+}
+
+fn limited(name: &str, amount: i32, actual: i32) -> String {
+    match actual {
+        n if n == amount => format!("{name}{amount:+}"),
+        0 if amount > 0 => format!("{name}{amount:+}〔已满〕"),
+        _ => format!("{name}{amount:+}〔实{actual:+}〕"),
+    }
+}
+
+fn condition_names(flags: &UmaFlags) -> String {
+    let ill = flags.ill;
+    let mut names = Vec::new();
+    for (active, name) in [
+        (flags.qiezhe, "切者"),
+        (flags.aijiao, "爱娇"),
+        (flags.good_trainer, "练习上手○"),
+        (ill.contains(Ill::NIGHT), "熬夜"),
+        (ill.contains(Ill::LAZY), "懒惰成性"),
+        (ill.contains(Ill::SKIN), "皮肤粗糙"),
+        (ill.contains(Ill::FAT), "变胖"),
+        (ill.contains(Ill::HEADACHE), "偏头痛"),
+        (flags.bad_trainer || ill.contains(Ill::BAD_TRAINER), "练习下手"),
+        (ill.contains(Ill::UNKNOWN), "未知病"),
+        (ill.contains(Ill::ANY), "任意病"),
+    ] {
+        if active {
+            names.push(name.to_owned());
+        }
+    }
+    for (count, name) in [
+        (flags.positive_thinking_count, "正向思考"),
+        (flags.lucky_count, "幸运体质"),
+        (flags.refresh_mind, "休息的心得"),
+    ] {
+        if count == 1 {
+            names.push(name.to_owned());
+        } else if count > 1 {
+            names.push(format!("{name}×{count}"));
+        }
+    }
+    names.join("、")
+}
+
+static SKILLS: LazyLock<serde_json::Result<Skills>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../../../../data/tw_pioneer.json")));
+
+#[derive(Clone, Debug, PartialEq)]
+struct Tip {
+    id: u32,
+    group: u32,
+    rarity: u8,
+    levels: u8,
+}
+
+impl Tip {
+    fn new(id: u32, amount: i32) -> Result<Self> {
+        let skills = SKILLS.as_ref().map_err(|e| anyhow!("台服技能表读取失败：{e}"))?;
+        let &(group, rarity) = skills.skill_groups.get(&id).context("未知灵感技能")?;
+        ensure!((1..=5).contains(&amount), "灵感等级越界");
+        Ok(Self {
+            id,
+            group,
+            rarity,
+            levels: amount as u8,
+        })
+    }
+
+    fn apply(&self, game: &mut IslandGame) -> Result<()> {
+        game.add_skill_hint(self.group, self.rarity, self.levels)
+    }
+
+    fn label(&self, actual: i32) -> Result<String> {
+        let id = self.id.to_string();
+        let name = Data::get()?
+            .text
+            .get("47")
+            .and_then(|names| names.get(&id))
+            .unwrap_or(&id);
+        let gain = limited("灵感", self.levels.into(), actual);
+        Ok(format!("{name} {gain}"))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Gain {
+    pub(super) row: EventChoice,
+    pub(super) target: Option<usize>,
+    tips: Vec<Tip>,
+    unlock: bool,
+    development: u16,
+    from_preview: bool,
+}
+
+impl Gain {
+    // 台服给出含爱娇的总增量；理事长加练固定为 5。基策与结算都从同一基础值加回一次。
+    pub(super) fn observed_bond(&mut self, game: &IslandGame, slot: usize, amount: i32) -> Result<()> {
+        ensure!(self.target.replace(slot).is_none(), "多次牵绊奖励尚未支持");
+        let base = amount - if game.uma.flags.aijiao { 2 } else { 0 };
+        ensure!(base > 0, "牵绊基础值无效");
+        self.row.value.friendship = base;
+        Ok(())
+    }
+
+    fn stat(&mut self, key: i32, gain: i32) -> Result<()> {
+        let dest = stat_slot(&mut self.row.value, key)?;
+        *dest = dest.checked_add(gain).context("奖励数值越界")?;
+        Ok(())
+    }
+
+    fn random_stats(&mut self, count: u8, value: i32) -> Result<()> {
+        ensure!(self.row.extra_status.is_none(), "多次随机属性尚未支持");
+        self.row.extra_status = Some(ExtraStatus::Random { count, value });
+        Ok(())
+    }
+
+    pub(super) fn training_gain(&mut self, command: Option<u16>, day: u8, amount: i32) -> Result<()> {
+        let id = command.context("加练缺少本日训练指令")?;
+        if id == 3101 {
+            return self.random_stats(1, amount);
+        }
+        for axis in 0..5 {
+            if Action::Train(axis).command_id(day)? == Some(id) {
+                return self.stat(i32::from(axis) + 1, amount);
+            }
+        }
+        bail!("加练无法对应训练指令 {id}")
+    }
+
+    fn apply_param(&mut self, p: &Param, card: u32, command: Option<u16>, game: &IslandGame) -> Result<()> {
+        let (key, amount) = (p.effect_value_0, p.effect_value_1);
+        let display = p.display_id;
+        ensure!(p.effect_value_2 == 0, "奖励类别 {display} 含未支持的附加参数");
+        ensure!((0..=10000).contains(&amount), "奖励数量越界");
+        match display {
+            1 | 2 => self.stat(key, if display == 1 { amount } else { -amount })?,
+            4 => {
+                let slot = match key {
+                    9002 => game.person_index_of_type(PersonType::Yayoi),
+                    9003 => game.person_index_of_type(PersonType::Reporter),
+                    _ => game
+                        .person_index_of_card(card)
+                        .filter(|&i| game.deck.get(i).is_some_and(|c| c.data.chara_id == key as u32)),
+                };
+                self.observed_bond(game, slot.context("未识别预览牵绊对象")?, amount)?;
+            }
+            5 if card != 0 && game.person_index_of_card(card).is_none() => {}
+            6 => self.tips.push(Tip::new(key.try_into()?, amount)?),
+            9 => TrainerEffects::add_event_condition(&mut self.row, key.try_into()?)?,
+            11 if key == 9049 => self.unlock = true,
+            13 if (1..=1000).contains(&key) => {
+                for axis in 1..=5 {
+                    self.stat(axis, key)?;
+                }
+            }
+            14 | 34 if (1..=5).contains(&key) => {
+                self.random_stats(key as u8, if display == 14 { amount } else { -amount })?;
+            }
+            15 | 16 => self.cure(game, if display == 15 { 6 } else { key })?,
+            19 | 20 if (1..=1000).contains(&key) => {
+                self.training_gain(command, game.day()?, if display == 19 { key } else { -key })?;
+            }
+            45 => {
+                self.development = self
+                    .development
+                    .checked_add(key.try_into()?)
+                    .context("发展 Pt 奖励溢出")?;
+            }
+            _ => bail!("未支持的台服奖励类别 {display}（参数 {key}）"),
+        }
+        Ok(())
+    }
+
+    pub(super) fn cure(&mut self, game: &IslandGame, count: i32) -> Result<()> {
+        let ill = game.uma.flags.ill;
+        ensure!(ill.bits().count_ones() <= u32::try_from(count)?, "随机治疗对象不明");
+        if !ill.is_empty() || game.uma.flags.bad_trainer {
+            self.row.remove_flags = Some(UmaFlags {
+                ill,
+                bad_trainer: game.uma.flags.bad_trainer,
+                ..Default::default()
+            });
+        }
+        Ok(())
+    }
+
+    fn data(&self, story: u32) -> Result<EventData> {
+        Ok(EventData {
+            id: story,
+            person_index: self.target.map(i32::try_from).transpose()?,
+            choices: vec![vec![self.row.clone()]],
+            ..Default::default()
+        })
+    }
+
+    fn apply(&self, story: u32, game: &mut IslandGame, rng: &mut impl Rng) -> Result<()> {
+        if story == 809049004 {
+            ensure!(
+                self.unlock && game.friend.out_state == FriendOutState::BeforeUnlock,
+                "塔克解锁时点或奖励冲突"
+            );
+            // 切到已解锁，避免 resolve_event 额外执行模拟器预设的解锁分支。
+            game.friend.out_state = FriendOutState::AfterUnlock;
+        }
+        let event = self.data(story)?;
+        // 台服预览已含卡面倍率。只屏蔽本次结算的乘算，保留剧情编号和后续友人事件。
+        let masked = self.from_preview && game.friend_event_ids.remove(&story);
+        let result = game.resolve_event(&event, 0, rng);
+        if masked {
+            game.friend_event_ids.insert(story);
+        }
+        result?;
+        for tip in &self.tips {
+            tip.apply(game)?;
+        }
+        if self.development > 0 {
+            let day = game.day()?;
+            game.progress_mut()?.credit_online_event(day, self.development)?;
+        }
+        Ok(())
+    }
+
+    fn preview(&self, story: u32, game: &IslandGame) -> Result<(Preview, String)> {
+        if self.development > 0 {
+            game.progress()?
+                .clone()
+                .credit_online_event(game.day()?, self.development)?;
+        }
+        let mut scored = self.clone();
+        let mut parts = Vec::new();
+        if !self.tips.is_empty() {
+            let mut after = game.clone();
+            for tip in &self.tips {
+                let before = after.uma.total_hints;
+                tip.apply(&mut after)?;
+                parts.push(tip.label(after.uma.total_hints - before)?);
+            }
+            scored.row.value.hint_level += after.uma.total_hints - game.uma.total_hints;
+        }
+        let gain = &scored.row.value;
+        for (name, delta) in ["速", "耐", "力", "根", "智", "技能Pt"].into_iter().zip(gain.status_pt) {
+            if delta != 0 {
+                parts.push(format!("{name}{delta:+}"));
+            }
+        }
+        let cap = game
+            .uma
+            .max_vital
+            .checked_add(gain.max_vital)
+            .context("事件体力上限溢出")?;
+        ensure!(cap > 0, "事件后体力上限无效");
+        if gain.vital != 0 {
+            let vital = game.uma.vital.saturating_add(gain.vital).clamp(0, cap) - game.uma.vital;
+            parts.push(limited("体力", gain.vital, vital));
+        }
+        if gain.motivation != 0 {
+            let mut uma = game.uma.clone();
+            uma.add_motivation(gain.motivation);
+            parts.push(limited("干劲", gain.motivation, uma.motivation - game.uma.motivation));
+        }
+        for (name, delta) in [
+            ("上限", gain.max_vital),
+            ("灵感", self.row.value.hint_level),
+            ("发展Pt", i32::from(self.development)),
+        ] {
+            if delta != 0 {
+                parts.push(format!("{name}{delta:+}"));
+            }
+        }
+        if let Some(slot) = self.target {
+            let before = game.persons().get(slot).context("事件牵绊对象越界")?.friendship;
+            let charm = if gain.friendship > 0 && game.uma.flags.aijiao {
+                2
+            } else {
+                0
+            };
+            let gross = gain.friendship + charm;
+            let net = gross.min(100 - before);
+            parts.push(limited("牵绊", gross, net));
+        }
+        if let Some(extra) = self.row.extra_status {
+            parts.push(extra.to_string());
+        }
+        if let Some(flags) = &self.row.add_flags {
+            parts.push(condition_names(flags));
+        }
+        if let Some(flags) = &self.row.remove_flags {
+            parts.push(format!("治疗{}", condition_names(flags)));
+        }
+        if self.unlock {
+            parts.push("解锁外出".into());
+        }
+        if parts.is_empty() {
+            parts.push("无净增益".into());
+        }
+        Ok((Preview::General(scored.data(story)?, self.development), parts.join(" ")))
+    }
+}
+
+#[derive(PartialEq)]
+enum Reward {
+    General(Gain),
+    Tucker(u32),
+}
+
+pub(crate) enum Preview {
+    General(EventData, u16),
+    Tucker(Box<IslandGame>),
+}
+
+pub(crate) struct Effect {
+    story: u32,
+    reward: Reward,
+    weight: Option<u32>,
+}
+
+impl Effect {
+    pub(super) fn general(story: u32, gain: Gain) -> Self {
+        Self {
+            story,
+            reward: Reward::General(gain),
+            weight: None,
+        }
+    }
+
+    pub(super) fn tucker(story: u32, number: u32) -> Self {
+        Self {
+            story,
+            reward: Reward::Tucker(number),
+            weight: None,
+        }
+    }
+
+    fn weighted(story: u32, gain: Gain, weight: Option<u32>) -> Result<Self> {
+        ensure!(weight != Some(0), "结果权重必须为正");
+        Ok(Self {
+            story,
+            reward: Reward::General(gain),
+            weight,
+        })
+    }
+
+    pub(crate) fn weight(&self) -> Option<u32> {
+        self.weight
+    }
+
+    /// 预览数值已含友人倍率时，仅在估值副本中禁用本剧情的额外乘算。
+    pub(crate) fn preview_game<'a>(&self, game: &'a IslandGame) -> Cow<'a, IslandGame> {
+        let mut source = Cow::Borrowed(game);
+        if let Reward::General(gain) = &self.reward
+            && gain.from_preview
+            && game.friend_event_ids.contains(&self.story)
+        {
+            source.to_mut().friend_event_ids.remove(&self.story);
+        }
+        source
+    }
+
+    pub(super) fn apply(&self, game: &mut IslandGame, rng: &mut impl Rng) -> Result<()> {
+        match &self.reward {
+            Reward::General(gain) => gain.apply(self.story, game, rng),
+            Reward::Tucker(number) => game.tucker_choice(self.story, *number),
+        }
+    }
+
+    pub(crate) fn preview(&self, game: &IslandGame) -> Result<(Preview, String)> {
+        match &self.reward {
+            Reward::General(gain) => gain.preview(self.story, game),
+            Reward::Tucker(number) => {
+                let mut next = game.clone();
+                next.tucker_choice(self.story, *number)?;
+                let label = match (self.story, number) {
+                    (809049004, 1) => "回复体力、技能Pt、解锁外出".to_owned(),
+                    (809049004, _) => "速耐根、直线回复、解锁外出".to_owned(),
+                    (809049013, 1) => format!("体力{:+}", next.uma.vital - game.uma.vital),
+                    (809049013, _) => "五维、技能Pt".to_owned(),
+                    _ => format!(
+                        "发展Pt{:+} 技能Pt+3",
+                        next.eval_state().points - game.eval_state().points
+                    ),
+                };
+                Ok((Preview::Tucker(Box::new(next)), label))
+            }
+        }
+    }
+}
+
+impl EventInput {
+    pub(super) fn preview(&self, game: &IslandGame, rows: &[RewardRow], number: u32) -> Result<Vec<Effect>> {
+        let mut effects = Vec::new();
+        for row in rows.iter().filter(|r| r.select_index == number) {
+            let mut gain = Gain {
+                from_preview: true,
+                ..Default::default()
+            };
+            ensure!(!row.gain_param_array.is_empty(), "奖励预览为空");
+            for p in &row.gain_param_array {
+                gain.apply_param(p, self.support_card_id, self.last_command_id, game)?;
+            }
+            ensure!(gain.unlock == (self.story_id == 809049004), "塔克解锁奖励与剧情不符");
+            effects.push(Effect::weighted(self.story_id, gain, row.prob)?);
+        }
+        if let Some(first) = effects.first()
+            && effects.iter().all(|r| r.reward == first.reward)
+        {
+            effects.truncate(1);
+        }
+        ensure!(!effects.is_empty(), "选项 {number} 缺少奖励预览");
+        Ok(effects)
+    }
+}

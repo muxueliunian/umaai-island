@@ -199,13 +199,13 @@ impl Races {
         warnings: &mut Vec<String>,
     ) -> Result<BTreeSet<u32>> {
         home.check_route(base.uma.uma_id, day, warnings)?;
-        if stage == Stage::Plan {
+        if stage != Stage::Train {
             ensure!(
                 home.goal_due.is_none() && home.available_races.is_empty(),
-                "规划阶段不能锁定报名节目"
+                "非行动阶段不能锁定报名节目"
             );
         }
-        let through = if stage == Stage::Plan && day != 3 { day } else { day - 1 };
+        let through = if stage.after_action(day) { day } else { day - 1 };
         self.restore_results(base, &home.race_history, through)?;
         home.offers()
     }

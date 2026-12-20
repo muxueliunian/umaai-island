@@ -128,6 +128,9 @@ fn missing_facts_stop_decisions_and_repeated_requests_ignore_failed_frames() -> 
     assert_eq!(ready["ok"], true, "{ready}");
     let mut request = turn_one()?;
     let mut bad_search = request.clone();
+    bad_search["search"]["darc"] = json!("false");
+    bridge.reject(&bad_search, "invalid_request")?;
+    bad_search["search"]["darc"] = json!(false);
     bad_search["search"]["verify_panels"] = json!(false);
     bridge.reject(&bad_search, "invalid_request")?;
     bad_search["search"]["verify_panels"] = json!(true);
@@ -180,11 +183,15 @@ fn missing_facts_stop_decisions_and_repeated_requests_ignore_failed_frames() -> 
         assert_eq!(diff[0]["actual"], 12);
 
         let mut repeat = bridge.send(&request)?;
-        for response in [&mut first, &mut repeat] {
+        let mut flagged = request.clone();
+        flagged["search"]["darc"] = json!(true);
+        let mut stateless = bridge.send(&flagged)?;
+        for response in [&mut first, &mut repeat, &mut stateless] {
             assert!(response["diagnostics"]["elapsed_ms"].is_u64());
             response["diagnostics"]["elapsed_ms"] = Value::Null;
         }
         assert_eq!(first, repeat);
+        assert_eq!(first, stateless);
     }
 
     drop(bridge.child.stdin.take());
@@ -234,6 +241,11 @@ fn plan_checks_every_edge_and_returns_ordered_targets() -> Result<()> {
     assert_eq!(response["ok"], true, "{response}");
     assert_eq!(response["decision_source"], "search");
     assert_eq!(response["diagnostics"]["coarse_kept"], 4);
+    let mut flagged = request.clone();
+    flagged["search"]["darc"] = json!(true);
+    let mut stateless = bridge.send(&flagged)?;
+    stateless["diagnostics"]["elapsed_ms"] = response["diagnostics"]["elapsed_ms"].clone();
+    assert_eq!(response, stateless);
     assert!(response["diagnostics"]["chosen_mean_score"].is_number());
     let targets = response["targets"].as_array().context("缺少施工清单")?;
     let edges = request["planning"]["legal_upgrades"].as_array().context("缺升级图")?;

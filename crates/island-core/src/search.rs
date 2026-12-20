@@ -4,8 +4,10 @@
 mod game;
 mod luck;
 mod observation;
+mod review;
 
 pub use observation::{ObservedSearch, RaceSample, RootSample, SearchTotals};
+pub use review::{OnlineSearch, PairedReview, PairedScores};
 
 use std::sync::Arc;
 
@@ -17,6 +19,7 @@ use umasim::game::{Game, Trainer};
 use umasim::search::{FlatSearch, RaceFinish, RiskConfig, RolloutOutcome, SearchConfig, SearchOutput, SearchScheme};
 
 use self::luck::History;
+use crate::value::EventRoot;
 use crate::{Action, IslandConfig, IslandGame, IslandSearchConfig, IslandTrainer, IslandValue, Stage};
 
 umasim::define_terminal_record!(
@@ -91,6 +94,18 @@ struct RiskRequest<'a> {
     hand: usize,
 }
 
+fn independent_search(search: &FlatSearch<IslandGame>, search_n: usize) -> FlatSearch<IslandGame> {
+    FlatSearch::new(SearchConfig {
+        scheme: SearchScheme::Ucb,
+        use_ucb: false,
+        search_n,
+        ..search.config().clone()
+    })
+    .with_rollout_trainer(search.rollout_trainer().clone())
+    .with_parallel(true)
+    .with_strict_rollout(true)
+}
+
 impl IslandSearchTrainer {
     /// 校验剧本参数并构造并行 RACE 搜索器。零预算应直接使用 [`IslandTrainer`]。
     pub fn new(config: IslandConfig) -> Result<Self> {
@@ -118,19 +133,13 @@ impl IslandSearchTrainer {
                 .with_strict_rollout(true))
         };
         // 单动作均匀采样不会提前淘汰；复评预算独立于粗筛，关闭 D-ARC 时不创建。
-        let recheck = if scope.darc_enabled {
-            Some(build(SearchConfig {
-                scheme: SearchScheme::Ucb,
-                use_ucb: false,
-                search_n: scope.search_n.min(256),
-                ..engine.clone()
-            })?)
-        } else {
-            None
-        };
+        let search = build(engine.clone())?;
+        let recheck = scope
+            .darc_enabled
+            .then(|| independent_search(&search, scope.search_n.min(256)));
         let policy = Policy {
             coarse: build(engine.clone().with_search_n(scope.plan_coarse_n))?,
-            search: build(engine)?,
+            search,
             recheck,
             scope: config.search,
             hand,
@@ -174,7 +183,8 @@ impl IslandSearchTrainer {
         Ok(selected)
     }
 
-    /// 搜索一个多候选决策根。actions 为精搜下标到原候选表的映射，统计为实际采样结果。
+    /// 无状态搜索一个多候选决策根，不参与自博弈的风险重排和复评。
+    /// actions 为精搜下标到原候选表的映射，统计为实际采样结果。
     pub fn search_root(
         &self,
         game: &IslandGame,
@@ -182,7 +192,45 @@ impl IslandSearchTrainer {
         rng: &mut StdRng,
     ) -> Result<SearchOutput<usize, IslandTerminalStats>> {
         ensure!(actions.len() > 1, "单候选无需搜索");
-        Ok(self.decide(game, actions, rng)?.output)
+        Ok(self.decide_with(game, actions, rng, drop, None)?.output)
+    }
+
+    fn hand_choice(&self, game: &IslandGame, actions: &[Action], indices: &[usize], rng: &mut StdRng) -> Result<usize> {
+        let subset = indices
+            .iter()
+            .map(|&i| actions.get(i).cloned().context("精搜候选下标越界"))
+            .collect::<Result<Vec<_>>>()?;
+        self.policy.hand.select_action(game, &subset, rng)
+    }
+
+    /// 用同一 RACE 预算比较实际按钮，以非递归基策从当前选项结算后推演到终局。
+    pub fn search_event(&self, root: &EventRoot, rng: &mut StdRng) -> Result<SearchOutput<usize, IslandTerminalStats>> {
+        use umasim::search::FlatSearchGame;
+
+        let (game, count) = root.search_inputs()?;
+        let search = &self.policy.search;
+        search.search_indices_with_terminal(game, count, rng, |_, index, seed| {
+            let mut game = root.branch(index, seed)?;
+            let hand = search.rollout_trainer();
+            let mut decision = StdRng::seed_from_u64(seed);
+            // 行动前的待选事件已经完成 Begin，但尚未执行当天 Train。
+            if game.stage() == Stage::Train.into() {
+                game.run_stage(hand, &mut decision)?;
+            }
+            while game.next() {
+                game.run_stage(hand, &mut decision)?;
+            }
+            game.on_simulation_end(hand, &mut decision)?;
+            let terminal = IslandTerminal::of(&game);
+            ensure!(
+                terminal.pt.is_finite() && terminal.official_score.is_finite(),
+                "无法提取事件终局评分"
+            );
+            Ok(RolloutOutcome {
+                score: game.search_score(search.config().pt_favor_rate)?,
+                terminal,
+            })
+        })
     }
 
     fn decide(
@@ -191,7 +239,7 @@ impl IslandSearchTrainer {
         actions: &[Action],
         rng: &mut StdRng,
     ) -> Result<RaceFinish<IslandTerminalStats>> {
-        self.decide_with(game, actions, rng, drop)
+        self.decide_with(game, actions, rng, drop, Some(&self.history))
     }
 
     fn decide_with(
@@ -200,17 +248,14 @@ impl IslandSearchTrainer {
         actions: &[Action],
         rng: &mut StdRng,
         coarse: impl FnOnce(SearchOutput<usize, IslandTerminalStats>),
+        history: Option<&History>,
     ) -> Result<RaceFinish<IslandTerminalStats>> {
         let indices = self.shortlist(game, actions, rng, coarse)?;
         let policy = &self.policy;
-        let risk = if let Some(recheck) = &policy.recheck {
-            let subset = indices
-                .iter()
-                .map(|&i| actions.get(i).cloned().context("精搜候选下标越界"))
-                .collect::<Result<Vec<_>>>()?;
-            let hand = policy.hand.select_action(game, &subset, rng)?;
+        let risk = if let Some((history, recheck)) = history.zip(policy.recheck.as_ref()) {
+            let hand = self.hand_choice(game, actions, &indices, rng)?;
             Some(RiskRequest {
-                history: &self.history,
+                history,
                 config: &policy.scope.risk,
                 recheck,
                 hand,
@@ -235,7 +280,9 @@ impl IslandSearchTrainer {
         if actions.len() == 1 {
             return Ok(0);
         }
-        let out = self.decide_with(game, actions, rng, coarse)?.output;
+        let out = self
+            .decide_with(game, actions, rng, coarse, Some(&self.history))?
+            .output;
         let index = *out.actions.get(out.best_action_idx).context("搜索结果下标越界")?;
         fine(out);
         Ok(index)
@@ -256,12 +303,15 @@ fn run_race(
         IslandTerminal::simulate(search, g, action, seed)
     })?;
     match risk {
-        Some(request) => request
-            .history
-            .finish(game, primed, request.hand, request.config, |pick| {
+        Some(request) => {
+            let recheck = |pick| {
                 let chosen = *indices.get(pick).context("复评子集下标越界")?;
                 reestimate(request.recheck, game, actions, chosen, rng)
-            }),
+            };
+            request
+                .history
+                .finish(game, primed, request.hand, request.config, recheck)
+        }
         None => primed.finish(None),
     }
 }
@@ -283,7 +333,15 @@ fn reestimate(
     rng: &StdRng,
 ) -> Result<f64> {
     let action = actions.get(chosen).context("复评根动作下标越界")?;
-    let mut independent = recheck_rng(rng, game.turn(), chosen);
+    official_mean(search, game, action, recheck_rng(rng, game.turn(), chosen))
+}
+
+fn official_mean(
+    search: &FlatSearch<IslandGame>,
+    game: &IslandGame,
+    action: &Action,
+    mut independent: StdRng,
+) -> Result<f64> {
     let out = search.search(game, std::slice::from_ref(action), &mut independent, IslandTerminal::of)?;
     let score = &out.terminal_results.first().context("复评没有终局统计")?.official_score;
     ensure!(

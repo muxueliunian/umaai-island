@@ -2,6 +2,7 @@
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use umaai_core::Ill;
 use umasim::game::{FriendOutState, Game, PersonType};
 use umasim::search::FlatSearchGame;
 use umasim::trainer::RandomTrainer;

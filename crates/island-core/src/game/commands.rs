@@ -59,6 +59,14 @@ impl HomeCommands {
         self.enabled.contains(&id) && !(id == 3101 && self.island_blocked)
     }
 
+    fn enable(&mut self, action: Action, day: u8) -> Result<()> {
+        let id = action.command_id(day)?.context("主页行动缺少指令编号")?;
+        if !self.enabled.contains(&id) {
+            self.enabled.push(id);
+        }
+        Ok(())
+    }
+
     fn from_input(home: &HomeInput) -> Result<Self> {
         let special = home
             .special_home_id
@@ -129,9 +137,9 @@ impl IslandGame {
         match self.stage {
             Stage::Train => self.set_home_commands(day, HomeCommands::from_input(home)?)?,
             Stage::Plan if day == 3 => self.home = Some(HomeCommands::from_input(home)?),
-            Stage::Plan => ensure!(
+            Stage::Plan | Stage::End => ensure!(
                 home.enabled_commands.is_empty() && home.disabled_commands.is_empty(),
-                "期末规划不能携带已结算行动的主页指令"
+                "行动后不能携带已结算行动的主页指令"
             ),
             _ => bail!("当前不是主页或规划决策点"),
         }
@@ -188,6 +196,24 @@ impl IslandGame {
         ensure!(turn == self.day()?, "主页回合不符");
         self.require_decision(turn)?;
         self.home = Some(home);
+        Ok(())
+    }
+
+    // 保留当日主页的其他限制。新增指令仍须通过赛程、合宿和资源检查。
+    pub(super) fn refresh_event_commands(&mut self, before: &Self) -> Result<()> {
+        if self.stage != Stage::Train {
+            return Ok(());
+        }
+        let day = self.day()?;
+        let Some(home) = &mut self.home else {
+            return Ok(());
+        };
+        if !before.base.can_friend_outing() && self.base.can_friend_outing() {
+            home.enable(Action::TuckerOuting, day)?;
+        }
+        if before.base.uma.flags.ill.is_empty() && !self.base.uma.flags.ill.is_empty() {
+            home.enable(Action::Clinic, day)?;
+        }
         Ok(())
     }
 

@@ -1,6 +1,9 @@
 use super::*;
 use crate::data::Facilities;
+use crate::game::{Stage, TurnOutcome, test_game};
 use crate::testing;
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 fn fixture(period: Option<u8>, facilities: [u16; 6], budget: u32) -> ConstructionInput {
     ConstructionInput {
@@ -86,13 +89,18 @@ fn planning_windows_keep_the_right_action_day_and_validate_all_edges() -> Result
     Ok(())
 }
 
+fn costly_first_step() -> ConstructionInput {
+    let mut input = fixture(Some(2), [10110, 10210, 10300, 10400, 10500, 10610], 500);
+    input.active_plan = vec![entry(2, 10110, 10120), entry(3, 10210, 10220), entry(1, 10610, 10620)];
+    input.pioneer_pt = 350;
+    input
+}
+
 #[test]
 fn settled_line_without_a_built_facility_does_not_reissue_a_spent_ticket() -> Result<()> {
     let data = IslandData::load(testing::data_dir())?;
     let mut state = Construction::new(&data, 3)?;
-    let mut input = fixture(Some(2), [10110, 10210, 10300, 10400, 10500, 10610], 500);
-    input.active_plan = vec![entry(2, 10110, 10120), entry(3, 10210, 10220), entry(1, 10610, 10620)];
-    input.pioneer_pt = 350;
+    let mut input = costly_first_step();
     state.restore(&data, 17, &input, None)?;
     assert_eq!(state.view().settled, 200);
     state.record(17, 100, false)?;
@@ -116,6 +124,83 @@ fn settled_line_without_a_built_facility_does_not_reissue_a_spent_ticket() -> Re
 }
 
 #[test]
+fn after_action_needs_settled_when_the_half_line_cannot_pay_the_first_step() -> Result<()> {
+    let mut root = test_game()?;
+    root.use_taiwan_training()?;
+    root.base.turn = 16;
+    root.stage = Stage::End;
+    root.outcome = TurnOutcome::Settled;
+    let data = root.data.clone();
+    let mut input = costly_first_step();
+    assert!(root.progress_mut()?.restore_after_action(&data, 17, &input)?);
+    assert_eq!(root.progress()?.view().settled, 0);
+    for line in [0, 200] {
+        input.settled = Some(line);
+        let mut game = root.clone();
+        assert!(!game.progress_mut()?.restore_after_action(&data, 17, &input)?);
+        assert_eq!(game.progress()?.view().settled, line);
+        let mut rng = StdRng::seed_from_u64(97);
+        game.finish_online_event(&mut rng)?;
+        assert_eq!(game.progress()?.built(), input.facilities);
+        assert_eq!(game.progress()?.view().settled, 200);
+        assert_eq!(game.progress()?.has_ticket(), line == 0);
+        let rewarded = game.hints != root.hints
+            || game.base.uma.five_status != root.base.uma.five_status
+            || game.base.uma.skill_pt != root.base.uma.skill_pt;
+        assert_eq!(rewarded, line == 0);
+        let after = rng.clone();
+        game.finish_online_event(&mut rng)?;
+        assert_eq!(rng, after);
+    }
+    Ok(())
+}
+
+#[test]
+fn after_action_checks_line_progress_and_facilities_together() -> Result<()> {
+    let data = IslandData::load(testing::data_dir())?;
+    let mut state = Construction::new(&data, 3)?;
+    let mut input = costly_first_step();
+    for line in [100, 500] {
+        input.settled = Some(line);
+        assert!(state.restore_after_action(&data, 17, &input).is_err());
+    }
+    input.settled = None;
+    input.pioneer_pt = 199;
+    assert!(!state.restore_after_action(&data, 17, &input)?);
+    assert_eq!(state.view().settled, 0);
+    input.pioneer_pt = 500;
+    input.facilities[5] = 10620;
+    assert!(state.restore_after_action(&data, 19, &input).is_err());
+    input.facilities = [10120, 10220, 10300, 10400, 10500, 10620];
+    assert!(!state.restore_after_action(&data, 19, &input)?);
+    assert_eq!(state.view().settled, 500);
+    input.settled = Some(200);
+    assert!(state.restore_after_action(&data, 19, &input).is_err());
+    Ok(())
+}
+
+#[test]
+fn same_facilities_at_both_lines_are_ambiguous_only_once_both_are_reached() -> Result<()> {
+    let data = IslandData::load(testing::data_dir())?;
+    let mut period = Period::new(&data, 3, 5)?;
+    // 用只剩一项升级的合成状态单独验证前缀判断。实际期初还需通过每期最多升一级的检查。
+    let start = [10142, 10252, 10352, 10452, 10552, 10630];
+    let plan = BuildPlan::ordered(&[10152])?.compile(&data, &start, period.window.target())?;
+    let mut input = fixture(Some(5), [10152, 10252, 10352, 10452, 10552, 10630], 800);
+    input.pioneer_pt = 799;
+    assert!(!input.match_prefix(&mut period, plan, start, 59, true)?);
+    assert_eq!(period.settled, 400);
+    input.pioneer_pt = 800;
+    assert!(input.match_prefix(&mut period, plan, start, 59, true)?);
+    for line in [400, 800] {
+        input.settled = Some(line);
+        assert!(!input.match_prefix(&mut period, plan, start, 59, true)?);
+        assert_eq!(period.settled, line);
+    }
+    Ok(())
+}
+
+#[test]
 fn deferred_camp_settles_once_even_when_restarting_at_day_41() -> Result<()> {
     let data = IslandData::load(testing::data_dir())?;
     let mut state = Construction::new(&data, 3)?;
@@ -128,7 +213,10 @@ fn deferred_camp_settles_once_even_when_restarting_at_day_41() -> Result<()> {
         entry(5, 10500, 10510),
     ];
     input.pioneer_pt = 320;
+    assert!(!state.restore_after_action(&data, 40, &input)?);
+    assert_eq!(state.view().settled, 0);
     input.settled = Some(300);
+    assert!(state.restore_after_action(&data, 40, &input).is_err());
     assert!(state.restore(&data, 40, &input, None).is_err());
     input.settled = Some(0);
     state.restore(&data, 40, &input, None)?;

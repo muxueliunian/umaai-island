@@ -81,7 +81,7 @@ $train.search.search_n = 32
 
 比赛返回 `kind=race`、`command_id=401`、`race_kind=optional|target|final` 和实际 `program_id`。目标赛按路线、目标行与主表核对。URA 10001–10003 是比赛组号，提供唯一可报的实际节目。自选赛先和当日可报清单取交集，再沿用引擎选赛规则。历史按最终赛果单调去重，`fans_gained` 可省。当前粉丝只取 `state.fans`。历史没有逐场累计粉丝和发展 Pt 时，内部赛果记录对应字段为零，原始观测由 `online_history()` 保留。
 
-单候选优先返回 `forced_single`。多候选时 `search_n=0` 走 `baseline`，1–4096 走 `search`。规划粗筛可指定 `plan_coarse_n=1..4096`、`plan_coarse_keep=1..512`。默认 16 和 24。默认关闭 D-ARC，开启时每次从空运气历史开始。行动诊断的下标对应原序候选表，样本数取实际推演次数。未采样时分数为 null。规划的 `raw_candidates` 是去除等价顺序后的候选数。
+单候选优先返回 `forced_single`。多候选时 `search_n=0` 走 `baseline`，1–4096 走 `search`。规划粗筛可指定 `plan_coarse_n=1..4096`、`plan_coarse_keep=1..512`。默认 16 和 24。v1 仍要求 `darc` 为布尔值。桥接进程无跨帧历史，两种取值均关闭风险重排和自博弈复评。行动诊断的下标对应原序候选表，样本数取实际推演次数。未采样时分数为 null。规划的 `raw_candidates` 是去除等价顺序后的候选数。
 
 错误响应为 `ok:false`，不含建议。可继续对同一进程发送后续帧。无法解析整行时 `id` 为空串。
 

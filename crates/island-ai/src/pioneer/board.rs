@@ -143,13 +143,13 @@ impl Board {
         Ok(())
     }
 
-    fn observe(&mut self, cmd: &Command, island: &Island, day: u8, plan: bool) -> Result<()> {
+    fn observe(&mut self, cmd: &Command, island: &Island, day: u8, verify: bool) -> Result<()> {
         for &id in &cmd.tips_event_partner_array {
             if (1..=6).contains(&id) {
                 self.hints[(id - 1) as usize] = true;
             }
         }
-        if !plan {
+        if verify {
             self.observed.push(island.panel(cmd, day)?);
         }
         Ok(())
@@ -168,7 +168,7 @@ impl Island {
             ensure!(Some(current.remain_num) == tickets, "岛训券库存与历史冲突");
         }
         let construction = self.progress.snapshot(tickets)?;
-        let planning = turn.plan.then(|| options(&construction, data)).transpose()?;
+        let planning = turn.plan().then(|| options(&construction, data)).transpose()?;
         Ok((construction, planning))
     }
 
@@ -198,7 +198,7 @@ impl Island {
             ensure!(cmd.level.is_none_or(|lv| lv.max(1) == level), "指令 {id} 训练等级冲突");
             board.add_partners(self, slot as u8, &cmd.training_partner_array)?;
             if enabled(id) {
-                board.observe(cmd, self, turn.day, turn.plan)?;
+                board.observe(cmd, self, turn.day, turn.verify())?;
             }
         }
         if let Some(indoor) = self.shima_training_info.as_ref().and_then(|training| {
@@ -210,7 +210,7 @@ impl Island {
             board.add_partners(self, 5, &indoor.training_partner_id_array)?;
         }
         if enabled(3101) && !matches!(constraints.special_home_id, Some(1 | 2 | 7 | 8)) {
-            board.observe(home.command(3101)?, self, turn.day, turn.plan)?;
+            board.observe(home.command(3101)?, self, turn.day, turn.verify())?;
         }
         Ok(board)
     }

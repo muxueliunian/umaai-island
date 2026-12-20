@@ -6,17 +6,18 @@ mod construction;
 
 use anyhow::{Context, Result, ensure};
 use island_core::game::restore::{
-    Bonds, DeckInput, HomeInput, ObservedPanel, OnlineFrame, PlanningInput, RaceInput, SkillTip, StateInput,
-    TuckerEffect, TuckerEvent, TuckerInput,
+    Bonds, DeckInput, EventInput, HomeInput, ObservedPanel, OnlineFrame, PlanningInput, RaceInput, SkillTip,
+    StateInput, TuckerEffect, TuckerEvent, TuckerInput,
 };
 use island_core::{Action, Aptitudes, IslandData, SCENARIO_ID};
 use serde::Deserialize;
 use serde_json::Value;
+use umaai::protocol::StoryStatus;
 
 use board::{Board, Home, Island};
 use cards::{Skill, Success, Support};
 
-/// 一次行动或规划的还原输入。行动面板只用于双检，不能作为推演收益。
+/// 一次行动、规划或事件的还原输入。行动面板只用于双检，不能作为推演收益。
 #[derive(Debug)]
 pub struct PioneerDecision {
     /// 本局已经发生的事实和当前决策面。
@@ -25,6 +26,24 @@ pub struct PioneerDecision {
     pub planning: Option<PlanningInput>,
     /// 仅在行动阶段存在，强制目标赛为空列表。
     pub observed_panels: Option<Vec<ObservedPanel>>,
+    /// 仅在需要玩家选择的事件中存在。
+    pub event: Option<PioneerEvent>,
+}
+
+/// 处于按钮选择前的服务器事件与可选的台服剧情文本。
+#[derive(Debug)]
+pub struct PioneerEvent {
+    /// 服务端事件实例、剧情编号、可选按钮及可用的奖励预览。
+    pub input: EventInput,
+    /// 发送插件可识别的剧情。没有文本时仍可使用本地效果或服务器预览。
+    pub story: Option<StoryStatus>,
+    /// 本日行动是否已经结算。
+    pub after_action: bool,
+}
+
+/// 按台服主表的最高档位限制评价查表分数。展示的预测分本身不受限。
+pub fn rank_lookup_score(score: i32) -> Result<i32> {
+    Ok(score.min(cards::top_rank_score()?))
 }
 
 #[derive(Deserialize)]
@@ -42,19 +61,25 @@ struct Base {
     turn: u8,
     card_id: [u32; 6],
     skill_score: i32,
+    source: Option<String>,
+    story_id: Option<u32>,
+    story: Option<StoryStatus>,
+    is_after_training: Option<bool>,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Stage {
     Train,
     Plan,
+    Event,
 }
 
 #[derive(Deserialize)]
 struct Pioneer {
     version: u8,
     stage: Stage,
+    event: Option<EventInput>,
     chara_info: Chara,
     home_info: Home,
     race_condition_array: Vec<Race>,
@@ -140,14 +165,23 @@ struct Evaluation {
 // T3 的规划在行动前，后四次在评价后。所有历史截点和站位均以这个时点为准。
 struct Turn {
     day: u8,
-    plan: bool,
+    stage: Stage,
+    after_action: bool,
     camp: bool,
     ordinary: [u8; 5],
 }
 
 impl Turn {
     fn after_action(&self) -> bool {
-        self.plan && self.day != 3
+        self.after_action
+    }
+
+    fn plan(&self) -> bool {
+        self.stage == Stage::Plan
+    }
+
+    fn verify(&self) -> bool {
+        self.stage == Stage::Train
     }
 
     fn levels(&self) -> [u8; 5] {
@@ -158,11 +192,17 @@ impl Turn {
 impl Chara {
     fn decision_point(&self, base: &Base, stage: Stage) -> Result<Turn> {
         let day = self.turn;
-        let plan = stage == Stage::Plan;
-        ensure!(
-            self.playing_state == if plan { 35 } else { 1 },
-            "决策阶段与角色状态冲突"
-        );
+        let after_action = match stage {
+            Stage::Train => false,
+            Stage::Plan => day != 3,
+            Stage::Event => base.is_after_training.context("事件缺少本日行动时点")?,
+        };
+        let expected = match stage {
+            Stage::Plan => 35,
+            Stage::Event if after_action => 5,
+            _ => 1,
+        };
+        ensure!(self.playing_state == expected, "决策阶段与角色状态冲突");
         ensure!(
             base.scenario_id == SCENARIO_ID && self.scenario_id == SCENARIO_ID,
             "帧不属于无人岛"
@@ -170,7 +210,8 @@ impl Chara {
         ensure!((1..=78).contains(&day) && base.turn == day - 1, "通用段与剧本回合不符");
         Ok(Turn {
             day,
-            plan,
+            stage,
+            after_action,
             camp: Action::Train(0).command_id(day)? != Action::Train(0).command_id(1)?,
             ordinary: self.ordinary()?,
         })
@@ -194,7 +235,7 @@ impl Chara {
         if !turn.after_action() {
             home.apply(&mut input)?;
         }
-        if !turn.plan {
+        if !turn.plan() && !turn.after_action() {
             let offered = races.into_iter().map(|r| r.program_id).collect();
             input.set_entries(self.card_id, turn.day, &self.route_race_id_array, offered)?;
         }
@@ -326,6 +367,7 @@ pub fn decode(frame: &Value, data: &IslandData) -> Result<PioneerDecision> {
     let Pioneer {
         version,
         stage,
+        event,
         chara_info: c,
         home_info,
         race_condition_array,
@@ -346,6 +388,25 @@ pub fn decode(frame: &Value, data: &IslandData) -> Result<PioneerDecision> {
     }
     let turn = c.decision_point(&base, stage)?;
     let deck = c.deck(&base)?;
+    let event = if stage == Stage::Event {
+        let input = event.context("缺少 Pioneer 事件实例")?;
+        ensure!(base.source.as_deref() == Some("event"), "事件与通用段来源冲突");
+        ensure!(base.story_id == Some(input.story_id), "事件与通用段剧情编号冲突");
+        if let Some(story) = &base.story {
+            ensure!(story.id == input.story_id, "事件与剧情文本编号冲突");
+        }
+        Some(PioneerEvent {
+            input,
+            story: base.story,
+            after_action: turn.after_action(),
+        })
+    } else {
+        ensure!(
+            event.is_none() && base.source.as_deref() != Some("event"),
+            "待选事件不能作为行动或建设"
+        );
+        None
+    };
     let home = c.constraints(
         &turn,
         &home_info,
@@ -353,7 +414,7 @@ pub fn decode(frame: &Value, data: &IslandData) -> Result<PioneerDecision> {
         std::mem::take(&mut history.race_history),
     )?;
     let mut board = island.board(&home_info, &home, &turn)?;
-    let observed_panels = (!turn.plan).then(|| std::mem::take(&mut board.observed));
+    let observed_panels = turn.verify().then(|| std::mem::take(&mut board.observed));
     let (construction, planning) = island.construction(&turn, history.tickets, data)?;
     let blocked = turn.camp || home.goal_due.is_some_and(|goal| goal.condition_type == 1);
     let tucker = c.tucker(&deck, &mut history, blocked)?;
@@ -368,5 +429,6 @@ pub fn decode(frame: &Value, data: &IslandData) -> Result<PioneerDecision> {
         },
         planning,
         observed_panels,
+        event,
     })
 }

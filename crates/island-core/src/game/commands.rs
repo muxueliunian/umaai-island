@@ -48,7 +48,10 @@ pub struct HomeCommands {
 impl HomeCommands {
     /// `enabled` 只收录启用的主页指令，`disabled` 是两类禁用信息的并集。
     pub fn new(enabled: &[u16], disabled: &[u16], special_home_id: Option<u8>) -> Self {
-        let enabled = enabled.iter().copied().filter(|id| !disabled.contains(id)).collect();
+        // 主页只提供准入集合，行动顺序由 turn_actions 决定。
+        let mut enabled: Vec<_> = enabled.iter().copied().filter(|id| !disabled.contains(id)).collect();
+        enabled.sort_unstable();
+        enabled.dedup();
         Self {
             enabled,
             island_blocked: matches!(special_home_id, Some(1 | 2 | 7 | 8)),
@@ -61,8 +64,8 @@ impl HomeCommands {
 
     fn enable(&mut self, action: Action, day: u8) -> Result<()> {
         let id = action.command_id(day)?.context("主页行动缺少指令编号")?;
-        if !self.enabled.contains(&id) {
-            self.enabled.push(id);
+        if let Err(index) = self.enabled.binary_search(&id) {
+            self.enabled.insert(index, id);
         }
         Ok(())
     }

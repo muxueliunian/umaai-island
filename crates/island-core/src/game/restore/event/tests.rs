@@ -7,6 +7,7 @@ use rand::rngs::StdRng;
 use serde_json::json;
 use umaai::protocol::{StoryChoice, StoryEffectValue};
 use umaai_core::Ill;
+use umaai_core::gamedata::ActionValue;
 use umasim::game::{FriendOutState, Game, PersonType};
 
 use super::*;
@@ -108,8 +109,7 @@ fn outing_bonus_precedes_review_and_new_year_precedes_action() -> Result<()> {
     }))?;
     let choices = input.effects(&next, None, &mut Vec::new())?;
     next.uma.vital = next.uma.max_vital - 2;
-    let (_, label) = choices[1][0].preview(&next)?;
-    assert_eq!(label, "体力+20〔实+2〕");
+    assert_eq!(choices[1][0].preview(&next)?.1, [EventGain::Vital(20, 2)]);
     let new_year = Effect::branch(&next, &choices[0], 77)?;
     assert_eq!(new_year.uma.five_status[3], next.uma.five_status[3] + 25);
     assert_eq!((new_year.day()?, new_year.stage), (25, Stage::Train));
@@ -132,9 +132,9 @@ fn taiwan_bond_includes_charm_exactly_once() -> Result<()> {
     let mut gain = rewards::Gain::default();
     gain.observed_bond(&game, slot, 7)?;
     let choices = [Effect::general(830263002, gain)];
-    for (before, after, text) in [(75, 82, "牵绊+7"), (100, 100, "牵绊+7〔已满〕")] {
+    for (before, after) in [(75, 82), (100, 100)] {
         game.persons_mut()[slot].friendship = before;
-        assert_eq!(choices[0].preview(&game)?.1, text);
+        assert_eq!(choices[0].preview(&game)?.1, [EventGain::Friendship(7, after - before)]);
         assert_eq!(Effect::branch(&game, &choices, 37)?.persons()[slot].friendship, after);
     }
     Ok(())
@@ -151,8 +151,11 @@ fn charm_and_bond_in_the_same_event_use_the_previous_flags() -> Result<()> {
     let mut input = card_event()?;
     input.choice_reward_array = Some(vec![reward_row(1, &[charm, bond])?, reward_row(2, &[bond, charm])?]);
     for rows in input.effects(&game, None, &mut Vec::new())? {
-        let (preview, label) = rows[0].preview(&game)?;
-        assert_eq!(label, "牵绊+5 爱娇");
+        let (preview, changes) = rows[0].preview(&game)?;
+        assert!(matches!(
+            changes.as_slice(),
+            [EventGain::Friendship(5, 5), EventGain::Added(flags)] if flags.aijiao
+        ));
         let Preview::General(event, _) = preview else {
             anyhow::bail!("应按普通事件估值");
         };
@@ -163,11 +166,13 @@ fn charm_and_bond_in_the_same_event_use_the_previous_flags() -> Result<()> {
         assert_eq!(after.deck[slot].friendship, 75);
     }
     game.uma.flags.aijiao = true;
-    let mut loss = rewards::Gain::default();
-    loss.row.value.friendship = -5;
-    loss.target = Some(slot);
+    let loss = ActionValue {
+        friendship: -5,
+        ..Default::default()
+    };
+    let loss = rewards::Gain::from_value(loss, Some(slot), &[])?;
     let rows = [Effect::general(input.story_id, loss)];
-    assert_eq!(rows[0].preview(&game)?.1, "牵绊-5");
+    assert_eq!(rows[0].preview(&game)?.1, [EventGain::Friendship(-5, -5)]);
     assert_eq!(Effect::branch(&game, &rows, 37)?.persons()[slot].friendship, 65);
     Ok(())
 }
@@ -194,14 +199,19 @@ fn good_trainer_replaces_both_bad_trainer_flags_and_keeps_other_illness() -> Res
 }
 
 #[test]
-fn preview_names_each_condition_and_counts_repeated_rewards() -> Result<()> {
+fn preview_records_each_condition_and_counts_repeated_rewards() -> Result<()> {
     let game = train(8)?;
     let input = card_event()?;
     let effects = [7, 8, 10, 25, 25, 26, 32, 32].map(|id| (9, id, 0));
     let rows = input.preview(&game, &[reward_row(1, &effects)?], 1)?;
+    let gains = rows[0].preview(&game)?.1;
+    let [EventGain::Added(flags)] = gains.as_slice() else {
+        bail!("缺少新增状态");
+    };
+    assert!(flags.qiezhe && flags.aijiao && flags.good_trainer);
     assert_eq!(
-        rows[0].preview(&game)?.1,
-        "切者、爱娇、练习上手○、正向思考×2、幸运体质、休息的心得×2"
+        (flags.positive_thinking_count, flags.lucky_count, flags.refresh_mind),
+        (2, 1, 2)
     );
     Ok(())
 }
@@ -213,11 +223,14 @@ fn preview_lists_illnesses_once_for_both_gain_and_treatment() -> Result<()> {
     let input = card_event()?;
     let diseases = [1, 2, 3, 4, 5, 6].map(|id| (9, id, 0));
     let rows = input.preview(&game, &[reward_row(1, &diseases)?], 1)?;
-    let names = "熬夜、懒惰成性、皮肤粗糙、变胖、偏头痛、练习下手";
-    assert_eq!(rows[0].preview(&game)?.1, names);
+    let gains = rows[0].preview(&game)?.1;
+    let [EventGain::Added(flags)] = gains.as_slice() else {
+        bail!("缺少新增疾病");
+    };
+    assert_eq!(flags.ill, Ill::ALL_KINDS);
     let sick = Effect::branch(&game, &rows, 23)?;
     let cure = input.preview(&sick, &[reward_row(1, &[(15, 0, 0)])?], 1)?;
-    assert_eq!(cure[0].preview(&sick)?.1, format!("治疗{names}"));
+    assert_eq!(cure[0].preview(&sick)?.1, [EventGain::Removed(flags.clone())]);
     let healthy = Effect::branch(&sick, &cure, 23)?;
     assert!(healthy.uma.flags.ill.is_empty() && !healthy.uma.flags.bad_trainer);
     Ok(())
@@ -386,8 +399,8 @@ fn development_adds_up_without_spending_an_action_and_checks_the_window() -> Res
     let mut game = train(8)?;
     let input = card_event()?;
     let rows = input.preview(&game, &[reward_row(1, &[(45, 20, 0), (45, 30, 0)])?], 1)?;
-    let (preview, label) = rows[0].preview(&game)?;
-    assert_eq!(label, "发展Pt+50");
+    let (preview, gains) = rows[0].preview(&game)?;
+    assert_eq!(gains, [EventGain::Development(50)]);
     assert!(matches!(preview, Preview::General(_, 50)));
     let before = game.eval_state();
     let mut next = Effect::branch(&game, &rows, 37)?;
@@ -424,9 +437,12 @@ fn observed_friend_rewards_use_the_original_story_without_scaling_again() -> Res
     assert_eq!(after.uma.skill_pt, game.uma.skill_pt + 13);
     assert_eq!(after.events.get(&input.story_id), Some(&1));
     assert_eq!(after.friend_event_ids, game.friend_event_ids);
-    let mut raw = rewards::Gain::default();
-    raw.row.value.vital = 10;
-    raw.row.value.status_pt[5] = 10;
+    let raw = ActionValue {
+        vital: 10,
+        status_pt: [0, 0, 0, 0, 0, 10],
+        ..Default::default()
+    };
+    let raw = rewards::Gain::from_value(raw, None, &[])?;
     let fallback = [Effect::general(input.story_id, raw)];
     assert!(
         fallback[0]

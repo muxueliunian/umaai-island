@@ -99,20 +99,74 @@ fn buying_skills_replaces_the_current_observation_and_reentry_is_idempotent() ->
 
 #[test]
 fn failed_review_reports_the_error_and_the_following_segment_can_settle() -> Result<()> {
-    let obs = training(4)?;
-    obs.review.evaluate(1)?;
+    let mut obs = training(4)?;
+    // 构造展示候选多出一行的异常，复评必须拒绝越界下标。
+    obs.candidates.push((Choice::Command(701, None), 100.0));
     let (session, first) = advance(&Session::new()?, obs, &Value::Null)?;
     assert_eq!(first["luck"]["mid_entry"], true);
-    let actions = |day: u8| json!({"history": {"actions": [{"turn": day, "command_id": 101}]}});
-    let (session, skipped) = advance(&session, training(5)?, &actions(4))?;
+    let actions = |day: u8, id: u16| json!({"history": {"actions": [{"turn": day, "command_id": id}]}});
+    let (session, skipped) = advance(&session, training(5)?, &actions(4, 701))?;
     assert_eq!(skipped["luck"]["previous_choice"], "unavailable");
     assert!(skipped["luck"]["previous_error"].is_string());
     assert!(skipped["luck"]["previous_pair"].is_null());
     assert!(skipped["pure_luck_delta"].is_null());
-    let (_, next) = advance(&session, training(6)?, &actions(5))?;
+    let (_, next) = advance(&session, training(6)?, &actions(5, 101))?;
     assert_eq!(next["luck"]["previous_index"], 0);
     assert!(next["luck"].get("previous_error").is_none());
     assert!(next["pure_luck_delta"].is_number());
+    Ok(())
+}
+
+#[test]
+fn history_corrections_replace_only_the_last_interval_on_the_same_root() -> Result<()> {
+    let mut first = training(1)?;
+    first.candidates[0].1 = 14_000.0;
+    first.candidates[1].1 = 14_250.0;
+    let (start, _) = advance(&Session::new()?, first, &Value::Null)?;
+    let current = Arc::new(training(2)?);
+    let submit = |session: &Session, id: u16| -> Result<(Session, Value)> {
+        let pioneer = json!({"history": {"actions": [{"turn": 1, "command_id": id}]}});
+        let mut extra = json!({});
+        let next = session
+            .prepare(current.clone(), &pioneer, &mut extra)?
+            .context("应更新实选归因")?;
+        assert_eq!(extra["luck"]["reused"], false);
+        Ok((next, extra))
+    };
+    let mut missing = json!({});
+    let gap = start
+        .prepare(current.clone(), &Value::Null, &mut missing)?
+        .context("缺少断档观测")?;
+    assert_eq!(missing["luck"]["previous_choice"], "unmatched");
+    let (filled, filled_output) = submit(&gap, 101)?;
+    assert_eq!(filled_output["luck"]["previous_index"], 0);
+    assert_eq!(filled_output["regret_total"], 250);
+    let (corrected, corrected_output) = submit(&filled, 105)?;
+    assert_eq!(corrected_output["luck"]["previous_index"], 1);
+    assert_eq!(corrected_output["regret_total"], 0);
+    assert_eq!(corrected_output, submit(&start, 105)?.1);
+    assert_eq!(filled_output, submit(&corrected, 101)?.1);
+
+    let evidence = json!({"history": {"actions": [{"turn": 1, "command_id": 105}]}});
+    let mut repeated = json!({});
+    assert!(corrected.prepare(current.clone(), &evidence, &mut repeated)?.is_none());
+    assert_eq!(repeated["luck"]["reused"], true);
+    assert_eq!(repeated["pure_luck_total"], corrected_output["pure_luck_total"]);
+    Ok(())
+}
+
+#[test]
+fn discarded_recheck_cannot_lock_the_actual_choice_or_accumulate_luck() -> Result<()> {
+    let (session, _) = advance(&Session::new()?, training(1)?, &Value::Null)?;
+    let actions = |id: u16| json!({"history": {"actions": [{"turn": 1, "command_id": id}]}});
+    // 会话未提交本次 prepare 的返回值，模拟复评期间切帧。
+    let (_, stale) = advance(&session, training(2)?, &actions(101))?;
+    assert_eq!(stale["luck"]["previous_index"], 0);
+    let (_, latest) = advance(&session, training(2)?, &actions(105))?;
+    let (control, _) = advance(&Session::new()?, training(1)?, &Value::Null)?;
+    let (_, expected) = advance(&control, training(2)?, &actions(105))?;
+    assert_eq!(latest["luck"]["previous_index"], 1);
+    assert_eq!(latest, expected);
     Ok(())
 }
 
@@ -172,15 +226,7 @@ fn reordered_plan_matches_the_old_root_and_reuses_an_unlisted_hand() -> Result<(
 }
 
 #[test]
-fn every_planning_window_breaks_an_unobserved_interval() -> Result<()> {
-    let mut prev = training(1)?;
-    let mut next = training(2)?;
-    for day in PLAN_DAYS {
-        // T3 规划位于 T2 和 T3 行动之间，其余位于当日和次日行动之间。
-        prev.turn = if day == 3 { 1 } else { day - 1 };
-        next.turn = prev.turn + 1;
-        assert!(!next.follows(&prev, &Value::Null));
-    }
+fn unobserved_planning_breaks_the_interval_before_settling_a_known_action() -> Result<()> {
     let (session, _) = advance(&Session::new()?, training(2)?, &Value::Null)?;
     let actions = json!({"history": {"actions": [{"turn": 2, "command_id": 101}]}});
     let (_, extra) = advance(&session, training(3)?, &actions)?;
@@ -205,20 +251,20 @@ fn only_confirmed_goal_races_bridge_a_gap_and_rewinding_to_one_resets_luck() -> 
         json!([{"turn": 12, "command_id": 401, "program_id": 99999}]),
         json!([race, race]),
     ] {
-        assert!(!next.follows(&prior, &json!({"history": {"actions": missing}})));
+        assert!(!next.follows(&prior, &json!({"history": {"actions": missing}}), &BTreeMap::new()));
     }
     let pioneer = json!({"history": {"actions": [first, race]}});
-    assert!(next.follows(&prior, &pioneer));
-    next.goal_races.clear();
-    assert!(!next.follows(&prior, &pioneer));
-    prior.turn = 1;
-    next.turn = 2;
-    assert!(next.follows(&prior, &Value::Null));
+    assert!(next.follows(&prior, &pioneer, &BTreeMap::new()));
+    prior.position = DecisionPoint::new(1, false).context("缺少 T2 行动")?;
+    next.position = DecisionPoint::new(2, true).context("缺少 T3 规划")?;
+    assert!(next.follows(&prior, &Value::Null, &BTreeMap::new()));
     let (mut session, _) = advance(&Session::new()?, training(11)?, &Value::Null)?;
-    session.forced(11, false);
+    session.forced(11, false, Some(program));
+    assert_eq!(session.forced_races.get(&12), Some(&program));
     let (mut session, extra) = advance(&session, plan()?, &pioneer)?;
     assert!(extra["pure_luck_delta"].is_number());
-    session.forced(11, false);
+    session.forced(11, false, Some(program));
+    assert!(session.forced_races.is_empty());
     assert!(session.pending.is_none());
     assert!(session.tracker.snapshot().is_none());
     Ok(())
@@ -258,8 +304,9 @@ fn interrupted_session_still_resets_on_same_turn_rewind() -> Result<()> {
         tracker: session.tracker.clone(),
         pending: None,
         last_position: session.last_position,
+        forced_races: BTreeMap::new(),
     };
-    via_forced.forced(23, false);
+    via_forced.forced(23, false, None);
     assert!(via_forced.tracker.snapshot().is_none());
     assert!(via_forced.last_position.is_none());
 
@@ -267,6 +314,6 @@ fn interrupted_session_still_resets_on_same_turn_rewind() -> Result<()> {
     assert_eq!(extra["luck"]["previous_choice"], "start");
     assert!(extra["pure_luck_delta"].is_null());
     assert_eq!(extra["pure_luck_total"], 0);
-    assert_eq!(rewound.last_position, Some(position(23, DecisionSurface::Train)));
+    assert_eq!(rewound.last_position, DecisionPoint::new(23, false));
     Ok(())
 }

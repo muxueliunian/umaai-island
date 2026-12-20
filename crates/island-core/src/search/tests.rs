@@ -192,10 +192,12 @@ fn online_review_pairs_actual_and_hand_without_advancing_the_decision_stream() -
         assert_eq!(same.hand_official, same.actual_official);
         assert_eq!(same.total_samples, per_action);
         let other = (hand + 1) % actions.len();
-        assert!(review.evaluate(other).is_err());
+        let corrected = review.evaluate(other)?;
+        assert_eq!(review.evaluate(hand)?, same);
         let again = trainer.search_online(&game, &actions, &mut StdRng::seed_from_u64(42))?;
         assert!(review.same_root(&again.recheck));
         let paired = again.recheck.evaluate(other)?;
+        assert_eq!(corrected, paired);
         assert_eq!(paired.hand_official, same.hand_official);
         assert_eq!(paired.total_samples, per_action * 2);
         // 同时评两项作为对照，分开的两次复评必须逐项复用同一批独立场景。

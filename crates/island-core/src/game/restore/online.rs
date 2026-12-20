@@ -140,7 +140,20 @@ impl OnlineFrame {
         self.restore_at(stage, planning, base, config, data, seed)
     }
 
-    pub(crate) fn restore_at(
+    /// 还原待选事件的局面，不依赖事件资料。行动后停在 End，行动前停在 Train。
+    pub fn restore_for_event(
+        &self,
+        after_action: bool,
+        base: &Config,
+        config: &IslandConfig,
+        data: Arc<IslandData>,
+        seed: u64,
+    ) -> Result<OnlineRoot, RestoreError> {
+        let stage = if after_action { Stage::End } else { Stage::Train };
+        self.restore_at(stage, None, base, config, data, seed)
+    }
+
+    fn restore_at(
         &self,
         stage: Stage,
         planning: Option<&PlanningInput>,

@@ -29,7 +29,7 @@ struct Completed {
     seed: u64,
     root: SearchRoot,
     pick: Selection,
-    // 未通过帧复核时不算已展示。等价更新仍可使用刚算完的样本。
+    // 进入缓存前已经展示过预览。只有通过帧复核才算已发布建议。
     published: bool,
 }
 
@@ -100,19 +100,15 @@ impl<'a> Online<'a> {
         root: SearchRoot,
         config: &IslandConfig,
         seed: u64,
-        mut preview: Preview<'_>,
+        preview: Preview<'_>,
         choose: impl FnOnce() -> Result<Selection, Failure>,
     ) -> Result<Selection, Failure> {
-        let searching = match &mut preview {
+        let searching = match &preview {
             Preview::Board { searching, .. } | Preview::Event { searching, .. } => searching,
         };
         if let Some(last) = &self.recent.last
             && last.matches(self.game_id, config, seed, &root)
         {
-            if !last.published {
-                *searching = false;
-                (self.ready)(preview)?;
-            }
             return Ok(Selection {
                 reused: true,
                 ..last.pick.clone()

@@ -1,17 +1,19 @@
 //! 小黑板的待选事件。严格保留按钮顺序，基策与精搜都按按钮下标返回建议。
 
+mod labels;
+
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
 use island_ai::SCENARIO_KEY;
-use island_ai::pioneer::PioneerEvent;
-use island_core::IslandSearchTrainer;
+use island_ai::pioneer::{EventIssue, PioneerEvent};
 use island_core::game::restore::{EventSource, OnlineFrame};
 use island_core::value::{EventRestoreError, EventRoot};
+use island_core::{IslandConfig, IslandSearchTrainer};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use serde_json::json;
+use serde_json::{Value, json};
 use umaai::protocol::skipped_payload;
 
 use super::{Engine, Failure, FrameOutput, FrameStats, Online, PluginResult, Preview, SearchRoot, Selection};
@@ -23,62 +25,181 @@ fn single_line(text: &str) -> String {
         .replace(char::is_control, "")
 }
 
-impl Engine {
-    fn choose_event(&self, root: &EventRoot, count: usize) -> Result<Selection> {
-        let mut decision = StdRng::seed_from_u64(self.base.sim.seed);
-        let trainer = IslandSearchTrainer::new(self.config.clone())?;
-        let output = self.pool.install(|| trainer.search_event(root, &mut decision))?;
-        Selection::searched(output, count, false)
+fn buttons<'a>(choices: impl Iterator<Item = (u32, Option<&'a str>)>) -> (Vec<u32>, Vec<String>) {
+    choices
+        .enumerate()
+        .map(|(i, (number, text))| {
+            let mut label = format!("选项 {}", i + 1);
+            if u32::try_from(i + 1).ok() != Some(number) {
+                label.push_str(&format!("（编号 {number}）"));
+            }
+            if let Some(text) = text.map(single_line).filter(|s| !s.is_empty()) {
+                label.push_str("  ");
+                label.push_str(&text);
+            }
+            (number, label)
+        })
+        .unzip()
+}
+
+struct EventDecision {
+    day: u8,
+    event_id: Option<u32>,
+    story_id: Option<u32>,
+    title: String,
+    after_action: bool,
+    has_preview: bool,
+    numbers: Vec<u32>,
+    descriptions: Vec<String>,
+}
+
+impl EventDecision {
+    fn new(day: u8, event: Result<&PioneerEvent, &EventIssue>) -> Self {
+        match event {
+            Ok(event) => {
+                let input = &event.input;
+                let (numbers, descriptions) = buttons(input.buttons(event.story.as_ref()));
+                Self {
+                    day,
+                    event_id: Some(input.event_id),
+                    story_id: Some(input.story_id),
+                    title: event
+                        .story
+                        .as_ref()
+                        .map(|s| single_line(&s.name))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("剧情 {}", input.story_id)),
+                    after_action: event.after_action,
+                    has_preview: input.has_preview(),
+                    numbers,
+                    descriptions,
+                }
+            }
+            Err(issue) => {
+                let (numbers, descriptions) = buttons(issue.choice_numbers.iter().map(|&n| (n, None)));
+                Self {
+                    day,
+                    event_id: issue.event_id,
+                    story_id: issue.story_id,
+                    title: single_line(issue.title.as_deref().unwrap_or("待选事件")),
+                    after_action: issue.after_action,
+                    has_preview: issue.has_preview,
+                    numbers,
+                    descriptions,
+                }
+            }
+        }
     }
 
+    fn fill(&self, result: &mut Value, game_id: u64, effects: &[String]) {
+        result["single_mode_chara_id"] = json!(game_id);
+        result["event_id"] = json!(self.event_id);
+        result["story_title"] = json!(self.title);
+        result["after_action"] = json!(self.after_action);
+        result["has_preview"] = json!(self.has_preview);
+        result["choice_numbers"] = json!(self.numbers);
+        result["effects"] = json!(effects);
+    }
+
+    fn chosen(&self, index: usize) -> Result<u32> {
+        self.numbers.get(index).copied().context("事件中选下标越界")
+    }
+
+    fn skip(&self, game_id: u64, reason: &str, effects: &[String]) -> PluginResult {
+        let story = self.story_id.and_then(|id| i32::try_from(id).ok());
+        let mut result = skipped_payload(i32::from(self.day) - 1, SCENARIO_KEY, story, reason);
+        self.fill(&mut result, game_id, effects);
+        result["decision_kind"] = json!("event");
+        result["candidate_descriptions"] = json!(self.descriptions);
+        (FrameOutput::from(result), None)
+    }
+
+    fn recommend(
+        self,
+        root: Arc<EventRoot>,
+        online: Online<'_>,
+        config: &IslandConfig,
+        seed: u64,
+        start: Instant,
+        search: impl FnOnce(&EventRoot) -> Result<Selection>,
+    ) -> Result<PluginResult, Failure> {
+        let game_id = online.game_id;
+        let view = root.presentation();
+        let effects = labels::render(view.effects)?;
+        if let Some(reason) = view.skip_reason {
+            return Ok(self.skip(game_id, reason, &effects));
+        }
+        let searching = config.search.search_n > 0 && root.searchable();
+        let preview = Preview::Event {
+            day: self.day,
+            title: &self.title,
+            after_action: self.after_action,
+            preview: self.has_preview,
+            descriptions: &self.descriptions,
+            effects: &effects,
+            searching,
+        };
+        let count = view.scores.len();
+        let baseline = || Selection::direct(root.best().context("缺少有效基策")?, count, "baseline");
+        let mut warnings = view.warnings.to_vec();
+        let candidates = SearchRoot::Event(root.clone());
+        let pick = online.select(candidates, config, seed, preview, || {
+            if !searching {
+                return Ok(baseline()?);
+            }
+            match search(&root) {
+                Ok(pick) => Ok(pick),
+                Err(error) => {
+                    warnings.push(format!("事件搜索未完成，改用基策（{error:#}）"));
+                    Ok(baseline()?)
+                }
+            }
+        })?;
+        let mut extra = json!({
+            "decision_source": pick.source,
+            "story_id": self.story_id,
+            "best_indices": pick.event_leaders(view.leaders)?,
+            "baseline_scores": view.scores,
+            "diagnostics": {
+                "warnings": warnings,
+                "elapsed_ms": start.elapsed().as_millis(),
+            }
+        });
+        self.fill(&mut extra, game_id, &effects);
+        extra["choice_number"] = json!(self.chosen(pick.index)?);
+        Ok(pick.publish(self.day, "event", extra, self.descriptions, FrameStats::None)?)
+    }
+}
+
+impl Engine {
     pub(super) fn event_decision(
         &self,
         frame: &OnlineFrame,
-        event: &PioneerEvent,
+        event: Result<&PioneerEvent, &EventIssue>,
         online: Online<'_>,
     ) -> Result<PluginResult, Failure> {
         let game_id = online.game_id;
         let start = Instant::now();
         let day = frame.state.turn;
+        let info = EventDecision::new(day, event);
+        let event = match event {
+            Ok(event) => event,
+            Err(issue) => {
+                // 事件资料缺失不能遮住坏局面。
+                frame.restore_for_event(
+                    issue.after_action,
+                    &self.base,
+                    &self.config,
+                    self.data.clone(),
+                    self.base.sim.seed,
+                )?;
+                return Ok(info.skip(game_id, &issue.reason, &[]));
+            }
+        };
         let input = &event.input;
-        let title = event
-            .story
-            .as_ref()
-            .map(|s| single_line(&s.name))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("剧情 {}", input.story_id));
         let source = EventSource {
             story: event.story.as_ref(),
             after_action: event.after_action,
-        };
-        let (buttons, descriptions): (Vec<_>, Vec<_>) = input
-            .buttons(source.story)
-            .enumerate()
-            .map(|(i, (number, text))| {
-                let mut label = format!("选项 {}", i + 1);
-                if u32::try_from(i + 1).ok() != Some(number) {
-                    label.push_str(&format!("（编号 {number}）"));
-                }
-                if let Some(text) = text.map(single_line).filter(|s| !s.is_empty()) {
-                    label.push_str("  ");
-                    label.push_str(&text);
-                }
-                (number, label)
-            })
-            .unzip();
-        let skip = |reason: &str, effects: &[String]| {
-            let story = i32::try_from(input.story_id).ok();
-            let mut result = skipped_payload(i32::from(day) - 1, SCENARIO_KEY, story, reason);
-            result["decision_kind"] = json!("event");
-            result["single_mode_chara_id"] = json!(game_id);
-            result["event_id"] = json!(input.event_id);
-            result["story_title"] = json!(title);
-            result["after_action"] = json!(event.after_action);
-            result["has_preview"] = json!(input.has_preview());
-            result["choice_numbers"] = json!(buttons);
-            result["candidate_descriptions"] = json!(descriptions);
-            result["effects"] = json!(effects);
-            (FrameOutput::from(result), None)
         };
         let root = match EventRoot::restore(
             frame,
@@ -91,57 +212,16 @@ impl Engine {
         ) {
             Ok(root) => Arc::new(root),
             Err(EventRestoreError::Frame(error)) => return Err(error.into()),
-            Err(EventRestoreError::Event(error)) => return Ok(skip(&format!("{error:#}"), &[])),
+            Err(EventRestoreError::Event(error)) => return Ok(info.skip(game_id, &format!("{error:#}"), &[])),
         };
-        let view = root.presentation();
-        if let Some(reason) = view.skip_reason {
-            return Ok(skip(reason, view.labels));
-        }
-        let searching = self.config.search.search_n > 0 && root.searchable();
-        let preview = Preview::Event {
-            day,
-            title: &title,
-            after_action: event.after_action,
-            preview: input.has_preview(),
-            descriptions: &descriptions,
-            effects: view.labels,
-            searching,
+        let seed = self.base.sim.seed;
+        let search = |root: &EventRoot| {
+            let mut decision = StdRng::seed_from_u64(seed);
+            let trainer = IslandSearchTrainer::new(self.config.clone())?;
+            let output = self.pool.install(|| trainer.search_event(root, &mut decision))?;
+            Selection::searched(output, root.presentation().scores.len(), false)
         };
-        let baseline = || Selection::direct(root.best().context("缺少有效基策")?, buttons.len(), "baseline");
-        let mut warnings = view.warnings.to_vec();
-        let candidates = SearchRoot::Event(root.clone());
-        let pick = online.select(candidates, &self.config, self.base.sim.seed, preview, || {
-            if !searching {
-                return Ok(baseline()?);
-            }
-            match self.choose_event(&root, buttons.len()) {
-                Ok(pick) => Ok(pick),
-                Err(error) => {
-                    warnings.push(format!("事件搜索未完成，改用基策（{error:#}）"));
-                    Ok(baseline()?)
-                }
-            }
-        })?;
-        let selected = buttons.get(pick.index).context("事件中选下标越界")?;
-        let extra = json!({
-            "single_mode_chara_id": game_id,
-            "decision_source": pick.source,
-            "story_id": input.story_id,
-            "story_title": title,
-            "event_id": input.event_id,
-            "after_action": event.after_action,
-            "has_preview": input.has_preview(),
-            "choice_number": selected,
-            "choice_numbers": buttons,
-            "best_indices": pick.event_leaders(view.leaders)?,
-            "effects": view.labels,
-            "baseline_scores": view.scores,
-            "diagnostics": {
-                "warnings": warnings,
-                "elapsed_ms": start.elapsed().as_millis(),
-            }
-        });
-        Ok(pick.publish(day, "event", extra, descriptions, FrameStats::None)?)
+        info.recommend(root, online, &self.config, seed, start, search)
     }
 }
 
@@ -156,7 +236,7 @@ mod tests {
 
     fn decide_event(engine: &Engine, frame: &OnlineFrame, event: &PioneerEvent) -> Result<PluginResult, Failure> {
         let mut recent = RecentDecision::default();
-        engine.event_decision(frame, event, Online::new(7, &mut recent, &mut |_| Ok(())))
+        engine.event_decision(frame, Ok(event), Online::new(7, &mut recent, &mut |_| Ok(())))
     }
 
     fn event(preview: Value) -> Result<PioneerEvent> {

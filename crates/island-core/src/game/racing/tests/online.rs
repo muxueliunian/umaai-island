@@ -26,6 +26,38 @@ fn taiwan(uma: u32, day: u8) -> Result<IslandGame> {
 }
 
 #[test]
+fn historical_program_match_does_not_prove_a_conditional_target_was_forced() -> Result<()> {
+    let mut game = taiwan(106201, 1)?;
+    game.base.turn = 69;
+    game.stage = Stage::End;
+    let home = HomeInput {
+        route_id: Some(50),
+        race_history: results(&[
+            (12, 1065),
+            (23, 623),
+            (31, 163),
+            (34, 166),
+            (44, 168),
+            (52, 25),
+            (56, 4),
+            (60, 74),
+            (70, 79),
+        ]),
+        ..HomeInput::default()
+    };
+    game.restore_races(&home, APTITUDES, &mut Vec::new())?;
+    assert!(game.program(79)?.eligible_day(70));
+    assert_eq!(game.last_race().map(|r| r.goal), Some(RaceGoal::Met));
+    assert!(game.confirms_forced_race(12, 1065, None));
+    assert!(!game.confirms_forced_race(23, 623, Some(623)));
+    assert!(!game.confirms_forced_race(70, 79, None));
+    assert!(!game.confirms_forced_race(70, 79, Some(78)));
+    assert!(game.confirms_forced_race(70, 79, Some(79)));
+    assert!(!game.confirms_forced_race(70, 78, Some(78)));
+    Ok(())
+}
+
+#[test]
 fn target_beats_lit_island_button_and_locks_actual_program() -> Result<()> {
     let mut game = taiwan(108802, 31)?;
     let mut home = HomeInput {

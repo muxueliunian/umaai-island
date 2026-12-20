@@ -76,6 +76,7 @@ pub(super) fn load(dir: &Path) -> Result<IntoIter<RawFrame>> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::TestDir;
+    use super::super::{Input, Options};
     use super::*;
 
     #[test]
@@ -105,7 +106,13 @@ mod tests {
         for name in expected.iter().rev() {
             fs::write(plugin.join(name), name)?;
         }
-        let frames: Vec<_> = load(&dir.0)?.collect();
+        let options =
+            Options::parse(["--root".to_owned(), dir.0.display().to_string(), "--replay".into()].into_iter())?;
+        let (Input::Replay(frames), session) = options.input()? else {
+            anyhow::bail!("显式回放不应进入监听");
+        };
+        assert!(session.live_dir.is_none());
+        let frames: Vec<_> = frames.collect();
         assert_eq!(frames.iter().map(|f| f.contents.as_str()).collect::<Vec<_>>(), expected);
         for frame in frames {
             assert_eq!(

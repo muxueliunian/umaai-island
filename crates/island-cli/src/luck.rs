@@ -1,12 +1,14 @@
 //! 只在下一份有效搜索决策到达时，按玩家实际提交的行动或建设计划结算运气。
 //! 事件、强制单选与已经过期的搜索结果不会提交样本，也不改变推荐。
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use island_core::game::restore::PlanEntry;
+use island_core::game::stage::DecisionPoint;
 use island_core::search::{IslandTerminalStats, PairedReview, PairedScores};
-use island_core::{Action, BuildPlan, IslandGame, MAX_TURN, RaceGoal};
+use island_core::{Action, BuildPlan, IslandGame, MAX_TURN};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use umasim::game::Game;
@@ -16,15 +18,8 @@ use umasim::search::SearchOutput;
 #[cfg(test)]
 pub(crate) mod tests;
 
-const PLAN_DAYS: [i32; 5] = [3, 12, 24, 36, 48];
-
 fn rounded_z(z: f64) -> f64 {
     (z * 1000.0).round() / 1000.0 + 0.0
-}
-
-// 同一日内以 false 标识较早的决策。只有 T3 先规划再行动。
-fn position(turn: i32, surface: DecisionSurface) -> (i32, bool) {
-    (turn, (turn == 2) == (surface == DecisionSurface::Train))
 }
 
 #[derive(PartialEq)]
@@ -43,7 +38,7 @@ impl Choice {
         Ok(Self::Command(id, race))
     }
 
-    fn command(pioneer: &Value, day: i32) -> Option<Self> {
+    fn command(pioneer: &Value, day: u8) -> Option<Self> {
         let mut rows = pioneer["history"]["actions"]
             .as_array()?
             .iter()
@@ -57,11 +52,10 @@ impl Choice {
         Some(Self::Command(id, program))
     }
 
-    fn plan(pioneer: &Value, day: i32, review: &PairedReview) -> Option<Self> {
+    fn plan(pioneer: &Value, period: u8, review: &PairedReview) -> Option<Self> {
         // 本期提交后，服务器按优先级保留完整的计划。不能拿下一期的表反推本期。
         let island = &pioneer["pioneer_data_set"];
-        let period = PLAN_DAYS.iter().position(|&start| start == day)?;
-        if island["check_point_info_array"].as_array()?.len() != period {
+        if island["check_point_info_array"].as_array()?.len() + 1 != usize::from(period) {
             return None;
         }
         let plan = Vec::<PlanEntry>::deserialize(&island["planning_info_array"]).ok()?;
@@ -73,9 +67,7 @@ impl Choice {
 
 /// 一次精搜及其独立复评。只保存上一次决策时可见的候选与局面。
 pub(crate) struct Observation {
-    turn: i32,
-    surface: DecisionSurface,
-    goal_races: Vec<(i32, u32)>,
+    position: DecisionPoint,
     candidates: Vec<(Choice, f64)>,
     chosen: usize,
     stdev: f64,
@@ -92,9 +84,9 @@ impl Observation {
         hand_index: usize,
         review: PairedReview,
     ) -> Result<Self> {
-        let turn = game.turn();
-        let day = u8::try_from(turn + 1)?;
         let hand = actions.get(hand_index).context("基策候选下标越界")?;
+        let position = DecisionPoint::new(game.turn(), matches!(hand, Action::Plan(_))).context("决策时点无效")?;
+        let day = position.day();
         ensure!(
             output.actions.len() == output.terminal_results.len(),
             "精搜候选与终局统计数量不符"
@@ -111,20 +103,8 @@ impl Observation {
         }
         let chosen = output.best_action_idx;
         let selected = output.terminal_results.get(chosen).context("缺少中选候选统计")?;
-        let surface = if matches!(hand, Action::Plan(_)) {
-            DecisionSurface::Auxiliary
-        } else {
-            DecisionSurface::Train
-        };
         Ok(Self {
-            turn,
-            surface,
-            goal_races: game
-                .race_history()
-                .iter()
-                .filter(|r| r.goal == RaceGoal::Met)
-                .map(|r| (i32::from(r.day), r.program_id))
-                .collect(),
+            position,
             candidates,
             chosen,
             stdev: selected.official_score.stdev(),
@@ -134,37 +114,29 @@ impl Observation {
         })
     }
 
-    fn position(&self) -> (i32, bool) {
-        position(self.turn, self.surface)
-    }
-
     // 两个观测之间只能跳过已证实的强制赛。自选赛也使用 401，必须核对实际目标赛果。
-    fn follows(&self, prior: &Self, pioneer: &Value) -> bool {
-        let between = |p| prior.position() < p && p < self.position();
-        if PLAN_DAYS
-            .iter()
-            .any(|&day| between(position(day - 1, DecisionSurface::Auxiliary)))
-        {
+    fn follows(&self, prior: &Self, pioneer: &Value, forced: &BTreeMap<u8, u32>) -> bool {
+        let Some(mut days) = prior.position.intervening_actions(self.position) else {
             return false;
-        }
-        (prior.turn..=self.turn)
-            .filter(|&turn| between(position(turn, DecisionSurface::Train)))
-            .all(|turn| {
-                let day = turn + 1;
-                matches!(Choice::command(pioneer, day), Some(Choice::Command(401, Some(id)))
-                    if self.goal_races.contains(&(day, id)))
-            })
+        };
+        days.all(|day| {
+            matches!(Choice::command(pioneer, day), Some(Choice::Command(401, Some(id)))
+                if self.review.confirms_forced_race(day, id, forced.get(&day).copied()))
+        })
     }
 
-    // 同一回合与阶段的局面可能因购入技能等变化，只有完整复评条件相同才复用。
-    fn repeats(&self, prior: &Self) -> bool {
-        self.position() == prior.position() && self.review.same_root(&prior.review)
+    // 复用结算必须同时核对复评条件和当前帧确认的实选。
+    fn repeats(&self, pending: &Pending, previous: &Previous) -> bool {
+        pending.previous == *previous && self.review.same_root(&pending.observation.review)
     }
 
     fn input(&self) -> Result<DecisionInput> {
         Ok(DecisionInput {
-            turn: self.turn,
-            surface: self.surface,
+            turn: i32::from(self.position.day()) - 1,
+            surface: match self.hand {
+                Choice::Command(..) => DecisionSurface::Train,
+                Choice::Plan(_) => DecisionSurface::Auxiliary,
+            },
             hand_official_score: self.review.basis()?,
             // 遗憾以全部精搜候选的官方均分为准。搜索分还包含技能 Pt 偏好和失败惩罚。
             best_official_score: self
@@ -181,10 +153,9 @@ impl Observation {
 
     // 后继帧只确认实选。计划在旧局面上归一化，复评只接收旧表下标或基策。
     fn settle(&self, pioneer: &Value, tracker: &mut LuckTracker) -> Result<Previous> {
-        let actual = match self.surface {
-            DecisionSurface::Train => Choice::command(pioneer, self.turn + 1),
-            DecisionSurface::Auxiliary => Choice::plan(pioneer, self.turn + 1, &self.review),
-            DecisionSurface::Event => None,
+        let actual = match self.position.planning_period() {
+            Some(period) => Choice::plan(pioneer, period, &self.review),
+            None => Choice::command(pioneer, self.position.day()),
         };
         let Some(choice) = actual else {
             return Ok(Previous::Unmatched);
@@ -237,7 +208,7 @@ impl Observation {
     }
 }
 
-#[derive(Clone)]
+#[derive(PartialEq)]
 enum Previous {
     Start,
     Unmatched,
@@ -277,7 +248,8 @@ impl Previous {
 struct Pending {
     observation: Arc<Observation>,
     previous: Previous,
-    // 已结算上一选择，尚未计入当前观测。重进同一决策点、局面变化时可替换本次观测。
+    // 仅保留前一决策及其尚未结算实选的快照。同位置更正历史时从这里替换整个区间。
+    prior: Option<Arc<Observation>>,
     before: LuckTracker,
 }
 
@@ -285,7 +257,9 @@ pub(crate) struct Session {
     tracker: LuckTracker,
     pending: Option<Pending>,
     // 保留最近一次有效决策的位置，即使 pending 被中断也能识别同回合阶段回退。
-    last_position: Option<(i32, bool)>,
+    last_position: Option<DecisionPoint>,
+    // 实际核验过的强制目标赛，仅保留最近一段和待结算区间的证据。
+    forced_races: BTreeMap<u8, u32>,
 }
 
 impl Session {
@@ -299,33 +273,27 @@ impl Session {
             tracker: LuckTracker::new(config, MAX_TURN)?,
             pending: None,
             last_position: None,
+            forced_races: BTreeMap::new(),
         })
     }
 
     // 丢弃未确认的实选，保留此前已入账的区间与最近观测位置。
     pub(crate) fn interrupt(&mut self) {
         self.pending = None;
+        self.forced_races.clear();
     }
 
     pub(crate) fn is_pending_at(&self, turn: i32, plan: bool) -> bool {
-        let surface = if plan {
-            DecisionSurface::Auxiliary
-        } else {
-            DecisionSurface::Train
-        };
         self.pending
             .as_ref()
-            .is_some_and(|p| p.observation.position() == position(turn, surface))
+            .is_some_and(|p| Some(p.observation.position) == DecisionPoint::new(turn, plan))
     }
 
     // 强制单选不产生观测，但同日从规划回到目标赛仍属于回退。
-    pub(crate) fn forced(&mut self, turn: i32, plan: bool) {
-        let surface = if plan {
-            DecisionSurface::Auxiliary
-        } else {
-            DecisionSurface::Train
+    pub(crate) fn forced(&mut self, turn: i32, plan: bool, target: Option<u32>) {
+        let Some(current) = DecisionPoint::new(turn, plan) else {
+            return;
         };
-        let current = position(turn, surface);
         if let Some(old) = self.last_position {
             if old > current {
                 self.tracker.reset();
@@ -333,6 +301,12 @@ impl Session {
                 self.interrupt();
             } else if old == current {
                 self.interrupt();
+            }
+        }
+        if !plan && self.pending.is_some() {
+            self.forced_races.retain(|&day, _| day < current.day());
+            if let Some(program) = target {
+                self.forced_races.insert(current.day(), program);
             }
         }
     }
@@ -345,37 +319,44 @@ impl Session {
         extra: &mut Value,
     ) -> Result<Option<Self>> {
         let obs = obs.into();
-        let mut before = self.tracker.clone();
-        let rewound = self.last_position.is_some_and(|old| old > obs.position());
-        let previous = match &self.pending {
-            _ if rewound => {
-                before.reset();
-                Previous::Start
-            }
-            None if before.snapshot().is_some() => Previous::Unmatched,
-            None => Previous::Start,
-            Some(p) if obs.repeats(&p.observation) => {
-                self.write(extra, true)?;
-                return Ok(None);
-            }
-            Some(p) if p.observation.position() == obs.position() => {
-                before = p.before.clone();
-                p.previous.clone()
-            }
-            Some(p) if obs.follows(&p.observation, pioneer) => p.observation.settle(pioneer, &mut before)?,
-            Some(_) => Previous::Unmatched,
+        let current = self.pending.as_ref().filter(|p| p.observation.position == obs.position);
+        let (before, prior) = if let Some(p) = current {
+            (p.before.clone(), p.prior.clone())
+        } else if self.last_position.is_some_and(|old| old > obs.position) {
+            let mut reset = self.tracker.clone();
+            reset.reset();
+            (reset, None)
+        } else {
+            (
+                self.tracker.clone(),
+                self.pending.as_ref().map(|p| p.observation.clone()),
+            )
         };
         let mut tracker = before.clone();
+        // 即使搜索局面完全相同，实选历史也可能有补录或更正。结算在快照副本中完成。
+        let previous = match &prior {
+            Some(old) if obs.follows(old, pioneer, &self.forced_races) => old.settle(pioneer, &mut tracker)?,
+            None if before.snapshot().is_none() => Previous::Start,
+            _ => Previous::Unmatched,
+        };
+        if current.is_some_and(|p| obs.repeats(p, &previous)) {
+            self.write(extra, true)?;
+            return Ok(None);
+        }
         tracker.observe_decision(obs.input()?)?;
-        let last_position = Some(obs.position());
+        let mut forced_races = self.forced_races.clone();
+        forced_races.retain(|&day, _| prior.as_ref().is_some_and(|old| day >= old.position.day()));
+        let last_position = Some(obs.position);
         let next = Self {
             tracker,
             pending: Some(Pending {
                 observation: obs,
                 previous,
+                prior,
                 before,
             }),
             last_position,
+            forced_races,
         };
         next.write(extra, false)?;
         Ok(Some(next))

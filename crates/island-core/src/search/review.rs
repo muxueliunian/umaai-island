@@ -37,15 +37,24 @@ pub struct PairedScores {
     pub same_as_hand: bool,
 }
 
-/// 固定决策时的局面、独立种子和精搜动作顺序。基策和至多一个实选各只运行一次。
+struct Candidate {
+    action: Action,
+    score: OnceLock<Result<f64>>,
+}
+
+impl Candidate {
+    fn new(action: Action) -> Self {
+        Self { action, score: OnceLock::new() }
+    }
+}
+
+/// 固定决策时的局面、独立种子和精搜动作顺序。按候选缓存样本，实选归属由调用方确认。
 pub struct PairedReview {
     game: Box<IslandGame>,
-    hand: Action,
-    candidates: Vec<Action>,
+    hand: Candidate,
+    candidates: Vec<Candidate>,
     search: Box<FlatSearch<IslandGame>>,
     seed: u64,
-    basis: OnceLock<Result<f64>>,
-    actual: OnceLock<(Action, Result<f64>)>,
 }
 
 impl IslandSearchTrainer {
@@ -58,19 +67,17 @@ impl IslandSearchTrainer {
         let candidates = output
             .actions
             .iter()
-            .map(|&i| actions.get(i).cloned().context("精搜下标越界"))
+            .map(|&i| actions.get(i).cloned().map(Candidate::new).context("精搜下标越界"))
             .collect::<Result<Vec<_>>>()?;
         let samples = self.policy.scope.search_n.min(256) / 2;
         let master = game.rule_master().context("在线复评缺少规则主种子")?;
         let surface = if game.stage() == Stage::Plan.into() { 3 } else { 1 };
         let recheck = PairedReview {
             game: Box::new(game.clone()),
-            hand,
+            hand: Candidate::new(hand),
             candidates,
             search: Box::new(independent_search(&self.policy.search, samples)),
             seed: decision_seed(master, game.turn().try_into()?, surface, 0),
-            basis: OnceLock::new(),
-            actual: OnceLock::new(),
         };
         Ok(OnlineSearch { output, hand_index, recheck })
     }
@@ -82,13 +89,22 @@ impl PairedReview {
         self.game.representative_plan(plan)
     }
 
+    /// 用本次局面的已结算赛果核实跨过的比赛。条件目标另需当日已核验的强制节目号。
+    pub fn confirms_forced_race(&self, day: u8, program: u32, observed: Option<u32>) -> bool {
+        self.game.confirms_forced_race(day, program, observed)
+    }
+
     /// 同局重入时，仅相同局面、候选和复评条件才能复用原样本。
     pub fn same_root(&self, other: &Self) -> bool {
         self.seed == other.seed
             && self.samples_per_action() == other.samples_per_action()
             && self.search.rollout_trainer() == other.search.rollout_trainer()
-            && self.hand == other.hand
-            && self.candidates == other.candidates
+            && self.hand.action == other.hand.action
+            && self
+                .candidates
+                .iter()
+                .map(|c| &c.action)
+                .eq(other.candidates.iter().map(|c| &c.action))
             && self.game == other.game
     }
 
@@ -97,22 +113,25 @@ impl PairedReview {
         self.search.config().search_n
     }
 
-    fn estimate(&self, action: &Action) -> Result<f64> {
+    fn estimate(&self, candidate: &Candidate) -> Result<f64> {
         ensure!(self.samples_per_action() > 0, "搜索预算不足以配对复评");
-        official_mean(&self.search, &self.game, action, StdRng::seed_from_u64(self.seed))
-    }
-
-    /// 返回基策官方均分。重复请求使用相同的结果，不追加推演。
-    pub fn basis(&self) -> Result<f64> {
-        self.basis
-            .get_or_init(|| self.estimate(&self.hand))
+        candidate
+            .score
+            .get_or_init(|| {
+                let rng = StdRng::seed_from_u64(self.seed);
+                official_mean(&self.search, &self.game, &candidate.action, rng)
+            })
             .as_ref()
             .copied()
             .map_err(|e| anyhow!("{e:#}"))
     }
 
-    /// 按精搜展示下标复评已确认的实选。与基策相同时直接共用样本。
-    /// 不接受越界下标或对已复评实选的更改，避免重复消耗预算。
+    /// 返回基策官方均分。重复请求使用相同的结果，不追加推演。
+    pub fn basis(&self) -> Result<f64> {
+        self.estimate(&self.hand)
+    }
+
+    /// 按精搜展示下标取配对分数。与基策相同时共用样本，修正实选时仅计算尚未复评的动作。
     pub fn evaluate(&self, displayed_index: usize) -> Result<PairedScores> {
         let action = self.candidates.get(displayed_index).context("实选下标不在精搜候选中")?;
         self.evaluate_action(action)
@@ -123,22 +142,18 @@ impl PairedReview {
         self.evaluate_action(&self.hand)
     }
 
-    fn evaluate_action(&self, action: &Action) -> Result<PairedScores> {
+    fn evaluate_action(&self, candidate: &Candidate) -> Result<PairedScores> {
         let hand_official = self.basis()?;
-        let same_as_hand = action == &self.hand;
-        let (actual, score) = self.actual.get_or_init(|| {
-            let result = if same_as_hand {
-                Ok(hand_official)
-            } else {
-                self.estimate(action)
-            };
-            (action.clone(), result)
-        });
-        ensure!(actual == action, "该决策的实选已发生变更");
+        let same_as_hand = candidate.action == self.hand.action;
+        let actual_official = if same_as_hand {
+            hand_official
+        } else {
+            self.estimate(candidate)?
+        };
         let samples_per_action = self.samples_per_action();
         Ok(PairedScores {
             hand_official,
-            actual_official: *score.as_ref().map_err(|e| anyhow!("{e:#}"))?,
+            actual_official,
             samples_per_action,
             total_samples: if same_as_hand {
                 samples_per_action
@@ -156,7 +171,7 @@ mod tests {
     use crate::{IslandConfig, IslandTrainer, game::test_game};
 
     #[test]
-    fn unlisted_hand_reuses_its_basis_and_locks_the_actual_plan() -> Result<()> {
+    fn unlisted_hand_and_corrected_plan_each_reuse_their_samples() -> Result<()> {
         let mut game = test_game()?;
         let mut rng = StdRng::seed_from_u64(15);
         while game.stage() != Stage::Plan.into() {
@@ -176,7 +191,7 @@ mod tests {
         assert_eq!(online.output.actions.len(), 1);
         assert!(!online.output.actions.contains(&online.hand_index));
         let review = online.recheck;
-        let Action::Plan(hand) = review.hand else {
+        let Action::Plan(hand) = review.hand.action else {
             anyhow::bail!("未选择计划");
         };
         let mut submitted = hand.targets().to_vec();
@@ -190,7 +205,14 @@ mod tests {
         assert_eq!(same.actual_official, basis);
         assert_eq!(same.total_samples, 1);
         assert_eq!(same, review.evaluate_hand()?);
-        assert!(review.evaluate(0).is_err());
+        assert!(review.candidates[0].score.get().is_none());
+        let corrected = review.evaluate(0)?;
+        assert!(review.candidates[0].score.get().is_some());
+        assert_eq!(corrected.hand_official, same.hand_official);
+        assert!(!corrected.same_as_hand);
+        assert_eq!(same, review.evaluate_hand()?);
+        assert_eq!(review.evaluate(0)?, corrected);
+        assert!(review.evaluate(1).is_err());
         Ok(())
     }
 }

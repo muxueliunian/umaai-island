@@ -148,6 +148,16 @@ impl<'a> Display<'a> {
                     self.line("", &format!("  {button}"))?;
                     self.line("96", &format!("          {effect}"))?;
                 }
+                // 预览已经可见。计算期间到达的等价帧只补充变化的文字。
+                self.event = Some(EventText {
+                    title: title.to_owned(),
+                    preview,
+                    choices: descriptions
+                        .iter()
+                        .zip(effects)
+                        .map(|(button, effect)| format!("  {button}  {effect}"))
+                        .collect(),
+                });
                 searching
             }
         };
@@ -187,8 +197,7 @@ impl<'a> Display<'a> {
                 })
                 .collect::<Result<_>>()?,
         };
-        if repeat
-            && let Some(old) = self.event.take()
+        if let Some(old) = self.event.take()
             && old != current
         {
             let status = if current.preview {
@@ -196,7 +205,8 @@ impl<'a> Display<'a> {
             } else {
                 "未收到奖励预览"
             };
-            self.line("96", &format!("  · {}  {status}，建议不变", current.title))?;
+            let note = if repeat { "，建议不变" } else { "" };
+            self.line("96", &format!("  · {}  {status}{note}", current.title))?;
             for (i, choice) in current.choices.iter().enumerate() {
                 if old.choices.get(i) != Some(choice) {
                     self.line("96", choice)?;
@@ -223,6 +233,8 @@ impl<'a> Display<'a> {
                     }
                     if !repeat {
                         self.decision(frame)?;
+                    } else if payload["scenario_extra"]["luck"]["reused"] == false {
+                        self.luck(&payload["scenario_extra"])?;
                     }
                 }
                 Some("error") => self.error(payload)?,

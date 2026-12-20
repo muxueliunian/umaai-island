@@ -22,6 +22,21 @@ pub struct PlanWindow {
 }
 
 impl Plans {
+    pub(crate) const FIRST_DAY: u8 = 3;
+
+    fn planning_day(period: u8) -> u8 {
+        if period == 1 {
+            Self::FIRST_DAY
+        } else {
+            (period - 1) * 12
+        }
+    }
+
+    // 所有预算档位共用同一份时点约束，逐行载入时核对。
+    pub(crate) fn planning_days() -> impl Iterator<Item = (u8, u8)> {
+        (1..=PERIODS as u8).map(|period| (period, Self::planning_day(period)))
+    }
+
     /// 按协议档位 0–3 和期次 1–5 查询建设计划，越界时返回错误。
     pub fn get(&self, deck_id: u8, period: u8) -> Result<&PlanWindow> {
         Ok(&self.0[window_index(deck_id, period)?])
@@ -123,12 +138,8 @@ impl TryFrom<PlanTables> for Plans {
 impl PlanRow {
     fn window(&self, gates: &[GateRow; 2]) -> Result<PlanWindow> {
         let end = self.check_point_type * 12;
-        let (planning, first) = if self.check_point_type == 1 {
-            (3, 3)
-        } else {
-            let previous_end = end - 12;
-            (previous_end, previous_end + 1)
-        };
+        let planning = Plans::planning_day(self.check_point_type);
+        let first = planning + u8::from(self.check_point_type > 1);
         ensure!(
             self.planning_turn == planning && self.check_point_turn == end,
             "planning 第 {} 行应在 T{planning} 规划、T{end} 评价",

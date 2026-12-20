@@ -273,21 +273,26 @@ impl IslandGame {
         Ok(())
     }
 
-    fn unlock_tucker(&mut self, slot: usize, recover: bool) -> Result<()> {
-        let reward = if recover {
+    fn unlock_reward(recover: bool) -> Reward {
+        if recover {
             Reward {
                 vital: 20,
                 stats: [0, 0, 0, 0, 0, 10],
                 ..Reward::BASE
             }
         } else {
-            self.add_skill_hint(20038, 1, 5)?;
             Reward {
                 stats: [5, 5, 0, 5, 0, 0],
                 ..Reward::BASE
             }
-        };
-        self.reward_tucker(slot, reward)?;
+        }
+    }
+
+    fn unlock_tucker(&mut self, slot: usize, recover: bool) -> Result<()> {
+        if !recover {
+            self.add_skill_hint(20038, 1, 5)?;
+        }
+        self.reward_tucker(slot, Self::unlock_reward(recover))?;
         let lucky = &mut self.base.uma.flags.lucky_count;
         *lucky = lucky.checked_add(1).context("幸运体质次数溢出")?;
         self.base.friend.out_state = FriendOutState::AfterUnlock;
@@ -400,37 +405,46 @@ impl IslandGame {
         Ok((self.scaled_tucker_reward(&reward), reward.specialty))
     }
 
+    /// 校验当前解锁条件并取得塔克槽位和卡面倍率后的基础奖励。
+    pub(in crate::game) fn unlock_preview(&self, recover: bool) -> Result<(usize, ActionValue)> {
+        let slot = self.tucker_slot()?;
+        ensure!(
+            self.base.friend.out_state == FriendOutState::BeforeUnlock,
+            "塔克解锁时点冲突"
+        );
+        Ok((slot, self.scaled_tucker_reward(&Self::unlock_reward(recover))))
+    }
+
+    /// 根据已结算的外出段数和当前回合核实追加事件，返回本次发展 Pt。
+    pub(in crate::game) fn outing_bonus(&self, first: bool) -> Result<u16> {
+        let slot = self.tucker_slot()?;
+        ensure!(
+            self.base.friend.out_state == FriendOutState::AfterUnlock && self.base.friend.out_used[0],
+            "塔克外出追加事件缺少外出记录"
+        );
+        let level = self.card_effects.get(slot).context("塔克等级槽位越界")?.level;
+        Tucker::outing_extra(self.day()?, level, first).context("塔克追加事件超出建设期")
+    }
+
     // 实局按钮结算当前剧情；第三段在建设期内同时按配置计入后续追加事件。
     pub(in crate::game) fn tucker_choice(&mut self, story: u32, number: u32) -> Result<()> {
-        let slot = self.tucker_slot()?;
         let day = self.day()?;
         let first = number == 1;
         ensure!(matches!(number, 1 | 2), "塔克选项编号越界");
         match story {
             UNLOCK => {
-                ensure!(
-                    self.base.friend.out_state == FriendOutState::BeforeUnlock,
-                    "塔克解锁时点冲突"
-                );
+                let (slot, _) = self.unlock_preview(first)?;
                 self.unlock_tucker(slot, first)?;
             }
             809049013 => {
                 let outing = self.third_outing(number)?;
-                self.reward_tucker(slot, outing.reward)?;
+                self.reward_tucker(self.tucker_slot()?, outing.reward)?;
                 self.base.friend.out_used[outing.step] = true;
                 if let Some(points) = outing.development {
                     self.credit_outing_extra(day, points)?;
                 }
             }
-            400011111 => {
-                ensure!(
-                    self.base.friend.out_state == FriendOutState::AfterUnlock && self.base.friend.out_used[0],
-                    "塔克外出追加事件缺少外出记录"
-                );
-                let level = self.card_effects.get(slot).context("塔克等级槽位越界")?.level;
-                let points = Tucker::outing_extra(day, level, first).context("塔克追加事件超出建设期")?;
-                self.credit_outing_extra(day, points)?;
-            }
+            400011111 => self.credit_outing_extra(day, self.outing_bonus(first)?)?,
             _ => bail!("未知塔克选择剧情 {story}"),
         }
         *self.base.events.entry(story).or_default() += 1;

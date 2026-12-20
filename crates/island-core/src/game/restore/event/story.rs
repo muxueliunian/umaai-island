@@ -1,7 +1,10 @@
 //! URA 资料只在没有台服预览时使用。无法确认数值的选项不按空奖励处理。
 
+mod ura;
+
 use anyhow::{Context, Result, ensure};
-use umaai::protocol::{StoryEffectValue, StoryStatus};
+use umaai::protocol::StoryStatus;
+use umaai_core::gamedata::ActionValue;
 use umasim::game::{Game, PersonType};
 
 use super::rewards::{Effect, Gain};
@@ -19,7 +22,10 @@ impl EventInput {
         }
         let tucker = matches!(self.story_id, 809049004 | 809049013 | 400011111);
         if tucker {
-            ensure!(self.choice_numbers.len() == 2, "塔克选项数量不符");
+            ensure!(
+                matches!(self.choice_numbers.as_slice(), [1, 2] | [2, 1]),
+                "塔克选项编号不符"
+            );
             ensure!(
                 (self.story_id == 809049004) == (game.stage == Stage::Train),
                 "塔克剧情与当日行动时序不符"
@@ -27,6 +33,10 @@ impl EventInput {
             if self.story_id != 400011111 {
                 ensure!(game.friend.card_id == Some(self.support_card_id), "塔克卡片与编组不符");
             }
+            ensure!(
+                self.last_command_id.is_none_or(|id| id == 390),
+                "塔克剧情与本日外出指令冲突"
+            );
             if self.story_id == 809049013 {
                 warnings.push("塔克第三段外出按实际等级结算，后续追加事件沿用基策".into());
             }
@@ -88,7 +98,7 @@ impl EventInput {
                             ensure!(text.trim().is_empty(), "URA 选项 {number} 有效果描述但缺少数值");
                             continue;
                         };
-                        let gain = self.story_gain(game, effect, number)?;
+                        let gain = self.story_gain(game, number, text, effect)?;
                         if !rows.contains(&gain) {
                             rows.push(gain);
                         }
@@ -103,46 +113,16 @@ impl EventInput {
             .collect()
     }
 
-    fn story_gain(&self, game: &IslandGame, effect: &StoryEffectValue, number: u32) -> Result<Gain> {
-        ensure!(
-            effect.extras.is_empty() && effect.buff_name.as_deref().is_none_or(str::is_empty),
-            "URA 事件含未核实的特殊效果，等待台服预览"
-        );
-        ensure!(
-            effect.values.len() == 10 && effect.values.iter().all(|v| (-1000..=1000).contains(v)),
-            "URA 事件数值槽位无效"
-        );
-        let mut gain = Gain::default();
-        let value = &mut gain.row.value;
-        value.status_pt = effect.status_pt()?;
-        value.vital = effect.vital()?;
-        value.motivation = effect.motivation()?;
-        value.hint_level = effect.hint_level()?;
-        value.friendship = effect.friendship()?;
-        if value.friendship != 0 {
-            gain.target = Some(
-                game.person_index_of_card(self.support_card_id)
-                    .context("URA 事件牵绊归属不明")?,
-            );
-        }
-        // 台服实录核对的两次新年数值高于旧 URA 表，属性方向仍由本人剧情决定。
-        match (self.story_id, number) {
-            (501029101, 1) => value.status_pt = [0, 0, 0, 25, 0, 0],
-            (501029102, 2) => value.status_pt = [8, 8, 8, 8, 8, 0],
-            _ => {}
-        }
-        ensure!(*value != Default::default(), "URA 事件仅有占位效果");
-        Ok(gain)
-    }
-
     fn extra_training(&self, game: &IslandGame, number: u32) -> Result<Vec<Effect>> {
-        let mut gain = Gain::default();
+        ensure!(matches!(number, 1 | 2), "未知加练选项");
+        let value = ActionValue {
+            vital: if number == 2 { 5 } else { -5 },
+            ..Default::default()
+        };
+        let mut gain = Gain::from_value(value, None, &[])?;
         if number == 2 {
-            gain.row.value.vital = 5;
             return Ok(vec![Effect::general(self.story_id, gain)]);
         }
-        ensure!(number == 1, "未知加练选项");
-        gain.row.value.vital = -5;
         let slot = game.person_index_of_type(PersonType::Yayoi).context("缺少理事长")?;
         gain.observed_bond(game, slot, 5)?;
         gain.training_gain(self.last_command_id, game.day()?, 5)?;

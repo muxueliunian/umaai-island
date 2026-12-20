@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 use umaai::Config;
 
 use super::IslandValue;
-use crate::game::restore::{Effect, EventInput, EventSource, OnlineFrame, Preview, RestoreError};
-use crate::{IslandConfig, IslandData, IslandGame, Stage};
+use crate::game::restore::{Effect, EventInput, EventOutcome, EventSource, OnlineFrame, Preview, RestoreError};
+use crate::{IslandConfig, IslandData, IslandGame};
 
 /// 局面错误应报告给宿主，只有事件资料不足时才跳过该次建议。
 #[derive(Debug)]
@@ -37,15 +37,15 @@ pub struct EventRoot {
     groups: Vec<Vec<Effect>>,
     leaders: Vec<usize>,
     searchable: bool,
-    labels: Vec<String>,
+    effects: Vec<Vec<EventOutcome>>,
     scores: Vec<f64>,
     warnings: Vec<String>,
 }
 
 /// 单次事件的只读展示数据，与搜索内部的候选组分开。
 pub struct EventPresentation<'a> {
-    /// 每个按钮的预览效果，顺序与输入一致。
-    pub labels: &'a [String],
+    /// 每个按钮的互斥结果及其结构化收益，保留按钮与结果顺序。
+    pub effects: &'a [Vec<EventOutcome>],
     /// 有权重时为基策期望增量，未知概率时为基策下界。
     pub scores: &'a [f64],
     /// 同为基策最优的按钮位置。未知概率时，只有上下界均相同才并列。
@@ -67,9 +67,8 @@ impl EventRoot {
         data: Arc<IslandData>,
         seed: u64,
     ) -> Result<Self, EventRestoreError> {
-        let stage = if source.after_action { Stage::End } else { Stage::Train };
         let mut root = frame
-            .restore_at(stage, None, base, config, data, seed)
+            .restore_for_event(source.after_action, base, config, data, seed)
             .map_err(EventRestoreError::Frame)?;
         let (groups, searchable) = event
             .groups(&root.game, source, &mut root.warnings)
@@ -87,12 +86,12 @@ impl EventRoot {
         mut searchable: bool,
         mut warnings: Vec<String>,
     ) -> Result<Self> {
-        let mut labels = Vec::new();
+        let mut effects = Vec::new();
         let mut scores = Vec::new();
         let mut high = Vec::new();
         let mut uncertain = false;
         for rows in &groups {
-            let mut effects = Vec::new();
+            let mut outcomes = Vec::new();
             let mut low = f64::INFINITY;
             let mut upper = f64::NEG_INFINITY;
             let mut sum = 0.0;
@@ -100,7 +99,7 @@ impl EventRoot {
             let mut known = true;
             ensure!(!rows.is_empty(), "按钮缺少有效奖励");
             for row in rows {
-                let (preview, label) = row.preview(&game)?;
+                let (preview, outcome) = row.preview(&game)?;
                 let score = match preview {
                     Preview::General(event, points) => {
                         let source = row.preview_game(&game);
@@ -108,7 +107,7 @@ impl EventRoot {
                     }
                     Preview::Tucker(next) => value.score_state(&next)? - value.score_state(&game)?,
                 };
-                effects.push(label);
+                outcomes.push(outcome);
                 low = low.min(score);
                 upper = upper.max(score);
                 if let Some(weight) = row.weight() {
@@ -129,7 +128,7 @@ impl EventRoot {
                 scores.push(score);
                 high.push(score);
             }
-            labels.push(effects.join(" / "));
+            effects.push(outcomes);
         }
         // 先按下界、上界依次比较。并列的顶层区间只需与其余区间比较。
         let best = (0..scores.len())
@@ -155,7 +154,7 @@ impl EventRoot {
             groups,
             leaders,
             searchable,
-            labels,
+            effects,
             scores,
             warnings,
         })
@@ -164,7 +163,7 @@ impl EventRoot {
     /// 返回每个按钮的效果与基策依据，不暴露可变候选状态。
     pub fn presentation(&self) -> EventPresentation<'_> {
         EventPresentation {
-            labels: &self.labels,
+            effects: &self.effects,
             scores: &self.scores,
             leaders: &self.leaders,
             warnings: &self.warnings,
@@ -222,8 +221,9 @@ mod tests {
     use umasim::game::{FriendOutState, Game};
 
     use super::*;
-    use crate::IslandTrainer;
+    use crate::game::restore::EventGain;
     use crate::game::test_game;
+    use crate::{IslandTrainer, Stage};
 
     fn first_day() -> Result<IslandGame> {
         at_stage(1, Stage::Train)
@@ -314,6 +314,66 @@ mod tests {
             EventRoot::with_story(game.clone(), &first, story)?,
             EventRoot::with_story(game.clone(), &preview, story)?,
         ))
+    }
+
+    #[test]
+    fn tucker_unlock_requires_a_valid_root_and_exact_rewards_to_reuse_search() -> Result<()> {
+        let mut game = at_stage(18, Stage::Train)?;
+        game.friend.out_state = FriendOutState::BeforeUnlock;
+        game.uma_mut().flags.aijiao = true;
+        game.uma_mut().vital = game.uma().max_vital;
+        let mut input = json!({
+            "event_id": 21174, "story_id": 809049004, "play_timing": 1, "support_card_id": 30257,
+            "remaining_events": 0, "choice_numbers": [1, 2], "choice_reward_array": [
+                reward(1, &[(4, 9049, 7), (1, 10, 32), (1, 20, 1), (1, 30, 13), (11, 9049, 0), (9, 26, 0)]),
+                reward(2, &[(4, 9049, 7), (1, 20, 1), (1, 1, 6), (1, 2, 6), (1, 4, 6), (6, 200382, 5),
+                             (11, 9049, 0), (9, 26, 0)])
+            ]
+        });
+        let (first, preview) = preview_pair(&game, input.clone(), None)?;
+        assert!(first.same_search(&preview));
+        assert_eq!(first.scores, preview.scores);
+        assert_ne!(first.effects, preview.effects);
+        assert!(preview.effects[0][0].contains(&EventGain::Vital(32, 0)));
+        for index in 0..2 {
+            assert_eq!(first.branch(index, 13)?, preview.branch(index, 13)?);
+        }
+        // 封顶后实收相同也不能抹掉原始奖励差异。
+        input["choice_reward_array"][0]["gain_param_array"][1]["effect_value_1"] = json!(31);
+        let changed = serde_json::from_value(input.clone())?;
+        assert!(!first.same_search(&EventRoot::for_test(game.clone(), &changed)?));
+        game.friend.out_state = FriendOutState::AfterUnlock;
+        assert!(EventRoot::for_test(game.clone(), &changed).is_err());
+        input["choice_reward_array"] = Value::Null;
+        assert!(EventRoot::for_test(game, &serde_json::from_value(input)?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn outing_bonus_preview_checks_the_progress_and_normalizes_equal_rewards() -> Result<()> {
+        let mut game = at_stage(24, Stage::End)?;
+        game.friend.out_state = FriendOutState::AfterUnlock;
+        game.friend.out_used.fill(false);
+        let mut input = json!({
+            "event_id": 211075, "story_id": 400011111, "play_timing": 6, "support_card_id": 0,
+            "remaining_events": 0, "last_command_id": 390, "choice_numbers": [1, 2], "choice_reward_array": [
+                reward(1, &[(45, 80, 0), (1, 30, 3)]),
+                reward(2, &[(1, 30, 3)])
+            ]
+        });
+        assert!(EventRoot::for_test(game.clone(), &serde_json::from_value(input.clone())?).is_err());
+        game.friend.out_used[0] = true;
+        let (first, preview) = preview_pair(&game, input.clone(), None)?;
+        assert!(first.same_search(&preview));
+        for index in 0..2 {
+            assert_eq!(first.branch(index, 17)?, preview.branch(index, 17)?);
+        }
+        input["choice_reward_array"][0]["gain_param_array"][0]["effect_value_0"] = json!(30);
+        let changed = serde_json::from_value(input.clone())?;
+        assert!(!first.same_search(&EventRoot::for_test(game.clone(), &changed)?));
+        input["last_command_id"] = json!(701);
+        assert!(EventRoot::for_test(game, &serde_json::from_value(input)?).is_err());
+        Ok(())
     }
 
     #[test]
@@ -431,7 +491,7 @@ mod tests {
             EventRoot::for_test(game.clone(), &event)
         };
         let (a, b) = (root(200011)?, root(200012)?);
-        assert_ne!(a.labels, b.labels);
+        assert_ne!(a.effects, b.effects);
         assert!(a.same_search(&b));
         assert_eq!(a.branch(0, 27)?, b.branch(0, 27)?);
         assert!(!a.same_search(&root(200382)?));
@@ -484,7 +544,10 @@ mod tests {
         let view = root.presentation();
         assert_eq!(view.scores[0], view.scores[1] + view.scores[2]);
         assert!(view.scores[1] > 0.0);
-        assert_eq!(view.labels[0], "牵绊+5 爱娇");
+        assert!(matches!(
+            &view.effects[0][0][..],
+            [EventGain::Friendship(5, 5), EventGain::Added(flags)] if flags.aijiao
+        ));
         assert_eq!(root.branch(0, 53)?.persons()[slot].friendship, 75);
         Ok(())
     }

@@ -1,6 +1,7 @@
 //! 稳定的阶段编号只标识位置。计划、发展 Pt 和领取状态由局面持有。
 //! 阶段内互不重叠的操作。常规推进静态分派到空观察者。
 
+use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -8,6 +9,7 @@ use rand::rngs::StdRng;
 use umasim::game::{StageId, Trainer};
 
 use super::IslandGame;
+use crate::data::Plans;
 
 /// 引擎一次调用执行一个阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,7 +32,64 @@ pub enum Stage {
 impl Stage {
     // 在线决策时，End 中的待选事件和后四次规划都已用掉当天行动。
     pub(super) fn after_action(self, day: u8) -> bool {
-        self == Self::End || (self == Self::Plan && day != 3)
+        self == Self::End || (self == Self::Plan && day != Plans::FIRST_DAY)
+    }
+}
+
+/// 行动或建设规划的决策时点。同日按实际执行顺序比较。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DecisionPoint {
+    day: u8,
+    phase: Phase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    OpeningPlan,
+    Train,
+    RenewalPlan,
+}
+
+impl DecisionPoint {
+    /// 从引擎零基回合定位行动或规划。回合越界或当天没有相应规划时返回空。
+    pub fn new(turn: i32, plan: bool) -> Option<Self> {
+        if !(0..=crate::MAX_TURN).contains(&turn) {
+            return None;
+        }
+        let day = u8::try_from(turn + 1).ok()?;
+        if !plan {
+            return Some(Self { day, phase: Phase::Train });
+        }
+        Plans::planning_days().find(|&(_, d)| d == day).map(|_| Self::plan(day))
+    }
+
+    fn plan(day: u8) -> Self {
+        let phase = if Stage::Plan.after_action(day) {
+            Phase::RenewalPlan
+        } else {
+            Phase::OpeningPlan
+        };
+        Self { day, phase }
+    }
+
+    /// 此决策所在的一基游戏回合。
+    pub fn day(self) -> u8 {
+        self.day
+    }
+
+    /// 本次规划将要提交的期次，从 1 开始。行动时点返回空。
+    pub fn planning_period(self) -> Option<u8> {
+        Plans::planning_days().find_map(|(period, day)| (Self::plan(day) == self).then_some(period))
+    }
+
+    /// 两次决策之间缺少的行动，以一基游戏回合表示。跨过规划或时序不递增时返回空值。
+    pub fn intervening_actions(self, next: Self) -> Option<RangeInclusive<u8>> {
+        if self >= next || Plans::planning_days().any(|(_, day)| self < Self::plan(day) && Self::plan(day) < next) {
+            return None;
+        }
+        let first = self.day + u8::from(self.phase != Phase::OpeningPlan);
+        let last = next.day - u8::from(next.phase != Phase::RenewalPlan);
+        Some(first..=last)
     }
 }
 
@@ -123,6 +182,30 @@ mod tests {
     use umasim::trainer::RandomTrainer;
 
     use super::*;
+
+    #[test]
+    fn decision_intervals_exclude_endpoints_and_never_cross_planning() {
+        let train = |turn| DecisionPoint::new(turn, false).unwrap();
+        for (period, turn) in (1..).zip([2, 11, 23, 35, 47]) {
+            let plan = DecisionPoint::new(turn, true).unwrap();
+            assert_eq!(plan.planning_period(), Some(period));
+            let prior = if turn == 2 { turn - 1 } else { turn };
+            let (a, b) = (train(prior), train(prior + 1));
+            assert!(a < plan && plan < b);
+            assert!(a.intervening_actions(plan).unwrap().is_empty());
+            assert!(plan.intervening_actions(b).unwrap().is_empty());
+            assert!(a.intervening_actions(b).is_none());
+            assert!(b.intervening_actions(a).is_none());
+        }
+        assert_eq!(
+            train(10).intervening_actions(DecisionPoint::new(11, true).unwrap()),
+            Some(12..=12)
+        );
+        assert_eq!(train(72).intervening_actions(train(74)), Some(74..=74));
+        assert!(DecisionPoint::new(59, true).is_none());
+        assert!(DecisionPoint::new(-1, false).is_none());
+        assert!(DecisionPoint::new(78, false).is_none());
+    }
 
     #[test]
     fn stage_ids_are_stable() {

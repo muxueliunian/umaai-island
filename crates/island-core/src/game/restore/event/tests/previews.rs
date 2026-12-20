@@ -1,4 +1,5 @@
 use super::*;
+use umaai_core::gamedata::ExtraStatus;
 
 #[test]
 fn fixed_losses_use_the_correct_axis_and_respect_mood_and_vital_limits() -> Result<()> {
@@ -10,8 +11,10 @@ fn fixed_losses_use_the_correct_axis_and_respect_mood_and_vital_limits() -> Resu
     game.uma.skill_pt = 50;
     let effects = [(13, 5, 0), (2, 4, 9), (2, 10, 15), (1, 11, 4), (2, 20, 2), (2, 30, 7)];
     let rows = card_event()?.preview(&game, &[reward_row(1, &effects)?], 1)?;
-    let label = rows[0].preview(&game)?.1;
-    assert!(label.contains("根-4") && label.contains("体力-15〔实-6〕") && label.contains("干劲-2〔实-1〕"));
+    let gains = rows[0].preview(&game)?.1;
+    assert!(gains.contains(&EventGain::StatusPt([5, 5, 5, -4, 5, -7])));
+    assert!(gains.contains(&EventGain::Vital(-15, -6)));
+    assert!(gains.contains(&EventGain::Motivation(-2, -1)));
     let next = Effect::branch(&game, &rows, 99)?;
     assert_eq!(next.uma.five_status, [105, 105, 105, 96, 105]);
     assert_eq!(next.uma.max_vital, game.uma.max_vital + 4);
@@ -26,8 +29,15 @@ fn tip_ids_share_the_group_but_cap_each_rarity_separately() -> Result<()> {
     let original = game.clone();
     let rewards = [(6, 200382, 3), (6, 200382, 1), (6, 200381, 2)];
     let rows = card_event()?.preview(&game, &[reward_row(1, &rewards)?], 1)?;
-    let (preview, label) = rows[0].preview(&game)?;
-    assert_eq!(label, "直线回复 灵感+3〔实+1〕 直线回复 灵感+1〔已满〕 好转一息 灵感+2");
+    let (preview, gains) = rows[0].preview(&game)?;
+    assert_eq!(
+        gains,
+        [
+            EventGain::Tip(200382, 3, 1),
+            EventGain::Tip(200382, 1, 0),
+            EventGain::Tip(200381, 2, 2),
+        ]
+    );
     let Preview::General(event, _) = preview else {
         bail!("灵感应进入普通事件估值");
     };
@@ -46,8 +56,9 @@ fn random_stat_gains_and_losses_draw_the_same_distinct_axes() -> Result<()> {
     let input = card_event()?;
     let gains = input.preview(&game, &[reward_row(1, &[(14, 3, 7)])?], 1)?;
     let losses = input.preview(&game, &[reward_row(2, &[(34, 3, 7)])?], 2)?;
-    assert_eq!(gains[0].preview(&game)?.1, "随机3项+7");
-    assert_eq!(losses[0].preview(&game)?.1, "随机3项-7");
+    let random = |value| [EventGain::Extra(ExtraStatus::Random { count: 3, value })];
+    assert_eq!(gains[0].preview(&game)?.1, random(7));
+    assert_eq!(losses[0].preview(&game)?.1, random(-7));
     for seed in 0..8 {
         let up = Effect::branch(&game, &gains, seed)?.uma.five_status;
         let down = Effect::branch(&game, &losses, seed)?.uma.five_status;
@@ -65,11 +76,11 @@ fn staff_and_guest_bonds_respect_the_recipient_and_deck() -> Result<()> {
     let slot = game.person_index_of_type(PersonType::Reporter).context("缺少记者")?;
     game.persons_mut()[slot].friendship = 97;
     let rows = input.preview(&game, &[reward_row(1, &[(4, 9003, 5)])?], 1)?;
-    assert_eq!(rows[0].preview(&game)?.1, "牵绊+5〔实+3〕");
+    assert_eq!(rows[0].preview(&game)?.1, [EventGain::Friendship(5, 3)]);
     assert_eq!(Effect::branch(&game, &rows, 3)?.persons()[slot].friendship, 100);
     input.support_card_id = 30021;
     let guest = input.preview(&game, &[reward_row(1, &[(5, 9001, 5)])?], 1)?;
-    assert_eq!(guest[0].preview(&game)?.1, "无净增益");
+    assert!(guest[0].preview(&game)?.1.is_empty());
     assert_eq!(Effect::branch(&game, &guest, 3)?.persons(), game.persons());
     Ok(())
 }

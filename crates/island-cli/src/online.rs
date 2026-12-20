@@ -27,6 +27,7 @@ struct Options {
     seed: Option<u64>,
     search_n: Option<usize>,
     json: Option<bool>,
+    replay: bool,
 }
 
 impl Options {
@@ -39,6 +40,7 @@ impl Options {
             let mut value = || args.next().with_context(|| format!("{key} 缺少值"));
             match key.as_str() {
                 "--root" => options.root = value()?.into(),
+                "--replay" => options.replay = true,
                 "--data-root" => options.data = Some(value()?.into()),
                 "--seed" => options.seed = Some(value()?.parse().context("--seed 必须是 u64")?),
                 "--search-n" => options.search_n = Some(value()?.parse().context("--search-n 必须是非负整数")?),
@@ -77,7 +79,7 @@ impl Options {
     }
 
     fn input(&self) -> Result<(Input, Session)> {
-        if !self.root.join(PORTABLE_DIR).is_dir() {
+        if self.replay || !self.root.join(PORTABLE_DIR).is_dir() {
             return Ok((Input::Replay(archive::load(&self.root)?), Session::new(None)?));
         }
         let dir = plugin_dir(&self.root);
@@ -385,6 +387,19 @@ impl Session {
         if let Some(next) = updated.or(fresh) {
             self.luck = next;
         }
+        // 复用已展示的面板也必须处理同日的阶段回退。
+        if decision.payload["scenario_extra"]["decision_source"] == "forced_single" {
+            let action = &decision.payload["scenario_extra"]["action"];
+            let target = match action["race_kind"].as_str() {
+                Some("target" | "final") => Some(u32::deserialize(&action["program_id"])?),
+                _ => None,
+            };
+            self.luck.forced(
+                i32::try_from(turn).context("回合越界")?,
+                decision.payload["decision_kind"] == "plan",
+                target,
+            );
+        }
         if observed {
             self.last_contents = Some(raw.contents.clone());
         } else if restart {
@@ -407,28 +422,20 @@ impl Session {
                 return Some(error_payload(SCENARIO_KEY, &format!("无法解析小黑板帧，{e}")).into());
             }
         };
-        let mut forced = None;
+        let mut forced = false;
         let result = self.accept(raw, &value, engine, |id, preview| {
-            forced = preview.forced_position();
+            forced = preview.forced();
             display.preview(id, preview)
         });
-        match &result {
-            Ok(Some(_)) => {
-                if let Some((turn, plan)) = forced {
-                    self.luck.forced(turn, plan);
-                }
-            }
-            Err(_) if raw.kind == FrameKind::ThisTurn => {
-                self.recent.clear();
-                if forced.is_none() && value["pioneer"]["stage"] != "event" {
-                    self.interrupt_luck();
-                }
-            }
-            _ => {}
-        }
         match result {
             Ok(result) => result,
             Err(error) => {
+                if raw.kind == FrameKind::ThisTurn {
+                    self.recent.clear();
+                    if !forced && value["pioneer"]["stage"] != "event" {
+                        self.interrupt_luck();
+                    }
+                }
                 let base = value.get("baseGame").unwrap_or(&value);
                 let mut result = error_payload(SCENARIO_KEY, &error.message);
                 result["single_mode_chara_id"] = base["single_mode_chara_id"].clone();
@@ -441,12 +448,14 @@ impl Session {
     }
 }
 
-/// 监听 URA 便携目录，或回放直接包含回合帧的目录。实机单帧错误不会停止监听。
+/// 监听 URA 便携目录，或回放局包。显式回放支持便携目录中的插件子目录。
 pub fn run_online(args: impl Iterator<Item = String>) -> Result<()> {
     let args = args.collect::<Vec<_>>();
     if args.iter().any(|s| matches!(s.as_str(), "--help" | "-h")) {
-        println!("island online [--root 目录] [--data-root 数据目录] [--seed N] [--search-n 0..4096] [--json|--text]");
-        println!("含 .portable 的 URA 根目录使用实时监听。解压的局包目录逐帧回放。");
+        println!(
+            "island online [--root 目录] [--replay] [--data-root 数据目录] [--seed N] [--search-n 0..4096] [--json|--text]"
+        );
+        println!("含 .portable 的 URA 根目录默认实时监听，--replay 回放其插件子目录。普通局包目录直接回放。");
         println!("搜索预算默认读取 island_config.toml，设为 0 使用基策。终端显示中文，重定向输出 JSON 行。");
         return Ok(());
     }

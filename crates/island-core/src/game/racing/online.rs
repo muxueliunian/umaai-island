@@ -243,6 +243,22 @@ impl Races {
 }
 
 impl IslandGame {
+    // 条件目标和同日自选赛可能使用同一节目，须另有实机强制赛帧证明分支生效。
+    pub(crate) fn confirms_forced_race(&self, day: u8, program: u32, observed: Option<u32>) -> bool {
+        if !self
+            .race_history()
+            .iter()
+            .any(|r| r.day == day && r.program_id == program && r.goal == RaceGoal::Met)
+        {
+            return false;
+        }
+        self.race_targets(day).is_ok_and(|targets| {
+            targets
+                .iter()
+                .any(|target| target.program == program && (target.determine_race == 0 || observed == Some(program)))
+        })
+    }
+
     pub(in crate::game) fn restore_calendar(
         &mut self,
         home: &HomeInput,

@@ -26,8 +26,8 @@ pub struct PioneerDecision {
     pub planning: Option<PlanningInput>,
     /// 仅在行动阶段存在，强制目标赛为空列表。
     pub observed_panels: Option<Vec<ObservedPanel>>,
-    /// 仅在需要玩家选择的事件中存在。
-    pub event: Option<PioneerEvent>,
+    /// 待选事件与局面分别解码。资料不全时仍须核验本帧局面。
+    pub event: Option<Result<PioneerEvent, EventIssue>>,
 }
 
 /// 处于按钮选择前的服务器事件与可选的台服剧情文本。
@@ -39,6 +39,56 @@ pub struct PioneerEvent {
     pub story: Option<StoryStatus>,
     /// 本日行动是否已经结算。
     pub after_action: bool,
+}
+
+/// 事件资料解析失败时仍可确认的时点、标识与按钮。
+#[derive(Debug)]
+pub struct EventIssue {
+    /// 本日行动是否已经结算。
+    pub after_action: bool,
+    /// 服务器是否下发了奖励预览。
+    pub has_preview: bool,
+    /// 可识别的事件实例编号。
+    pub event_id: Option<u32>,
+    /// 可识别的剧情编号。
+    pub story_id: Option<u32>,
+    /// 可识别的剧情标题。
+    pub title: Option<String>,
+    /// 实际按钮编号，保持原顺序。
+    pub choice_numbers: Vec<u32>,
+    /// 无法还原本次事件的原因。
+    pub reason: String,
+}
+
+impl PioneerEvent {
+    fn decode(base: &Base, event: Option<&Value>, after_action: bool) -> Result<Self, EventIssue> {
+        let parse = || -> Result<Self> {
+            let input = EventInput::deserialize(event.context("缺少 Pioneer 事件实例")?).context("无法解析待选事件")?;
+            let story = base
+                .story
+                .as_ref()
+                .map(StoryStatus::deserialize)
+                .transpose()
+                .context("无法解析 URA 剧情资料")?;
+            ensure!(base.story_id == Some(input.story_id), "事件与通用段剧情编号冲突");
+            if let Some(story) = &story {
+                ensure!(story.id == input.story_id, "事件与剧情文本编号冲突");
+            }
+            Ok(Self { input, story, after_action })
+        };
+        parse().map_err(|error| {
+            let raw = event.unwrap_or(&Value::Null);
+            EventIssue {
+                after_action,
+                has_preview: !raw["choice_reward_array"].is_null(),
+                event_id: u32::deserialize(&raw["event_id"]).ok(),
+                story_id: u32::deserialize(&raw["story_id"]).ok().or(base.story_id),
+                title: base.story.as_ref().and_then(|s| s["Name"].as_str()).map(str::to_owned),
+                choice_numbers: Vec::deserialize(&raw["choice_numbers"]).unwrap_or_default(),
+                reason: format!("{error:#}"),
+            }
+        })
+    }
 }
 
 /// 按台服主表的最高档位限制评价查表分数。展示的预测分本身不受限。
@@ -63,7 +113,7 @@ struct Base {
     skill_score: i32,
     source: Option<String>,
     story_id: Option<u32>,
-    story: Option<StoryStatus>,
+    story: Option<Value>,
     is_after_training: Option<bool>,
 }
 
@@ -79,7 +129,7 @@ enum Stage {
 struct Pioneer {
     version: u8,
     stage: Stage,
-    event: Option<EventInput>,
+    event: Option<Value>,
     chara_info: Chara,
     home_info: Home,
     race_condition_array: Vec<Race>,
@@ -389,17 +439,8 @@ pub fn decode(frame: &Value, data: &IslandData) -> Result<PioneerDecision> {
     let turn = c.decision_point(&base, stage)?;
     let deck = c.deck(&base)?;
     let event = if stage == Stage::Event {
-        let input = event.context("缺少 Pioneer 事件实例")?;
         ensure!(base.source.as_deref() == Some("event"), "事件与通用段来源冲突");
-        ensure!(base.story_id == Some(input.story_id), "事件与通用段剧情编号冲突");
-        if let Some(story) = &base.story {
-            ensure!(story.id == input.story_id, "事件与剧情文本编号冲突");
-        }
-        Some(PioneerEvent {
-            input,
-            story: base.story,
-            after_action: turn.after_action(),
-        })
+        Some(PioneerEvent::decode(&base, event.as_ref(), turn.after_action()))
     } else {
         ensure!(
             event.is_none() && base.source.as_deref() != Some("event"),

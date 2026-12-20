@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 use island_ai::pioneer::{self, PioneerDecision};
 use island_core::game::restore::{ObservedPanel, OnlineFrame, OnlineRoot, PlanningInput};
 use island_core::search::IslandTerminalStats;
-use island_core::{Action, BuildPlan, IslandConfig, IslandGame, IslandSearchTrainer, IslandTrainer, Stage};
+use island_core::{Action, BuildPlan, IslandConfig, IslandGame, IslandSearchTrainer, IslandTrainer};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
@@ -365,12 +365,8 @@ pub(crate) enum Preview<'a> {
 }
 
 impl Preview<'_> {
-    // 强制单选不创建复评观测，但会话仍需识别同日回退。
-    pub(crate) fn forced_position(&self) -> Option<(i32, bool)> {
-        match self {
-            Self::Board { game, actions: [_], .. } => Some((game.turn(), game.stage() == Stage::Plan.into())),
-            _ => None,
-        }
+    pub(crate) fn forced(&self) -> bool {
+        matches!(self, Self::Board { actions: [_], .. })
     }
 }
 
@@ -445,7 +441,7 @@ impl Engine {
         let input = pioneer::decode(value, &self.data).map_err(|e| Failure::invalid(format!("{e:#}")))?;
         let online = Online::new(game_id, recent, &mut ready);
         if let Some(event) = &input.event {
-            return self.event_decision(&input.frame, event, online);
+            return self.event_decision(&input.frame, event.as_ref(), online);
         }
         let decision = self.evaluate(&input, self.config.clone(), self.base.sim.seed, Some(online))?;
         Ok(decision.envelope(game_id, &input)?)
@@ -674,7 +670,7 @@ mod tests {
             config.search.search_n = budget;
             let mut searching = None;
             let mut ready = |preview: Preview<'_>| {
-                assert_eq!(preview.forced_position().is_some(), single);
+                assert_eq!(preview.forced(), single);
                 if let Preview::Board { searching: active, .. } = preview {
                     searching = Some(active);
                 }

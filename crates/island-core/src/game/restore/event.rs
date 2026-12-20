@@ -15,6 +15,7 @@ use umasim::game::Game;
 use crate::{IslandGame, Stage};
 use rewards::RewardRow;
 pub(crate) use rewards::{Effect, Preview};
+pub use rewards::{EventGain, EventOutcome};
 
 /// 插件实际观察到的待选事件。按钮编号与显示位置分开保留。
 #[derive(Clone, Debug, Deserialize)]

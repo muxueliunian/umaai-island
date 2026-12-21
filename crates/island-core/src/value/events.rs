@@ -142,6 +142,9 @@ impl Board<'_> {
             if gap > 0 {
                 score += 1_000.0 * f64::from(preview.fans.min(gap)) / f64::from(gap);
             }
+            if preview.obligation_fraction > 0.0 {
+                score += 1_000.0 * preview.obligation_fraction;
+            }
             if let [.., earlier, previous] = self.game.race_history()
                 && earlier.day + 2 == self.day
                 && previous.day + 1 == self.day

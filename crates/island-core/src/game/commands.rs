@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use super::bounded::Bounded;
 use super::construction::PlanChoices;
-use super::racing::{Aptitudes, HomeInput};
+use super::racing::{Aptitudes, HomeInput, RaceDay, RacePreview};
 use super::schedule::{Schedule, camp, island_day};
 use super::{Action, IslandGame, Stage};
 
@@ -92,7 +92,7 @@ impl HomeCommands {
 /// 同一行动决策点的只读准入。每个候选独立检查，按需复用成功查询的赛程。
 pub(crate) struct Admission<'a> {
     game: &'a IslandGame,
-    schedule: OnceLock<Schedule>,
+    schedule: OnceLock<RaceDay>,
 }
 
 impl<'a> Admission<'a> {
@@ -104,7 +104,7 @@ impl<'a> Admission<'a> {
         }
     }
 
-    fn schedule(&self, day: u8) -> Result<Schedule> {
+    fn schedule(&self, day: u8) -> Result<RaceDay> {
         if let Some(&timing) = self.schedule.get() {
             return Ok(timing);
         }
@@ -122,18 +122,6 @@ impl<'a> Admission<'a> {
     pub(crate) fn race_preview(&self, action: &Action) -> Result<RacePreview> {
         self.game.race_preview_with(action, |day| self.schedule(day))
     }
-}
-
-/// 当前实际报名节目的赛后收益，供动作估值读取。
-pub(crate) struct RacePreview {
-    /// 当天入账的发展 Pt。
-    pub(crate) development: u16,
-    /// 按预计名次和卡组加成折算的新增粉丝。
-    pub(crate) fans: u32,
-    /// 自选赛的奖励档位。
-    pub(crate) tier: Option<u8>,
-    /// 赛后属性和技能 Pt 共用的倍率。
-    pub(crate) scale: f64,
 }
 
 impl IslandGame {
@@ -173,20 +161,13 @@ impl IslandGame {
         self.race_preview_with(action, |day| self.decision_schedule(day))
     }
 
-    fn race_preview_with(&self, action: &Action, schedule: impl FnOnce(u8) -> Result<Schedule>) -> Result<RacePreview> {
+    fn race_preview_with(&self, action: &Action, schedule: impl FnOnce(u8) -> Result<RaceDay>) -> Result<RacePreview> {
         ensure!(
             matches!(action, Action::TargetRace | Action::FinalRace | Action::Race),
             "不是比赛行动"
         );
-        let timing = self.ensure_action_with(action, schedule)?;
-        let day = self.day()?;
-        let entry = self.entry_for_schedule(timing, action)?;
-        Ok(RacePreview {
-            development: self.race_development(day, entry.schedule)?,
-            fans: entry.fans,
-            tier: entry.program.tier(),
-            scale: entry.prize_scale(self.base.uma.race_bonus),
-        })
+        let races = self.ensure_action_with(action, schedule)?;
+        self.preview_entry(races, action)
     }
 
     /// 比较领与不领两条路径，计入下次可用券前必须参加的比赛。
@@ -256,15 +237,15 @@ impl IslandGame {
             .map(|_| ())
     }
 
-    fn ensure_action_with(&self, action: &Action, schedule: impl FnOnce(u8) -> Result<Schedule>) -> Result<Schedule> {
+    fn ensure_action_with(&self, action: &Action, schedule: impl FnOnce(u8) -> Result<RaceDay>) -> Result<RaceDay> {
         if matches!(action, Action::Train(i) if *i >= 5) {
             bail!("训练下标越界");
         }
         let turn = self.day()?;
         self.require_decision(turn)?;
-        let timing = schedule(turn)?;
-        ensure!(self.admits(action, turn, timing)?, "T{turn} 不允许执行 {action}");
-        Ok(timing)
+        let races = schedule(turn)?;
+        ensure!(self.admits(action, turn, races.timing)?, "T{turn} 不允许执行 {action}");
+        Ok(races)
     }
 
     fn admits(&self, action: &Action, day: u8, timing: Schedule) -> Result<bool> {
@@ -296,12 +277,12 @@ impl IslandGame {
         })
     }
 
-    fn decision_schedule(&self, day: u8) -> Result<Schedule> {
-        let timing = self.race_schedule(day)?;
-        if self.construction.is_some() && matches!(timing, Schedule::Target | Schedule::Final) {
+    fn decision_schedule(&self, day: u8) -> Result<RaceDay> {
+        let races = self.race_schedule(day)?;
+        if self.construction.is_some() && matches!(races.timing, Schedule::Target | Schedule::Final) {
             ensure!(self.has_enough_fans()?, "当前粉丝数不足以参加目标赛");
         }
-        Ok(timing)
+        Ok(races)
     }
 
     /// 公开枚举和阶段执行在这里取得相同的候选。
@@ -323,7 +304,7 @@ impl IslandGame {
         use Action::*;
         let day = self.day()?;
         self.require_decision(day)?;
-        let timing = self.decision_schedule(day)?;
+        let timing = self.decision_schedule(day)?.timing;
         let mut actions = TurnActions::empty_with([const { Rest }; MAX_TURN_ACTIONS]);
         let others = [
             Rest,

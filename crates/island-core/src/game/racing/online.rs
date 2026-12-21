@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use umasim::game::base::BaseGame;
 
-use super::{Aptitudes, Branch, RaceGoal, RaceProgram, RaceRecord, Races, Schedule, Target, calendar, goals};
+use super::{Aptitudes, Branch, RaceDay, RaceGoal, RaceProgram, RaceRecord, Races, Target, calendar, goals};
 use crate::game::{Action, IslandGame, Stage};
 
 /// 台服当日路线目标。条件为比赛时，节目号必须是实际可报名的单场编号。
@@ -327,7 +327,7 @@ impl IslandGame {
         Ok(())
     }
 
-    pub(in crate::game) fn confirmed_program(&self, timing: Schedule, action: &Action) -> Result<u32> {
+    pub(in crate::game) fn confirmed_program(&self, timing: RaceDay, action: &Action) -> Result<u32> {
         let id = self.entry_for_schedule(timing, action)?.program.id;
         let offered = self.races.today.offered.as_ref().context("未提供服务器报名清单")?;
         ensure!(offered.binary_search(&id).is_ok(), "节目 {id} 不在服务器报名清单内");

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use umasim::game::base::BaseGame;
+use umasim::game::{BaseGame, Uma};
 
 mod calendar;
 mod goals;
@@ -101,6 +101,63 @@ struct Today {
     grade: Option<u8>,
 }
 
+#[derive(Clone, Copy)]
+struct PlacementGoal {
+    grade: u16,
+    max_rank: u16,
+}
+
+impl PlacementGoal {
+    fn counts(self, grade: u16, rank: u16) -> bool {
+        grade <= self.grade && (self.max_rank == 0 || rank <= self.max_rank)
+    }
+}
+
+struct RaceProgress {
+    goal: PlacementGoal,
+    need: u16,
+    left: u16,
+    today: Option<&'static RaceProgram>,
+}
+
+impl RaceProgress {
+    fn required(&self) -> bool {
+        self.today.is_some() && self.need >= self.left
+    }
+}
+
+/// 同一决策点的赛程与自选节目。只有拟报节目能满足本段目标时才携带场次占比。
+#[derive(Clone, Copy)]
+pub(super) struct RaceDay {
+    pub(super) timing: Schedule,
+    optional: Option<&'static RaceProgram>,
+    obligation_fraction: f64,
+}
+
+impl RaceDay {
+    fn new(timing: Schedule) -> Self {
+        Self {
+            timing,
+            optional: None,
+            obligation_fraction: 0.0,
+        }
+    }
+}
+
+/// 当前实际报名节目的赛后收益，供动作估值读取。
+pub(crate) struct RacePreview {
+    /// 当天入账的发展 Pt。
+    pub(crate) development: u16,
+    /// 按预计名次和卡组加成折算的新增粉丝。
+    pub(crate) fans: u32,
+    /// 自选赛的奖励档位。
+    pub(crate) tier: Option<u8>,
+    /// 赛后属性和技能 Pt 共用的倍率。
+    pub(crate) scale: f64,
+    /// 本场能推进限期目标时，剩余需求占可赛日的比例，最高为 1。
+    pub(crate) obligation_fraction: f64,
+}
+
 /// 本次报名的赛程和节目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -153,45 +210,11 @@ impl Races {
         self.today = Today::default();
     }
 
-    fn counted(&self, start: u32, end: u32, grade: u16, max_rank: u16) -> usize {
+    fn counted(&self, start: u32, end: u32, goal: PlacementGoal) -> usize {
         self.history
             .iter()
-            .filter(|r| {
-                (start..=end).contains(&(u32::from(r.day) - 1))
-                    && r.grade <= grade
-                    && (max_rank == 0 || r.rank <= max_rank)
-            })
+            .filter(|r| (start..=end).contains(&(u32::from(r.day) - 1)) && goal.counts(r.grade, r.rank))
             .count()
-    }
-
-    // 在同一份历史上计算当天必须保留的比赛等级和限期实际完成场数。
-    fn required_grade(&self, day: u8, taiwan: bool, base: &BaseGame) -> Result<Option<u16>> {
-        let turn = i32::from(day) - 1;
-        let Some(span) = base.uma.find_free_race(turn) else {
-            return Ok(None);
-        };
-        let deadline = u8::try_from(span.end_turn + 1)?;
-        let Some(Deadline::Races { grade, max_rank, count }) = goals::deadline(taiwan, base.uma.uma_id, deadline)?
-        else {
-            return Ok(None);
-        };
-        let completed = self.counted(span.start_turn, span.end_turn, grade, max_rank);
-        let needed = usize::from(count).saturating_sub(completed);
-        if needed == 0 || !span.mask.contains_turn(turn) {
-            return Ok(None);
-        }
-        let mut available = 0;
-        for later in day + 1..=deadline {
-            if !span.mask.contains_turn(i32::from(later) - 1) {
-                continue;
-            }
-            // 未揭示的条件目标不视为已占用，也不向后读取比赛结果。
-            let targets = goals::targets(taiwan, base.uma.uma_id, later)?;
-            if targets.is_empty() || targets.iter().any(|t| t.determine_race != 0) {
-                available += 1;
-            }
-        }
-        Ok((needed > available).then_some(grade))
     }
 
     fn check_deadline(&mut self, day: u8, taiwan: bool, base: &BaseGame, fans: Option<u32>) -> Result<()> {
@@ -203,7 +226,7 @@ impl Races {
             Deadline::Races { grade, max_rank, count } => {
                 let span = base.uma.find_free_race(base.turn).context("限期比赛缺少起止日期")?;
                 ensure!(span.end_turn + 1 == u32::from(day), "限期日期与主表不符");
-                let n = self.counted(span.start_turn, span.end_turn, grade, max_rank);
+                let n = self.counted(span.start_turn, span.end_turn, PlacementGoal { grade, max_rank });
                 (n < usize::from(count)).then_some(CareerFailure::Placements)
             }
             // 特殊条件没有数值判据，前向模拟暂按通过处理。
@@ -431,7 +454,7 @@ impl IslandGame {
         self.goal_on(today, day)
     }
 
-    pub(super) fn race_development(&self, day: u8, schedule: Schedule) -> Result<u16> {
+    fn race_development(&self, day: u8, schedule: Schedule) -> Result<u16> {
         if !(3..=60).contains(&day) {
             return Ok(0);
         }
@@ -450,7 +473,13 @@ impl IslandGame {
         let mut projection = None;
         for day in self.day()? + 1..=end {
             let target = self.projected_goal_race(usize::from(day))?;
-            if !target && projection.as_ref().unwrap_or(self).required_grade(day)?.is_none() {
+            let required = if target {
+                None
+            } else {
+                let state = projection.as_ref().unwrap_or(self);
+                state.race_options()?.required_program(day)?
+            };
+            if !target && required.is_none() {
                 if island_day(day) {
                     return Ok((total, Some(day)));
                 }
@@ -460,17 +489,13 @@ impl IslandGame {
             future.base.turn = i32::from(day) - 1;
             future.home = None;
             future.races.next_day();
-            let entry = if target {
+            let entry = if let Some(program) = required {
+                future.project_entry(Schedule::Required, *program)?
+            } else {
                 let Some(program) = future.eligible_target(day)? else {
                     return Ok((total, None));
                 };
                 future.project_entry(Schedule::Target, program)?
-            } else if let Some(program) = future.optional_entry()? {
-                future.project_entry(Schedule::Required, program)?
-            } else if island_day(day) {
-                return Ok((total, Some(day)));
-            } else {
-                continue;
             };
             let record = future.race_record(day, entry)?;
             total += u32::from(record.development);
@@ -479,36 +504,47 @@ impl IslandGame {
         Ok((total, None))
     }
 
-    // 条件目标默认选择第一个发生的日期，同一序号已参赛时不再重复。
     fn goal_on(&self, today: u8, day: u8) -> Result<bool> {
-        if let Some(branch) = self.races.branches.get(&day) {
+        self.races
+            .goal_on(self.taiwan_training, self.base.uma.uma_id, today, day)
+    }
+}
+
+impl Races {
+    // 条件目标默认选择第一个发生的日期，同一序号已参赛时不再重复。
+    fn goal_on(&self, taiwan: bool, uma: u32, today: u8, day: u8) -> Result<bool> {
+        if let Some(branch) = self.branches.get(&day) {
             return Ok(matches!(branch, Branch::Target(_)));
         }
-        let Some(target) = self.race_targets(day)?.first() else {
+        let Some(target) = goals::targets(taiwan, uma, day)?.first() else {
             return Ok(false);
         };
         if target.determine_race != 0 {
-            for (&prior, branch) in &self.races.branches {
-                if prior < day
-                    && matches!(branch, Branch::Target(_))
-                    && self.race_targets(prior)?.iter().any(|t| t.order == target.order)
-                {
+            let same_goal = |prior| -> Result<bool> {
+                Ok(goals::targets(taiwan, uma, prior)?
+                    .iter()
+                    .any(|t| t.order == target.order))
+            };
+            for (&prior, branch) in &self.branches {
+                if prior < day && matches!(branch, Branch::Target(_)) && same_goal(prior)? {
                     return Ok(false);
                 }
             }
             // 尚未决定的同序号目标默认占用最早日期。仅今天能有已知的跳过决定。
             for prior in today..day {
-                if prior == today && self.races.today.branch == Some(Branch::NoTarget) {
+                if prior == today && self.today.branch == Some(Branch::NoTarget) {
                     continue;
                 }
-                if self.race_targets(prior)?.iter().any(|t| t.order == target.order) {
+                if same_goal(prior)? {
                     return Ok(false);
                 }
             }
         }
         Ok(true)
     }
+}
 
+impl IslandGame {
     /// 至下一场固定目标赛的粉丝缺口，兼顾沿途限期。同日多场取最低门槛，未知粉丝不计缺口。
     pub(crate) fn fan_shortfall(&self) -> Result<u32> {
         let Some(fans) = self.fans else {
@@ -520,86 +556,149 @@ impl IslandGame {
         Ok(required.saturating_sub(fans))
     }
 
-    fn permits(&self, program: &RaceProgram) -> Result<bool> {
-        if self.fans.is_some_and(|n| n < program.need_fans) {
-            return Ok(false);
-        }
-        if let Some(list) = &self.races.today.offered
-            && list.binary_search(&program.id).is_err()
-        {
-            return Ok(false);
-        }
-        if let Some(minimum) = self.races.minimum {
-            let (ground, distance) = self.race_aptitudes()?;
-            let ceiling = self.base.race_grade().context("本回合没有自选赛档位")?;
-            return Ok(program.permitted_tier(ground, distance, minimum, ceiling).is_some());
-        }
-        Ok(true)
-    }
-
-    /// 按适性、已知粉丝和可选的报名清单筛选当日自选赛。
-    pub fn optional_races(&self) -> Result<Vec<RaceProgram>> {
-        self.race_context(self.day()?)?;
-        let mut races = Vec::new();
-        self.visit_optional_races(|race| races.push(race))?;
-        Ok(races)
-    }
-
-    // 列表和报名都按赛历原序检查所有候选，只有判断赛程时才在首个可报节目处停止。
-    fn visit_optional_races(&self, mut visit: impl FnMut(RaceProgram)) -> Result<()> {
-        let day = self.day()?;
-        if !self.race_command_enabled() || !self.base.can_self_race() || self.target_today(day)? {
-            return Ok(());
-        }
-        let required = self.required_grade(day)?;
-        for program in calendar::optional(self.taiwan_training, day)? {
-            if required.is_none_or(|grade| program.grade <= grade) && self.permits(program)? {
-                visit(*program);
-            }
-        }
-        Ok(())
-    }
-
-    fn optional_entry(&self) -> Result<Option<RaceProgram>> {
-        let mut best: Option<RaceProgram> = None;
-        self.visit_optional_races(|race| {
-            if best.is_none_or(|prev| (race.grade, race.id) < (prev.grade, prev.id)) {
-                best = Some(race);
-            }
-        })?;
-        Ok(best)
-    }
-
-    fn required_grade(&self, day: u8) -> Result<Option<u16>> {
-        self.races.required_grade(day, self.taiwan_training, &self.base)
-    }
-
-    pub(super) fn race_schedule(&self, day: u8) -> Result<Schedule> {
-        // 不含剧本状态的引擎帧仅能列出底座候选，不能按此续跑或写入赛果。
-        if self.construction.is_none() {
-            return Schedule::current(&self.base);
-        }
-        if self.target_today(day)? {
-            return Ok(if day > 72 { Schedule::Final } else { Schedule::Target });
-        }
-        if !self.race_command_enabled() || !self.base.can_self_race() {
-            return Ok(Schedule::None);
-        }
-        let required = self.required_grade(day)?;
-        let mut allowed = false;
-        for program in calendar::optional(self.taiwan_training, day)? {
-            if required.is_none_or(|grade| program.grade <= grade) && self.permits(program)? {
-                allowed = true;
-                break;
-            }
-        }
-        Ok(match (required, allowed) {
-            (Some(_), true) => Schedule::Required,
-            (None, true) => Schedule::Optional,
-            (_, false) => Schedule::None,
+    fn race_options(&self) -> Result<RaceOptions<'_>> {
+        let (ground, distance) = self.race_aptitudes()?;
+        Ok(RaceOptions {
+            uma: &self.base.uma,
+            races: &self.races,
+            taiwan: self.taiwan_training,
+            fans: self.fans,
+            enabled: self.race_command_enabled(),
+            today: self.day()?,
+            minimum: self.races.minimum.context("缺少自选赛适性门槛")?,
+            ground,
+            distance,
         })
     }
 
+    /// 按适性、已知粉丝和可选的报名清单筛选当日自选赛。必赛时仅列出预计达标的节目。
+    pub fn optional_races(&self) -> Result<Vec<RaceProgram>> {
+        self.race_context(self.day()?)?;
+        self.race_options()?.list()
+    }
+
+    pub(super) fn race_schedule(&self, day: u8) -> Result<RaceDay> {
+        // 不含剧本状态的引擎帧仅能列出底座候选，不能按此续跑或写入赛果。
+        if self.construction.is_none() {
+            return Ok(RaceDay::new(Schedule::current(&self.base)?));
+        }
+        if self.target_today(day)? {
+            return Ok(RaceDay::new(if day > 72 { Schedule::Final } else { Schedule::Target }));
+        }
+        if !self.race_command_enabled() || !self.base.can_self_race() {
+            return Ok(RaceDay::new(Schedule::None));
+        }
+        self.race_options()?.schedule()
+    }
+}
+
+// 一次决策内的报名条件。适性随局面更新，不能沿用到下一回合。
+struct RaceOptions<'a> {
+    uma: &'a Uma,
+    races: &'a Races,
+    taiwan: bool,
+    fans: Option<u32>,
+    enabled: bool,
+    today: u8,
+    minimum: u8,
+    ground: [u8; 2],
+    distance: [u8; 4],
+}
+
+impl RaceOptions<'_> {
+    // 每天按原始档位与当前适性取交集。未知粉丝不设门槛，主页限制只对观测日有效。
+    fn programs(
+        &self,
+        day: u8,
+        goal: Option<PlacementGoal>,
+    ) -> Result<impl Iterator<Item = &'static RaceProgram> + '_> {
+        let current = day == self.today;
+        let enabled = (14..=72).contains(&day) && (!current || self.enabled);
+        let uma = self.uma.uma_id;
+        let (programs, ceiling) = if enabled && !self.races.goal_on(self.taiwan, uma, self.today, day)? {
+            let grades = &self.races.original_grades;
+            let ceiling = *grades.get(usize::from(day - 1)).context("自选赛日期越界")?;
+            (calendar::optional(self.taiwan, day)?, ceiling)
+        } else {
+            (&[][..], 0)
+        };
+        let offered = self.races.today.offered.as_deref().filter(|_| current);
+        let (ground, distance, min) = (self.ground, self.distance, self.minimum);
+        Ok(programs.iter().filter(move |program| {
+            self.fans.is_none_or(|fans| fans >= program.need_fans)
+                && offered.is_none_or(|list| list.binary_search(&program.id).is_ok())
+                && program.permitted_tier(ground, distance, min, ceiling).is_some()
+                && goal.is_none_or(|g| g.counts(program.grade, program.placement(ground, distance).0))
+        }))
+    }
+
+    // 从指定日到本段截止日，每天最多计一次。只按当前已知粉丝计算，赛果入账后重新查询。
+    fn progress(&self, day: u8) -> Result<Option<RaceProgress>> {
+        let Some(span) = self.uma.find_free_race(i32::from(day) - 1) else {
+            return Ok(None);
+        };
+        let end = u8::try_from(span.end_turn + 1)?;
+        let Some(Deadline::Races { grade, max_rank, count }) = goals::deadline(self.taiwan, self.uma.uma_id, end)?
+        else {
+            return Ok(None);
+        };
+        let goal = PlacementGoal { grade, max_rank };
+        let completed = self.races.counted(span.start_turn, span.end_turn, goal);
+        let need = count.saturating_sub(u16::try_from(completed)?);
+        if need == 0 {
+            return Ok(None);
+        }
+        let mut today = None;
+        let mut left = 0;
+        for later in day..=end {
+            if !span.mask.contains_turn(i32::from(later) - 1) {
+                continue;
+            }
+            let mut candidates = self.programs(later, Some(goal))?;
+            if later == day {
+                today = candidates.min_by_key(|p| (p.grade, p.id));
+                left += u16::from(today.is_some());
+            } else if candidates.next().is_some() {
+                left += 1;
+            }
+        }
+        Ok(Some(RaceProgress { goal, need, left, today }))
+    }
+
+    fn required_program(&self, day: u8) -> Result<Option<&'static RaceProgram>> {
+        Ok(self.progress(day)?.filter(RaceProgress::required).and_then(|p| p.today))
+    }
+
+    fn list(&self) -> Result<Vec<RaceProgram>> {
+        let required = self.progress(self.today)?.filter(RaceProgress::required);
+        Ok(self.programs(self.today, required.map(|p| p.goal))?.copied().collect())
+    }
+
+    fn schedule(&self) -> Result<RaceDay> {
+        if let Some(progress) = self.progress(self.today)?
+            && progress.today.is_some()
+        {
+            return Ok(RaceDay {
+                timing: if progress.required() {
+                    Schedule::Required
+                } else {
+                    Schedule::Optional
+                },
+                optional: progress.today,
+                obligation_fraction: f64::from(progress.need.min(progress.left)) / f64::from(progress.left),
+            });
+        }
+        let Some(program) = self.programs(self.today, None)?.min_by_key(|p| (p.grade, p.id)) else {
+            return Ok(RaceDay::new(Schedule::None));
+        };
+        Ok(RaceDay {
+            optional: Some(program),
+            ..RaceDay::new(Schedule::Optional)
+        })
+    }
+}
+
+impl IslandGame {
     /// 当日固定目标赛的候选编号与所需最高名次。名次为零表示仅要求出赛。
     pub fn target_programs(&self) -> Result<Vec<(u32, u16)>> {
         let day = self.day()?;
@@ -681,19 +780,30 @@ impl IslandGame {
         self.entry_for_schedule(self.race_schedule(day)?, action)
     }
 
-    /// 按当前局面已查明的赛程选择可报名节目，并估算名次和粉丝。
-    pub(super) fn entry_for_schedule(&self, schedule: Schedule, action: &Action) -> Result<Entry> {
-        let program = match (schedule, action) {
+    /// 按已准入的赛程和实际报名节目预览赛后收益及场次占比。
+    pub(super) fn preview_entry(&self, day: RaceDay, action: &Action) -> Result<RacePreview> {
+        let entry = self.entry_for_schedule(day, action)?;
+        Ok(RacePreview {
+            development: self.race_development(self.day()?, entry.schedule)?,
+            fans: entry.fans,
+            tier: entry.program.tier(),
+            scale: entry.prize_scale(self.base.uma.race_bonus),
+            obligation_fraction: day.obligation_fraction,
+        })
+    }
+
+    fn entry_for_schedule(&self, day: RaceDay, action: &Action) -> Result<Entry> {
+        let program = match (day.timing, action) {
             (Schedule::Target, Action::TargetRace) | (Schedule::Final, Action::FinalRace) => {
                 self.target_entry()?.context("目标赛未达到参赛要求")?
             }
             (Schedule::Required | Schedule::Optional, Action::Race) => {
                 self.race_context(self.day()?)?;
-                self.optional_entry()?.context("本回合没有可报名的自选赛")?
+                *day.optional.context("本回合没有可报名的自选赛")?
             }
             _ => bail!("比赛类别与当日目标不符"),
         };
-        self.project_entry(schedule, program)
+        self.project_entry(day.timing, program)
     }
 
     /// 将指定回合视为独立单帧，按本服当日目标和实际适性估算新增粉丝。回合从 1 开始。

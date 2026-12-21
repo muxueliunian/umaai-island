@@ -6,6 +6,7 @@ use umasim::trainer::RandomTrainer;
 use super::*;
 use crate::game::test_game;
 
+mod obligations;
 mod online;
 
 // 跳过待测区间前的行动，只登记建设和已到期的粉丝数。待测比赛走报名及 End 实结。
@@ -354,7 +355,7 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
     assert!(game.next());
     for (day, id, rank) in [(57, 5, 4), (58, 17, 1)] {
         advance(&mut game, day, Stage::Train)?;
-        assert_eq!(game.required_grade(day)?, None);
+        assert_eq!(game.race_schedule(day)?.timing, Schedule::Optional);
         game.set_race_entries(day, &[id])?;
         enter(&mut game, Action::Race)?;
         finish(&mut game)?;
@@ -362,7 +363,7 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
         assert!(game.next());
     }
     advance(&mut game, 59, Stage::Train)?;
-    assert_eq!(game.required_grade(59)?, Some(100));
+    assert_eq!(game.race_schedule(59)?.timing, Schedule::Required);
     game.set_race_entries(59, &[93, 73])?;
     assert_eq!(optional_ids(&game)?, [73]);
     assert_eq!(game.list_actions()?, [Action::Race]);
@@ -372,7 +373,7 @@ fn required_g1_placements_use_actual_grade_rank_and_interval() -> Result<()> {
     game.races.history.last_mut().context("G1")?.rank = 3;
     assert!(game.next());
     advance(&mut game, 60, Stage::Train)?;
-    assert_eq!(game.required_grade(60)?, Some(100));
+    assert_eq!(game.race_schedule(60)?.timing, Schedule::Required);
     game.set_race_entries(60, &[74])?;
     enter(&mut game, Action::Race)?;
     for (rank, failure) in [(3, None), (4, Some(CareerFailure::Placements))] {
@@ -406,14 +407,14 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
     advance(&mut game, 24, Stage::Train)?;
     game.set_race_entries(24, &[625])?;
     enter(&mut game, Action::Race)?;
-    for (rank, required) in [(1, None), (2, Some(700))] {
+    for (rank, timing) in [(1, Schedule::Optional), (2, Schedule::Required)] {
         let mut branch = game.clone();
         finish(&mut branch)?;
         branch.races.history.last_mut().context("G1")?.rank = rank;
         assert!(branch.next());
         advance(&mut branch, 25, Stage::Train)?;
-        assert_eq!(branch.required_grade(25)?, required);
-        if required.is_some() {
+        assert_eq!(branch.race_schedule(25)?.timing, timing);
+        if timing == Schedule::Required {
             branch.set_race_entries(25, &[178])?;
             assert_eq!(branch.list_actions()?, [Action::Race]);
             let mut weak = branch.clone();
@@ -422,6 +423,8 @@ fn pre_open_wins_count_but_a_g1_runner_up_still_needs_one_win() -> Result<()> {
                 distance: [6, 7, 7, 3],
                 style: [7; 4],
             })?;
+            assert_eq!(weak.race_schedule(25)?.timing, Schedule::Optional);
+            assert_eq!(weak.race_preview(&Action::Race)?.obligation_fraction, 0.0);
             enter(&mut weak, Action::Race)?;
             finish(&mut weak)?;
             assert_eq!(weak.last_race().map(|r| r.rank), Some(9));

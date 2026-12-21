@@ -145,6 +145,53 @@ fn optional_race_uses_intersection_and_same_selection_as_settlement() -> Result<
 }
 
 #[test]
+fn restored_g1_progress_uses_actual_ranks_and_only_limits_todays_entries() -> Result<()> {
+    let mut home = HomeInput {
+        enabled_commands: vec![101, 401],
+        route_id: Some(2),
+        available_races: vec![73],
+        race_history: results(&[(12, 1070), (22, 636), (33, 164), (46, 78), (48, 81), (57, 5), (58, 17)]),
+        ..HomeInput::default()
+    };
+    // T48 的 G1 在区间外，T58 是 G2。T57 若进前三，剩余一场可留到清单外的 T60。
+    for rank in [3, 4] {
+        home.race_history[5].result_rank = rank;
+        let mut game = taiwan(100601, 59)?;
+        game.restore_races(&home, APTITUDES, &mut Vec::new())?;
+        assert_eq!(game.list_actions()?.contains(&Action::Train(0)), rank == 3);
+        assert_eq!(game.online_race_program(&Action::Race)?, 73);
+    }
+    Ok(())
+}
+
+#[test]
+fn restored_placement_does_not_carry_into_the_next_deadline() -> Result<()> {
+    let mut game = taiwan(107601, 32)?;
+    game.set_fan_count(32, 10_000)?;
+    let mut home = HomeInput {
+        enabled_commands: vec![101, 401],
+        route_id: Some(77),
+        available_races: vec![173],
+        race_history: results(&[(12, 689), (22, 636), (31, 163)]),
+        ..HomeInput::default()
+    };
+    home.race_history[2].result_rank = 3;
+    let observed = Aptitudes {
+        ground: [7, 3],
+        distance: [1, 5, 7, 7],
+        ..APTITUDES
+    };
+    game.restore_races(&home, observed, &mut Vec::new())?;
+    assert_eq!(game.list_actions()?, [Action::Train(0), Action::Race]);
+    assert_eq!(game.view().fans, Some(10_000));
+
+    // T31 的前三只满足 T32 这一段。T46 草地中距离 G1 需要 25,000 粉丝。
+    advance(&mut game, 45, Stage::Train)?;
+    assert_eq!(game.list_actions()?, [Action::Race]);
+    Ok(())
+}
+
+#[test]
 fn ura_requires_a_unique_real_entry_in_the_group() -> Result<()> {
     let mut game = taiwan(100101, 74)?;
     let mut home = HomeInput {

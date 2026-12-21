@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "island-ai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "island-core",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "island-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "island-ai",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "island-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "rand",
@@ -514,11 +514,11 @@ dependencies = [
 
 [[package]]
 name = "island-launcher"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "island-sim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "island-core",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "island-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "island-core",

@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use umaai::protocol::StoryEffectValue;
+use umaai_core::Data;
 use umasim::game::Game;
 
 use super::{EventInput, Gain, IslandGame};
@@ -108,17 +109,35 @@ impl EventInput {
             .map(|s| skill_id(s))
             .collect::<Result<Vec<_>>>()?;
         check_text(text, effect, &skills)?;
-        let target = (value.friendship != 0)
-            .then(|| {
-                game.person_index_of_card(self.support_card_id)
-                    .context("URA 事件牵绊归属不明")
-            })
-            .transpose()?;
-        // 台服实录核对的两次新年数值高于旧 URA 表，属性方向仍由本人剧情决定。
-        match (self.story_id, number) {
-            (501029101, 1) => value.status_pt = [0, 0, 0, 25, 0, 0],
-            (501029102, 2) => value.status_pt = [8, 8, 8, 8, 8, 0],
-            _ => {}
+        let target = if value.friendship == 0 {
+            None
+        } else if let Some(slot) = game.person_index_of_card(self.support_card_id) {
+            Some(slot)
+        } else {
+            // 台服类别 5 的来宾事件不增加牵绊。必须先核对支援卡所属角色或卡片剧情。
+            let card = Data::get()?
+                .get_card(self.support_card_id)
+                .context("URA 事件牵绊归属不明")?;
+            let owner = self.story_id.checked_sub(800_000_000).context("URA 事件牵绊归属不明")? / 1000;
+            ensure!(
+                value.friendship > 0 && (owner == card.chara_id || owner == self.support_card_id),
+                "URA 事件牵绊归属不明"
+            );
+            value.friendship = 0;
+            None
+        };
+        // 经典年新年第一项的目标属性随角色变化，旧 URA 表仍可能写 +10。
+        if self.event_id == 3001 && self.trainee_story(game, 101) && game.day()? == 25 && number == 1 {
+            let axes = &mut value.status_pt[..5];
+            ensure!(
+                axes.iter().filter(|&&n| n != 0).count() == 1 && axes.iter().any(|&n| matches!(n, 10 | 25)),
+                "新年抱负的目标属性不明"
+            );
+            for n in axes {
+                if *n == 10 {
+                    *n = 25;
+                }
+            }
         }
         Gain::from_value(value, target, &skills)
     }

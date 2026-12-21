@@ -78,7 +78,7 @@ pub(super) fn deck(uma_id: u32, supports: &[Support; 6]) -> Result<DeckInput> {
 
 #[derive(Deserialize)]
 pub(super) struct Skill {
-    skill_id: u32,
+    pub(super) skill_id: u32,
 }
 
 pub(super) fn learned(skills: &[Skill]) -> Result<[u16; 3]> {

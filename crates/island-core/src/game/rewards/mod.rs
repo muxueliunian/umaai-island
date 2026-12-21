@@ -26,6 +26,18 @@ fn settled_status(raw: i32) -> i32 {
 }
 
 impl IslandGame {
+    /// 直接习得回复技能时一并结算技能分与固有条件计数，不消耗技能 Pt。
+    pub(super) fn award_recovery_skills(&mut self, count: u16, score: i32) -> Result<()> {
+        let recovery = self
+            .learned_skills
+            .recovery
+            .checked_add(count)
+            .context("回复技能数量溢出")?;
+        self.base.uma.skill_score = self.base.uma.skill_score.checked_add(score).context("已学技能分溢出")?;
+        self.learned_skills.recovery = recovery;
+        Ok(())
+    }
+
     /// 返回速、耐、力、根、智在当前上限下能结算到的最高原值。
     /// 超过 1200 的奇数上限向下归偶，保留局面中的原始上限。
     #[must_use]

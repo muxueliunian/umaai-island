@@ -46,19 +46,26 @@ fn condition_names(flags: &UmaFlags) -> String {
     names.join("、")
 }
 
+fn skill_name(id: u32) -> Result<String> {
+    let key = id.to_string();
+    Ok(Data::get()?
+        .text
+        .get("47")
+        .and_then(|names| names.get(&key))
+        .cloned()
+        .unwrap_or(key))
+}
+
 fn describe(outcome: &EventOutcome) -> Result<String> {
     let mut parts = Vec::new();
     for gain in outcome {
         let text = match gain {
-            EventGain::Tip(id, amount, actual) => {
-                let id = id.to_string();
-                let name = Data::get()?
-                    .text
-                    .get("47")
-                    .and_then(|names| names.get(&id))
-                    .unwrap_or(&id);
-                format!("{name} {}", limited("灵感", *amount, *actual))
+            EventGain::Tip { id, rarity, levels, added } => {
+                let label = if *rarity == 2 { "金技能灵感" } else { "灵感" };
+                format!("{} {}", skill_name(*id)?, limited(label, *levels, *added))
             }
+            EventGain::Learned(id, true) => format!("习得{}", skill_name(*id)?),
+            EventGain::Learned(id, false) => format!("{}〔已习得或已有上位〕", skill_name(*id)?),
             EventGain::StatusPt(values) => {
                 for (name, delta) in ["速", "耐", "力", "根", "智", "技能Pt"].into_iter().zip(values) {
                     if *delta != 0 {
@@ -70,10 +77,11 @@ fn describe(outcome: &EventOutcome) -> Result<String> {
             EventGain::Vital(amount, actual) => limited("体力", *amount, *actual),
             EventGain::Motivation(amount, actual) => limited("干劲", *amount, *actual),
             EventGain::Friendship(amount, actual) => limited("牵绊", *amount, *actual),
-            EventGain::MaxVital(delta) => format!("上限{delta:+}"),
+            EventGain::MaxVital(amount, actual) => limited("体力上限", *amount, *actual),
             EventGain::Development(delta) => format!("发展Pt{delta:+}"),
             EventGain::Extra(extra) => extra.to_string(),
             EventGain::Added(flags) => condition_names(flags),
+            EventGain::Protected(flags) => format!("幸运体质抵消{}", condition_names(flags)),
             EventGain::Removed(flags) => format!("治疗{}", condition_names(flags)),
             EventGain::Unlock => "解锁外出".to_owned(),
             EventGain::TuckerUnlock(true) => "回复体力、技能Pt、解锁外出".to_owned(),
@@ -133,19 +141,39 @@ mod tests {
     #[test]
     fn tip_names_and_limited_gains_use_real_increments() -> Result<()> {
         Data::init(island_core::testing::data_dir().canonicalize()?)?;
+        let tip = |id, rarity, levels, added| EventGain::Tip { id, rarity, levels, added };
         let labels = render(&[
-            vec![vec![
-                EventGain::Tip(200382, 3, 1),
-                EventGain::Tip(200382, 1, 0),
-                EventGain::Tip(200381, 2, 2),
-            ]],
+            vec![vec![tip(200382, 1, 3, 1), tip(200382, 1, 1, 0), tip(200381, 2, 2, 2)]],
             vec![vec![EventGain::Vital(20, 2), EventGain::Friendship(7, 0)], vec![]],
         ])?;
         assert_eq!(
             labels[0],
-            "直线回复 灵感+3〔实+1〕 直线回复 灵感+1〔已满〕 好转一息 灵感+2"
+            "直线回复 灵感+3〔实+1〕 直线回复 灵感+1〔已满〕 好转一息 金技能灵感+2"
         );
         assert_eq!(labels[1], "体力+20〔实+2〕 牵绊+7〔已满〕 / 无净增益");
+        Ok(())
+    }
+
+    #[test]
+    fn acupuncture_shows_protection_direct_skills_and_the_actual_cap() -> Result<()> {
+        Data::init(island_core::testing::data_dir().canonicalize()?)?;
+        let blocked = UmaFlags {
+            bad_trainer: true,
+            ill: Ill::BAD_TRAINER,
+            ..Default::default()
+        };
+        let labels = render(&[
+            vec![vec![
+                EventGain::Learned(200352, true),
+                EventGain::Learned(200382, false),
+            ]],
+            vec![
+                vec![EventGain::Vital(40, 40), EventGain::MaxVital(12, 8)],
+                vec![EventGain::Protected(blocked)],
+            ],
+        ])?;
+        assert_eq!(labels[0], "习得弯道回复○ 直线回复〔已习得或已有上位〕");
+        assert_eq!(labels[1], "体力+40 体力上限+12〔实+8〕 / 幸运体质抵消练习下手");
         Ok(())
     }
 }

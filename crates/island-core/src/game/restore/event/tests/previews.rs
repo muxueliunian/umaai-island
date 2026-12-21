@@ -30,13 +30,10 @@ fn tip_ids_share_the_group_but_cap_each_rarity_separately() -> Result<()> {
     let rewards = [(6, 200382, 3), (6, 200382, 1), (6, 200381, 2)];
     let rows = card_event()?.preview(&game, &[reward_row(1, &rewards)?], 1)?;
     let (preview, gains) = rows[0].preview(&game)?;
+    let tip = |id, rarity, levels, added| EventGain::Tip { id, rarity, levels, added };
     assert_eq!(
         gains,
-        [
-            EventGain::Tip(200382, 3, 1),
-            EventGain::Tip(200382, 1, 0),
-            EventGain::Tip(200381, 2, 2),
-        ]
+        [tip(200382, 1, 3, 1), tip(200382, 1, 1, 0), tip(200381, 2, 2, 2)]
     );
     let Preview::General(event, _) = preview else {
         bail!("灵感应进入普通事件估值");

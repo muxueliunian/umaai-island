@@ -60,10 +60,17 @@ pub struct EventIssue {
     pub reason: String,
 }
 
-impl PioneerEvent {
-    fn decode(base: &Base, event: Option<&Value>, after_action: bool) -> Result<Self, EventIssue> {
-        let parse = || -> Result<Self> {
-            let input = EventInput::deserialize(event.context("缺少 Pioneer 事件实例")?).context("无法解析待选事件")?;
+impl Chara {
+    fn pending_event(
+        &self,
+        base: &Base,
+        event: Option<&Value>,
+        after_action: bool,
+    ) -> Result<PioneerEvent, EventIssue> {
+        let parse = || -> Result<PioneerEvent> {
+            let input = EventInput::deserialize(event.context("缺少 Pioneer 事件实例")?)
+                .context("无法解析待选事件")?
+                .with_learned_skills(self.skill_array.iter().map(|s| s.skill_id));
             let story = base
                 .story
                 .as_ref()
@@ -74,7 +81,7 @@ impl PioneerEvent {
             if let Some(story) = &story {
                 ensure!(story.id == input.story_id, "事件与剧情文本编号冲突");
             }
-            Ok(Self { input, story, after_action })
+            Ok(PioneerEvent { input, story, after_action })
         };
         parse().map_err(|error| {
             let raw = event.unwrap_or(&Value::Null);
@@ -440,7 +447,7 @@ pub fn decode(frame: &Value, data: &IslandData) -> Result<PioneerDecision> {
     let deck = c.deck(&base)?;
     let event = if stage == Stage::Event {
         ensure!(base.source.as_deref() == Some("event"), "事件与通用段来源冲突");
-        Some(PioneerEvent::decode(&base, event.as_ref(), turn.after_action()))
+        Some(c.pending_event(&base, event.as_ref(), turn.after_action()))
     } else {
         ensure!(
             event.is_none() && base.source.as_deref() != Some("event"),

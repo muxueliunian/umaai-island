@@ -1,5 +1,6 @@
-//! URA 资料只在没有台服预览时使用。无法确认数值的选项不按空奖励处理。
+//! 台服预览优先。没有预览时先查本地事件，再核对 URA 数值。
 
+mod local;
 mod ura;
 
 use anyhow::{Context, Result, ensure};
@@ -43,11 +44,23 @@ impl EventInput {
         }
         if let Some(rows) = &self.choice_reward_array {
             if self.story_id != 809049013 {
-                return self
+                let mut groups = self
                     .choice_numbers
                     .iter()
                     .map(|&n| self.preview(game, rows, n))
-                    .collect();
+                    .collect::<Result<Vec<_>>>()?;
+                if groups.iter().any(|g| Effect::needs_weights(g))
+                    && let Ok(reference) = self.fallback(game, story, &mut Vec::new())
+                {
+                    let mut estimated = false;
+                    for (actual, model) in groups.iter_mut().zip(reference) {
+                        estimated |= Effect::match_weights(actual, &model);
+                    }
+                    if estimated {
+                        estimated_warning(warnings)?;
+                    }
+                }
+                return Ok(groups);
             }
             for &number in &self.choice_numbers {
                 let mut matching = rows.iter().filter(|row| row.select_index == number);
@@ -65,6 +78,22 @@ impl EventInput {
                 .map(|&n| vec![Effect::tucker(self.story_id, n)])
                 .collect());
         }
+        let groups = self.fallback(game, story, warnings)?;
+        if groups
+            .iter()
+            .any(|rows| rows.len() > 1 && rows.iter().all(|r| r.weight().is_some()))
+        {
+            estimated_warning(warnings)?;
+        }
+        Ok(groups)
+    }
+
+    fn fallback(
+        &self,
+        game: &IslandGame,
+        story: Option<&StoryStatus>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<Vec<Effect>>> {
         if self.event_id == 7017 {
             ensure!(
                 game.stage == Stage::End && self.choice_numbers.len() == 2,
@@ -75,6 +104,10 @@ impl EventInput {
                 .iter()
                 .map(|&n| self.extra_training(game, n))
                 .collect();
+        }
+        if let Some(groups) = self.local_choices(game)? {
+            warnings.push("暂无台服奖励预览，按本地事件表估值".into());
+            return Ok(groups);
         }
         let story = story.context("缺少台服选项预览和 URA 效果表")?;
         ensure!(self.matches_story(story), "URA 选项组与真实按钮不符");
@@ -105,6 +138,12 @@ impl EventInput {
                     }
                 }
                 ensure!(!rows.is_empty(), "URA 选项 {number} 缺少确定收益");
+                if group.len() == 1 && rows.len() == 2 {
+                    let mut pair = rows.into_iter();
+                    let success = pair.next().context("缺少成功分支")?;
+                    let failure = pair.next().context("缺少失败分支")?;
+                    return Effect::success_failure(self.story_id, success, failure);
+                }
                 Ok(rows
                     .into_iter()
                     .map(|gain| Effect::general(self.story_id, gain))
@@ -128,11 +167,12 @@ impl EventInput {
         gain.training_gain(self.last_command_id, game.day()?, 5)?;
         let mut cured = gain.clone();
         cured.cure(game, 1)?;
-        let mut rows = Vec::new();
-        if cured != gain {
-            rows.push(Effect::general(self.story_id, cured));
-        }
-        rows.push(Effect::general(self.story_id, gain));
-        Ok(rows)
+        Effect::success_failure(self.story_id, cured, gain)
     }
+}
+
+fn estimated_warning(warnings: &mut Vec<String>) -> Result<()> {
+    let rate = Effect::default_success_percent()?;
+    warnings.push(format!("未提供分支概率，按默认成功率 {rate}% 估算"));
+    Ok(())
 }

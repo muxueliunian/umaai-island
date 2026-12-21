@@ -30,6 +30,9 @@ pub struct EventInput {
     last_command_id: Option<u16>,
     remaining_events: usize,
     choice_reward_array: Option<Vec<RewardRow>>,
+    // 只由当前局面的 skill_array 注入，不能由奖励段声明已学状态。
+    #[serde(skip)]
+    learned: Vec<u32>,
 }
 
 /// 与待选事件同时观察到的通用信息。
@@ -41,6 +44,13 @@ pub struct EventSource<'a> {
 }
 
 impl EventInput {
+    /// 绑定本次选择前已学的技能编号。直接习得技能时据此排除重复奖励和已学上位技能。
+    #[must_use]
+    pub fn with_learned_skills(mut self, ids: impl IntoIterator<Item = u32>) -> Self {
+        self.learned = ids.into_iter().collect();
+        self
+    }
+
     /// 按实际显示顺序返回按钮编号和匹配的首条非空原文。缺失原文不改变按钮顺序。
     pub fn buttons<'a>(&'a self, story: Option<&'a StoryStatus>) -> impl Iterator<Item = (u32, Option<&'a str>)> {
         let matching = story.filter(|s| self.matches_story(s));

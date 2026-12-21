@@ -1,4 +1,5 @@
 mod inputs;
+mod local;
 mod previews;
 
 use anyhow::Context;
@@ -32,6 +33,10 @@ fn action_taken(game: &mut IslandGame) -> Result<()> {
 }
 
 fn reward_row(number: u32, effects: &[(u32, i32, i32)]) -> Result<RewardRow> {
+    weighted_row(number, effects, None)
+}
+
+fn weighted_row(number: u32, effects: &[(u32, i32, i32)], prob: Option<u32>) -> Result<RewardRow> {
     let params: Vec<_> = effects
         .iter()
         .map(|&(id, key, amount)| {
@@ -39,8 +44,20 @@ fn reward_row(number: u32, effects: &[(u32, i32, i32)]) -> Result<RewardRow> {
         })
         .collect();
     Ok(serde_json::from_value(
-        json!({"select_index": number, "gain_param_array": params}),
+        json!({"select_index": number, "gain_param_array": params, "prob": prob}),
     )?)
+}
+
+fn ura_choice(text: &str, values: [i32; 10], names: &[&str]) -> StoryChoice {
+    StoryChoice {
+        success_effect: text.into(),
+        success_effect_value: Some(StoryEffectValue {
+            values: values.to_vec(),
+            skill_names: names.iter().map(|&s| s.to_owned()).collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
 }
 
 fn card_event() -> Result<EventInput> {
@@ -401,7 +418,7 @@ fn development_adds_up_without_spending_an_action_and_checks_the_window() -> Res
     let rows = input.preview(&game, &[reward_row(1, &[(45, 20, 0), (45, 30, 0)])?], 1)?;
     let (preview, gains) = rows[0].preview(&game)?;
     assert_eq!(gains, [EventGain::Development(50)]);
-    assert!(matches!(preview, Preview::General(_, 50)));
+    assert!(matches!(preview, Preview::General(_, credits) if credits.development == 50 && credits.skill_score == 0));
     let before = game.eval_state();
     let mut next = Effect::branch(&game, &rows, 37)?;
     assert_eq!(next.eval_state().points, before.points + 50);

@@ -103,9 +103,11 @@ impl EventRoot {
             for row in rows {
                 let (preview, outcome) = row.preview(&game)?;
                 let score = match preview {
-                    Preview::General(event, points) => {
+                    Preview::General(event, credits) => {
                         let source = row.preview_game(&game);
-                        value.score_event_choice(&source, &event, 0)? + value.event_development(&game, points)?
+                        value.score_event_choice(&source, &event, 0)?
+                            + value.event_development(&game, credits.development)?
+                            + f64::from(credits.skill_score)
                     }
                     Preview::Tucker(next) => value.score_state(&next)? - value.score_state(&game)?,
                 };

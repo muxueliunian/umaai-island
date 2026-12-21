@@ -4,18 +4,6 @@ fn before(story: Option<&StoryStatus>) -> EventSource<'_> {
     EventSource { story, after_action: false }
 }
 
-fn ura_choice(text: &str, values: [i32; 10], names: &[&str]) -> StoryChoice {
-    StoryChoice {
-        success_effect: text.into(),
-        success_effect_value: Some(StoryEffectValue {
-            values: values.to_vec(),
-            skill_names: names.iter().map(|&s| s.to_owned()).collect(),
-            ..Default::default()
-        }),
-        ..Default::default()
-    }
-}
-
 #[test]
 fn ura_cross_checks_signed_text_before_using_structured_values() -> Result<()> {
     let game = train(1)?;

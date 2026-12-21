@@ -123,7 +123,9 @@ mod tests {
     #[test]
     fn shining_training_wins_even_when_reordered() -> Result<()> {
         let mut game = panel()?;
-        game.uma.vital = 100;
+        // 体力高于 90 储备阈值时满体消耗边际较低，确保对比聚焦彩圈本身收益与排序无关性。
+        game.uma.max_vital = 120;
+        game.uma.vital = 120;
         game.uma.motivation = 5;
         let slot = game
             .deck()

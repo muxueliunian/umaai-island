@@ -75,7 +75,8 @@ class ColabTests(unittest.TestCase):
 
     def test_dry_run_is_offline_and_leaves_no_files(self):
         ga.main(["--dry-run", "--reuse-session", "--session", "v6e-1", "--recheck",
-                 "--workers", "8", "--max-minutes", "15", "--top-k", "2"])
+                 "--workers", "8", "--max-minutes", "15", "--top-k", "2",
+                 "--decks", "benchmark/ga_decks.json", "--server", "tw"])
         self.command.assert_not_called()
         self.assertFalse((self.root / "logs").exists())
         plan = self.stdout.getvalue()
@@ -85,26 +86,69 @@ class ColabTests(unittest.TestCase):
         self.assertIn("colab download --session v6e-1", plan)
         self.assertIn("effective_cpus()", plan)
         self.assertIn("'--max-minutes', '15.0'", plan)
+        self.assertIn("'--server', 'tw'", plan)
+        self.assertIn("'--decks', 'benchmark/ga_decks.json'", plan)
         self.assertIn("'top_k': 2", plan)
         self.assertIn('"cargo", "build", "--release", "--offline", "--locked"', plan)
         self.assertNotIn("confirm", plan)
         self.assertNotIn("drive.mount", plan)
 
-    def test_accelerators(self):
+    def test_accelerators_and_poll_tpu(self):
         for flag, values in [("--gpu", ["G4", "L4", "A100", "T4"]), ("--tpu", ["v5e1", "v6e1"])]:
             for value in values:
                 args = ga.parse_args([flag, value, "--high-mem"])
                 cmds = list(ga.commands(args, self.root, "/content/test", None))
                 self.assertEqual([cmd[1] for cmd in cmds], ["new", "exec", "download"])
                 self.assertEqual(cmds[0][-3:], [flag, value, "--high-mem"])
+        args = ga.parse_args(["--poll-tpu", "v6e1,v5e1"])
+        self.assertEqual(args.poll_variants, ["v6e1", "v5e1"])
+        cmds = list(ga.commands(args, self.root, "/content/test", None, "/content/bundle.zip",
+                                session_name="island-ga-v5e1", colab_config=self.root / "colab_v5e1.json"))
+        self.assertEqual([cmd[3] for cmd in cmds], ["upload", "exec", "download"])
+
+    def test_concurrent_poll_stops_duplicate_winner(self):
+        import threading
+        args = ga.parse_args(["--poll-tpu", "v6e1,v5e1", "--poll-interval", "0.01"])
+        barrier = threading.Barrier(2)
+        stopped = []
+
+        def fake_run(cmd, **kwargs):
+            self.assertEqual(kwargs["env"]["COLAB_CLI_REQUEST_TIMEOUT"], "360")
+            if "new" in cmd:
+                barrier.wait(timeout=5.0)
+            elif "stop" in cmd:
+                stopped.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
+
+        self.command.side_effect = fake_run
+        variant, sname, cfg, threads = ga.acquire_tpu(args, self.root)
+        for t in threads:
+            t.join(timeout=5.0)
+        self.assertIn(variant, ("v6e1", "v5e1"))
+        self.assertEqual(sname, f"island-ga-{variant}")
+        self.assertEqual(cfg, self.root / f"colab_{variant}.json")
+        self.assertEqual(len(stopped), 1)
+        self.assertNotIn(sname, stopped[0])
+
+    def test_poll_aborts_on_repeated_412_precondition_failed(self):
+        args = ga.parse_args(["--poll-tpu", "v6e1", "--poll-interval", "0.001"])
+        self.command.return_value = subprocess.CompletedProcess(
+            ["colab"], 1, stdout="", stderr="[colab] Allocation refused (precondition failed).\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, "412 precondition failed"):
+            ga.acquire_tpu(args, self.root)
+        self.assertEqual(self.command.call_count, 3)
 
     def test_argument_guards(self):
         for argv in [
             ["--reuse-session", "--gpu", "L4"], ["--reuse-session", "--high-mem"],
             ["--session", "../session"], ["--gpu", "T4", "--tpu", "v6e1"],
-            ["--allow-blind"], ["confirm"], ["--seed-start", "51"], ["--seed-start", "101"],
-            ["--seed-start", "50", "--gens", "2", "--runs", "1"],
+            ["--tpu", "v6e1", "--poll-tpu", "v6e1,v5e1"], ["--poll-tpu", "v4"],
+            ["--allow-blind"], ["confirm"], ["--seed-start", "51"], ["--seed-start", "201"],
+            ["--seed-start", "301"], ["--seed-start", "10001"], ["--seed-start", "10400"],
+            ["--seed-start", "350", "--gens", "2", "--runs", "1"],
             ["--seed-start", str(2**64 - 1)], ["--search-n", "0"], ["--max-minutes", "nan"],
+            ["--dev-seed", "201", "--blind-seed", "220"],
         ]:
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 ga.main(argv)
@@ -125,7 +169,7 @@ class ColabTests(unittest.TestCase):
             ga.main(["--reuse-session"])
         self.assertEqual(failure.exception.returncode, 17)
         self.assertEqual([c.args[0][1] for c in self.command.call_args_list], ["upload", "exec", "download"])
-        local, = (self.root / "logs/phase2g").iterdir()
+        local, = (self.root / "logs/phase3_ga").iterdir()
         self.assertEqual((local / "state.npz").read_bytes(), b"checkpoint")
         self.assertEqual((local / "remote.log").read_bytes(), b"diagnostic")
 

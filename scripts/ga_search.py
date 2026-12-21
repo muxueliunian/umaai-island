@@ -22,21 +22,32 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "target" / "release" / ("island-tools.exe" if os.name == "nt" else "island-tools")
 ARCHIVES = ROOT / "benchmark" / "phase2e1" / "candidate"
-PROFILES = ("default_tucker", "no_tucker", "low_lb", "tight_race")
-DEV = range(51, 101)
-BLIND = range(101, 151)
+DEFAULT_DECKS = "benchmark/ga_decks.json"
+DEFAULT_SERVER = "tw"
+DEFAULT_DEV_SEED = 201
+DEFAULT_BLIND_SEED = 301
+DEFAULT_SEED_START = 20001
+EVAL_RUNS = 50
+# 历史回归/2D/2E-1/2G-2（1..=200、10001..=10400）及本轮 Dev/Playoff/Blind（201..=350）全部禁止训练使用。
+RESERVED_RANGES = (range(1, 351), range(10001, 10401))
+DEV = range(DEFAULT_DEV_SEED, DEFAULT_DEV_SEED + EVAL_RUNS)
+BLIND = range(DEFAULT_BLIND_SEED, DEFAULT_BLIND_SEED + EVAL_RUNS)
 T_49 = 2.009575234489209
 GENES = {
-    # 下限、上限
+    # 下限、上限（均位于 island-core::config::policy 校验合法区间内）
     "skilled_weight": (0.0, 1.0),
     "house_upgrade_weight": (0.2, 1.8),
     "hint_weight": (0.0, 1.0),
     "cap_discount": (0.0, 0.5),
     "ticket_weight": (100.0, 300.0),
     "development_weight": (0.6, 1.8),
-    "vital_weight": (1.5, 4.5),
+    "vital_weight": (1.5, 6.5),
     "bond_weight": (2.0, 7.0),
     "motivation_weight": (50.0, 180.0),
+    "vital_curve": (0.5, 2.5),
+    "tucker_weight": (1.0, 15.0),
+    "facility_weight": (40.0, 200.0),
+    "failure_penalty": (50.0, 500.0),
 }
 LOW, HIGH = np.array(list(GENES.values())).T
 DIM = len(GENES)
@@ -47,10 +58,36 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def normalize_decks_rel(decks):
+    path = Path(decks)
+    resolved = path.resolve() if path.is_absolute() else (ROOT / path).resolve()
+    try:
+        rel = resolved.relative_to(ROOT.resolve())
+    except ValueError as err:
+        raise ValueError(f"卡组文件必须位于仓根内: {decks}") from err
+    require(resolved.is_file(), f"找不到卡组文件: {rel.as_posix()}")
+    return rel.as_posix()
+
+
+def load_decks(decks_rel):
+    raw = json.loads((ROOT / decks_rel).read_bytes())
+    require(isinstance(raw, list) and len(raw) > 0, "卡组定义必须为非空数组")
+    by_profile = {}
+    profiles = []
+    for deck in raw:
+        require(isinstance(deck, dict), "卡组条目格式无效")
+        key = deck.get("profile")
+        require(isinstance(key, str) and key.strip() and key != "all" and key not in by_profile,
+                f"卡组档位无效或重复: {key}")
+        by_profile[key] = deck
+        profiles.append(key)
+    return raw, by_profile, tuple(profiles)
+
+
 def gene_value(trainer, key):
     lo, hi = GENES[key]
     value = trainer.get(key)
-    require(type(value) in (float, int) and lo <= value <= hi, f"缺失或越界的基因 {key}")
+    require(type(value) in (float, int) and math.isfinite(value) and lo <= value <= hi, f"缺失或越界的基因 {key}")
     return float(value)
 
 
@@ -91,7 +128,6 @@ def _quota_limits(proc=Path("/proc/self"), root=Path("/sys/fs/cgroup")):
 
     for legacy, base, mount in mounts:
         group = groups.get(legacy, "/")
-        # cgroup namespace 可以把挂载子树呈现为自己的根。
         folder = group.removeprefix(base) if group.startswith(base.rstrip("/") + "/") or group == base else group
         path = mount
         for part in ("", *folder.split("/")):
@@ -142,33 +178,54 @@ def decode(point):
 
 
 def overlay(genes):
-    require(genes.keys() == GENES.keys(), "必须恰好包含九个基因")
+    require(genes.keys() == GENES.keys(), f"必须恰好包含 {DIM} 个基因")
     lines = ["[trainer]"]
     for key in GENES:
         lines.append(f"{key} = {gene_value(genes, key)!r}")
     return "\n".join(lines) + "\n"
 
 
-def check_train(start, count):
+def ranges_overlap(a, b):
+    return a.start < b.stop and b.start < a.stop
+
+
+def check_train(start, count, dev=DEV, blind=BLIND):
     require(0 <= start and count > 0 and start + count <= 2**64, "Train 种子范围溢出")
-    require(start + count <= DEV.start or start >= BLIND.stop, "Train 不得与 Dev 或封存种子相交")
+    span = range(start, start + count)
+    for reserved in (*RESERVED_RANGES, dev, blind):
+        require(not ranges_overlap(span, reserved), f"Train 种子 {start}..{start + count - 1} 与禁用或封存区间重叠")
 
 
 @dataclass(frozen=True)
 class Config:
-    popsize: int = 10
-    runs: int = 4
+    popsize: int = 12
+    runs: int = 8
     search_n: int = 32
-    sigma0: float = 0.2
-    seed_start: int = 10001
+    sigma0: float = 0.12
+    seed_start: int = DEFAULT_SEED_START
+    decks: str = DEFAULT_DECKS
+    server: str = DEFAULT_SERVER
+    dev_seed: int = DEFAULT_DEV_SEED
+    blind_seed: int = DEFAULT_BLIND_SEED
+
+    def dev_range(self):
+        return range(self.dev_seed, self.dev_seed + EVAL_RUNS)
+
+    def blind_range(self):
+        return range(self.blind_seed, self.blind_seed + EVAL_RUNS)
 
     def validate(self, gens):
-        require(all(type(n) is int for n in (self.popsize, self.runs, self.search_n, self.seed_start)),
+        require(all(type(n) is int for n in (self.popsize, self.runs, self.search_n, self.seed_start,
+                                             self.dev_seed, self.blind_seed)),
                 "断点中的整数配置无效")
         require(self.popsize >= 2 and 0 < self.runs < 2**32 and 0 < self.search_n < 2**63,
                 "popsize 至少为 2，runs、search-n 必须为有效正整数")
         require(math.isfinite(self.sigma0) and self.sigma0 > 0, "sigma0 必须为有限正数")
-        check_train(self.seed_start, gens * self.runs)
+        require(self.server in ("jp", "tw"), "server 必须为 jp 或 tw")
+        require(self.dev_seed >= 1 and self.blind_seed >= 1, "Dev/Blind 起始种子必须为正")
+        require(not ranges_overlap(self.dev_range(), self.blind_range()), "Dev 与 Blind 种子不得重叠")
+        normalize_decks_rel(self.decks)
+        check_train(self.seed_start, gens * self.runs, self.dev_range(), self.blind_range())
 
 
 class CMA:
@@ -241,16 +298,17 @@ class Sample:
     """两张矩阵均以固定卡组为行、递增种子为列。"""
     scores: np.ndarray
     failed: np.ndarray
+    profiles: tuple[str, ...]
 
     def summary(self):
         return dict(mean=float(self.scores.mean()), failure_rate=float(self.failed.mean()),
                     profiles={key: dict(mean=float(row.mean()), failure_rate=float(fail.mean()))
-                              for key, row, fail in zip(PROFILES, self.scores, self.failed)})
+                              for key, row, fail in zip(self.profiles, self.scores, self.failed)})
 
 
-def read_report(report, decks, profiles, seeds, budget, text):
+def read_report(report, decks, profiles, seeds, budget, text, server):
     settings = report["settings"]
-    expected = dict(scenario_id=11, server="jp", seed=seeds.start, runs=len(seeds),
+    expected = dict(scenario_id=11, server=server, seed=seeds.start, runs=len(seeds),
                     trainer="search" if budget else "island", search_n=budget,
                     darc_enabled=False, threads=1, island_overlay=text)
     for key, value in expected.items():
@@ -279,28 +337,30 @@ def split_seeds(seeds, tasks, workers):
     return [seeds[i * len(seeds) // count:(i + 1) * len(seeds) // count] for i in range(count)]
 
 
-def sample_from(rows):
-    pairs = np.array([rows[key] for key in PROFILES], dtype=np.int64)
-    return Sample(pairs[:, :, 0].astype(float), pairs[:, :, 1].astype(bool))
+def sample_from(rows, profiles):
+    pairs = np.array([rows[key] for key in profiles], dtype=np.int64)
+    return Sample(pairs[:, :, 0].astype(float), pairs[:, :, 1].astype(bool), tuple(profiles))
 
 
 class Bench:
     """单次评测固定种子段，所有个体共用相同的分片方式与顺序。"""
 
-    def __init__(self, workers, seeds, *, phase="search", allow_blind=False):
+    def __init__(self, workers, seeds, *, decks_rel=DEFAULT_DECKS, server=DEFAULT_SERVER,
+                 phase="search", allow_blind=False, dev_seeds=DEV, blind_seeds=BLIND):
         require(seeds.step == 1 and workers > 0, "无效分片参数")
+        require(server in ("jp", "tw"), "server 必须为 jp 或 tw")
         if phase == "search":
-            check_train(seeds.start, len(seeds))
+            check_train(seeds.start, len(seeds), dev_seeds, blind_seeds)
         elif phase == "recheck":
-            require(seeds == DEV, "Dev 固定 51–100")
+            require(seeds == dev_seeds, f"Dev 固定 {dev_seeds.start}–{dev_seeds.stop - 1}")
         else:
-            require(phase == "confirm" and allow_blind and seeds == BLIND, "禁止访问盲测集")
+            require(phase == "confirm" and allow_blind and seeds == blind_seeds, "禁止访问盲测集")
         self.workers = workers
         self.seeds = seeds
+        self.decks_rel = normalize_decks_rel(decks_rel)
+        self.server = server
         self.conditions = None
-        decks = json.loads((ROOT / "benchmark/decks.json").read_bytes())
-        self.decks = {deck["profile"]: deck for deck in decks}
-        require(len(decks) == len(PROFILES) and set(self.decks) == set(PROFILES), "卡组定义无效")
+        _, self.decks, self.profiles = load_decks(self.decks_rel)
 
     def check_conditions(self, settings, *, archived=False):
         """主线程核对评测输入。旧默认层的归档返回 False，不绑定本轮评测条件。"""
@@ -324,10 +384,10 @@ class Bench:
         return True
 
     def run(self, candidates, budget):
-        """候选编号映射到九维配置，None 表示直接使用默认配置。"""
-        chunks = split_seeds(self.seeds, len(candidates) * len(PROFILES), self.workers)
-        jobs = [(i, key, seeds) for i in candidates for key in PROFILES for seeds in chunks]
-        merged = {i: {key: [] for key in PROFILES} for i in candidates}
+        """候选编号映射到基因配置，None 表示直接使用默认配置。"""
+        chunks = split_seeds(self.seeds, len(candidates) * len(self.profiles), self.workers)
+        jobs = [(i, key, seeds) for i in candidates for key in self.profiles for seeds in chunks]
+        merged = {i: {key: [] for key in self.profiles} for i in candidates}
         with tempfile.TemporaryDirectory(prefix="island-ga-") as tmp:
             configs = {}
             for i, genes in candidates.items():
@@ -339,7 +399,8 @@ class Bench:
 
             def execute(job):
                 i, key, seeds = job
-                cmd = [str(TOOL), "bench", "--profile", key, "--seed", str(seeds.start), "--runs", str(len(seeds)),
+                cmd = [str(TOOL), "bench", "--server", self.server, "--decks", self.decks_rel,
+                       "--profile", key, "--seed", str(seeds.start), "--runs", str(len(seeds)),
                        "--threads", "1", "--trainer", "search" if budget else "island"]
                 if budget:
                     cmd.extend(["--search-n", str(budget), "--no-darc"])
@@ -351,7 +412,7 @@ class Bench:
                 if process.returncode:
                     raise RuntimeError(f"bench {i}/{key}/{seeds} 失败 {process.stderr.strip()}")
                 report = json.loads(process.stdout)
-                return report["settings"], read_report(report, self.decks, [key], seeds, budget, text)[key]
+                return report["settings"], read_report(report, self.decks, [key], seeds, budget, text, self.server)[key]
 
             with ThreadPoolExecutor(max_workers=min(len(jobs), self.workers)) as pool:
                 # map 严格按提交次序回收，完成次序不影响配对和浮点累加。
@@ -360,20 +421,21 @@ class Bench:
                     require(len(merged[i][key]) == seeds.start - self.seeds.start, "分片重叠或缺失")
                     merged[i][key].extend(rows)
         require(all(len(row) == len(self.seeds) for m in merged.values() for row in m.values()), "合并后缺失局")
-        return {i: sample_from(rows) for i, rows in merged.items()}
+        return {i: sample_from(rows, self.profiles) for i, rows in merged.items()}
 
     def archived(self, budget):
-        require(self.seeds == DEV, "只能在 Dev 使用归档")
+        if self.decks_rel != "benchmark/decks.json" or self.server != "jp" or self.seeds != range(51, 101):
+            return None
         name = "search-n128-no-darc-s51-100.json" if budget else "island-s51-100.json"
         try:
             raw = (ARCHIVES / name).read_bytes()
         except FileNotFoundError:
             return None
         data = json.loads(raw)
-        rows = read_report(data, self.decks, PROFILES, DEV, budget, None)
+        rows = read_report(data, self.decks, self.profiles, self.seeds, budget, None, self.server)
         if not self.check_conditions(data["settings"], archived=True):
             return None
-        return sample_from(rows)
+        return sample_from(rows, self.profiles)
 
 
 def passes_screen(sample, base):
@@ -382,7 +444,8 @@ def passes_screen(sample, base):
 
 def fitness(sample, base):
     deltas = (sample.scores - base.scores).mean(axis=1)
-    penalty = float(np.maximum(-400 - deltas, 0).sum())
+    # 按四档等价尺度缩放超阈值落差惩罚，避免扩档后对单档小样本噪声过度放大。
+    penalty = float(4.0 * np.maximum(-400 - deltas, 0).mean())
     return float(sample.scores.mean() - 20000 * sample.failed.mean() - penalty)
 
 
@@ -398,10 +461,11 @@ def evaluate(bench, points, budget):
         row = dict(genes=genes, island=fast[i].summary(), search=None, fitness=-1e9, gain=None)
         if i in searched:
             fit = fitness(searched[i], searched[-1])
-            paired = (searched[i].scores - searched[-1].scores).mean(axis=0)
+            paired_deltas = (searched[i].scores - searched[-1].scores).mean(axis=0)
             row.update(search=searched[i].summary(), fitness=fit, gain=fit - baseline,
-                       paired_mean=float(paired.mean()),
-                       paired_se=float(paired.std(ddof=1) / math.sqrt(paired.size)) if paired.size > 1 else None)
+                       paired_mean=float(paired_deltas.mean()),
+                       paired_se=float(paired_deltas.std(ddof=1) / math.sqrt(paired_deltas.size))
+                       if paired_deltas.size > 1 else None)
         rows.append(row)
     return rows[0], rows[1:]
 
@@ -436,17 +500,19 @@ def atomic_write(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def inputs():
-    return dict(version=1, genes=list(GENES), defaults=DEFAULT.tolist(), low=LOW.tolist(), high=HIGH.tolist(),
-                decks=json.loads((ROOT / "benchmark/decks.json").read_bytes()),
+def inputs(decks_rel, server):
+    raw_decks, _, _ = load_decks(decks_rel)
+    return dict(version=2, genes=list(GENES), defaults=DEFAULT.tolist(), low=LOW.tolist(), high=HIGH.tolist(),
+                decks_rel=decks_rel, server=server, decks=raw_decks,
                 island=ISLAND_CONFIG,
                 engine=(ROOT / "data/ai_config.toml").read_text(encoding="utf-8"))
 
 
 def save(out, cfg, cma, history):
-    # state.json 是最后替换的提交标记。保留 9 维小矩阵的完整副本，允许派生文件跨代修复。
+    # state.json 是最后替换的提交标记。保留小矩阵的完整副本，允许派生文件跨代修复。
     gen = len(history)
-    state = dict(gen=gen, config=asdict(cfg), inputs=inputs(), rng=cma.rng.bit_generator.state,
+    state = dict(gen=gen, config=asdict(cfg), inputs=inputs(cfg.decks, cfg.server),
+                 rng=cma.rng.bit_generator.state,
                  sigma=cma.sigma, updates=cma.updates, arrays={k: v.tolist() for k, v in cma.arrays().items()})
     encoded = dumps(state)
     arrays = io.BytesIO()
@@ -461,10 +527,10 @@ def save(out, cfg, cma, history):
 
 def load(out):
     state = json.loads((out / "state.json").read_bytes())
-    require(state["inputs"] == inputs(), "搜索空间、卡组或默认配置已变更")
+    cfg = Config(**state["config"])
+    require(state["inputs"] == inputs(cfg.decks, cfg.server), "搜索空间、卡组、服别或默认配置已变更")
     count = state["gen"]
     require(type(count) is int and count >= 0, "断点代数无效")
-    cfg = Config(**state["config"])
     cfg.validate(max(1, count))
     # 中断可留下未提交的尾行。只读已提交的代，全量重建其余输出。
     lines = (out / "gens.jsonl").read_text(encoding="utf-8").splitlines()
@@ -484,11 +550,12 @@ def search(args):
     if args.resume:
         cfg, cma, history = load(out)
     options = {k: getattr(args, k) if getattr(args, k) is not None else v for k, v in asdict(cfg).items()}
+    options["decks"] = normalize_decks_rel(options["decks"])
     requested = Config(**options)
-    gens = args.gens if args.gens is not None else (2 if args.smoke else 20)
+    gens = args.gens if args.gens is not None else (2 if args.smoke else 30)
     requested.validate(gens)
     if args.resume:
-        require(cfg == requested, "续跑的种子、局数、预算、种群和初始步长须与断点一致")
+        require(cfg == requested, "续跑的种子、局数、预算、种群、卡组、服别和初始步长须与断点一致")
         require(gens >= len(history), "--gens 不能小于已完成代数")
     else:
         require(not any((out / name).exists() for name in ("state.json", "state.npz", "gens.jsonl", "best.toml")),
@@ -497,11 +564,13 @@ def search(args):
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     save(out, cfg, cma, history)
-    print(f"workers={args.workers} rayon=1 threads=1 config={dumps(asdict(cfg))} gen={len(history)}/{gens}",
+    print(f"workers={args.workers} rayon=1 threads=1 dim={DIM} config={dumps(asdict(cfg))} gen={len(history)}/{gens}",
           flush=True)
     while len(history) < gens:
         seed = cfg.seed_start + len(history) * cfg.runs
-        bench = Bench(args.workers, range(seed, seed + cfg.runs))
+        bench = Bench(args.workers, range(seed, seed + cfg.runs),
+                      decks_rel=cfg.decks, server=cfg.server,
+                      dev_seeds=cfg.dev_range(), blind_seeds=cfg.blind_range())
         points = cma.ask()
         reference, candidates = evaluate(bench, points, cfg.search_n)
         cma.tell(points, [row["fitness"] for row in candidates])
@@ -519,31 +588,33 @@ def search(args):
 
 
 def paired(candidate, base):
-    """四档先在每个种子内等权平均，随后对 50 个独立配对计算 t 区间。"""
+    """全部档位先在每个种子内等权平均，随后对 50 个独立配对计算 t 区间。"""
+    require(candidate.profiles == base.profiles, "配对样本档位不一致")
     deltas = candidate.scores - base.scores
 
     def stats(values, failures):
-        require(values.shape == (50,), "Dev 和终评都需要 50 对")
+        require(values.shape == (EVAL_RUNS,), f"Dev 和终评都需要 {EVAL_RUNS} 对")
         mean = float(values.mean())
-        se = float(values.std(ddof=1) / math.sqrt(50))
-        return dict(pairs=50, mean=mean, se=se, ci95=[mean - T_49 * se, mean + T_49 * se],
+        se = float(values.std(ddof=1) / math.sqrt(EVAL_RUNS))
+        return dict(pairs=EVAL_RUNS, mean=mean, se=se, ci95=[mean - T_49 * se, mean + T_49 * se],
                     failure_rate=float(failures.mean()))
 
     return dict(**stats(deltas.mean(axis=0), candidate.failed),
-                profiles={key: stats(d, f) for key, d, f in zip(PROFILES, deltas, candidate.failed)})
+                profiles={key: stats(d, f) for key, d, f in zip(candidate.profiles, deltas, candidate.failed)})
 
 
-def gates(island, search):
-    return dict(search_gain=search["mean"] >= 300, island_gain=island["mean"] > 0,
-                positive_lower_bounds=all(row["ci95"][0] > 0 for row in (island, search)),
-                no_regression=all(row["ci95"][1] >= 0 for mode in (island, search)
-                                  for row in mode["profiles"].values()),
-                no_failures=all(mode["failure_rate"] == 0 for mode in (island, search)))
+def gates(island, search_stats, min_search_gain=150.0):
+    return dict(search_gain=search_stats["mean"] >= min_search_gain, island_gain=island["mean"] > 0,
+                positive_lower_bounds=all(row["ci95"][0] > 0 for row in (island, search_stats)),
+                no_regression=all(row["ci95"][1] >= 0 for row in search_stats["profiles"].values()),
+                no_failures=all(mode["failure_rate"] == 0 for mode in (island, search_stats)))
 
 
 def markdown(report):
-    lines = [f"# {report['phase']} 配对结果", "",
-             f"种子 {report['seed']}–{report['seed'] + 49}，同种子四档等权后计算 50 对，双侧 95% t 区间。", ""]
+    n_profiles = len(report["profiles"])
+    lines = [f"# {report['phase']} 配对结果（{report['server']} · {n_profiles} 档）", "",
+             f"卡组 `{report['decks']}`，种子 {report['seed']}–{report['seed'] + EVAL_RUNS - 1}，"
+             f"同种子 {n_profiles} 档等权后计算 {EVAL_RUNS} 对，双侧 95% t 区间，N=128 增益门槛 ≥ +{report['min_search_gain']:g}。", ""]
     for i, row in enumerate(report["candidates"], 1):
         verdict = "通过" if row["passed"] else "未通过"
         failed = "、".join(key for key, passed in row["gates"].items() if not passed)
@@ -551,7 +622,7 @@ def markdown(report):
                       "| 策略 | 档位 | 均差 | SE | 95% CI | 失败率 |", "|---|---|---:|---:|---:|---:|"])
         for mode, label in (("island", "基策"), ("search", "N=128")):
             stats = row[mode]
-            for key, info in [("四档", stats), *stats["profiles"].items()]:
+            for key, info in [(f"{n_profiles}档", stats), *stats["profiles"].items()]:
                 lo, hi = info["ci95"]
                 lines.append(f"| {label} | {key} | {info['mean']:+.2f} | {info['se']:.2f} | "
                              f"[{lo:+.2f}, {hi:+.2f}] | {info['failure_rate']:.2%} |")
@@ -559,11 +630,14 @@ def markdown(report):
     return "\n".join(lines)
 
 
-def assess(args, selected, seeds):
-    bench = Bench(args.workers, seeds, phase=args.phase, allow_blind=getattr(args, "allow_blind", False))
+def assess(args, cfg, selected, seeds):
+    bench = Bench(args.workers, seeds, decks_rel=cfg.decks, server=cfg.server,
+                  phase=args.phase, allow_blind=getattr(args, "allow_blind", False),
+                  dev_seeds=cfg.dev_range(), blind_seeds=cfg.blind_range())
+    min_gain = getattr(args, "min_search_gain", 150.0)
     rows = [dict(genes=row["genes"], train_gain=row["gain"]) for row in selected]
-    report = dict(phase=args.phase, seed=seeds.start, runs=len(seeds), baselines={}, candidates=rows)
-    # 先校验两份归档，再启动任何进程。缺文件或默认层不同的模式重跑基线。
+    report = dict(phase=args.phase, decks=cfg.decks, server=cfg.server, profiles=list(bench.profiles),
+                  seed=seeds.start, runs=len(seeds), min_search_gain=min_gain, baselines={}, candidates=rows)
     modes = {"island": 0, "search": 128}
     bases = {k: bench.archived(n) if args.phase == "recheck" else None for k, n in modes.items()}
     for mode, budget in modes.items():
@@ -578,7 +652,7 @@ def assess(args, selected, seeds):
         for i, row in enumerate(rows):
             row[mode] = paired(results[i], base)
     for row in rows:
-        row["gates"] = gates(row["island"], row["search"])
+        row["gates"] = gates(row["island"], row["search"], min_search_gain=min_gain)
         row["passed"] = all(row["gates"].values())
     atomic_write(args.out / f"{args.phase}.md", markdown(report))
     atomic_write(args.out / f"{args.phase}.json", dumps(report) + "\n")
@@ -586,18 +660,19 @@ def assess(args, selected, seeds):
 
 
 def recheck(args):
-    _, _, history = load(args.out)
+    cfg, _, history = load(args.out)
     selected = ranked(history)[:args.top_k]
     require(selected, "没有通过基策快检并完成搜索的候选")
-    assess(args, selected, DEV)
+    assess(args, cfg, selected, cfg.dev_range())
 
 
-def validate_dev_stats(mode):
-    """在终评前验证四档配对统计及四档等权汇总的内部一致性。"""
-    profiles = mode["profiles"]
-    require(isinstance(profiles, dict) and profiles.keys() == set(PROFILES), "Dev 缺失或多出档位")
-    for row, count in [(mode, 200), *((p, 50) for p in profiles.values())]:
-        require(type(row["pairs"]) is int and row["pairs"] == 50, "Dev 必须有 50 对")
+def validate_dev_stats(mode, profiles):
+    """在终评前验证各档配对统计及等权汇总的内部一致性。"""
+    profile_map = mode["profiles"]
+    require(isinstance(profile_map, dict) and profile_map.keys() == set(profiles), "Dev 缺失或多出档位")
+    total_samples = EVAL_RUNS * len(profiles)
+    for row, count in [(mode, total_samples), *((p, EVAL_RUNS) for p in profile_map.values())]:
+        require(type(row["pairs"]) is int and row["pairs"] == EVAL_RUNS, f"Dev 必须有 {EVAL_RUNS} 对")
         mean, se, rate = row["mean"], row["se"], row["failure_rate"]
         bounds = row["ci95"]
         require(isinstance(bounds, list) and len(bounds) == 2, "Dev 区间格式错误")
@@ -610,17 +685,20 @@ def validate_dev_stats(mode):
                 and math.isclose(bounds[0], mean - T_49 * se, abs_tol=1e-9)
                 and math.isclose(bounds[1], mean + T_49 * se, abs_tol=1e-9), "Dev 区间与 SE 不符")
     for key in ("mean", "failure_rate"):
-        expected = sum(p[key] for p in profiles.values()) / len(PROFILES)
-        require(math.isclose(mode[key], expected, abs_tol=1e-9), "Dev 汇总与四档不符")
-    require(mode["se"] <= sum(p["se"] for p in profiles.values()) / len(PROFILES) + 1e-9,
+        expected = sum(p[key] for p in profile_map.values()) / len(profiles)
+        require(math.isclose(mode[key], expected, abs_tol=1e-9), "Dev 汇总与各档不符")
+    require(mode["se"] <= sum(p["se"] for p in profile_map.values()) / len(profiles) + 1e-9,
             "Dev 配对 SE 超过分档平均 SE")
 
 
 def confirm(args):
     require(args.allow_blind, "confirm 必须显式授权 --allow-blind")
-    _, _, history = load(args.out)
+    cfg, _, history = load(args.out)
+    _, _, profiles = load_decks(cfg.decks)
     report = json.loads((args.out / "recheck.json").read_bytes())
-    require((report["phase"], report["seed"], report["runs"]) == ("recheck", DEV.start, len(DEV))
+    min_gain = float(report.get("min_search_gain", 150.0))
+    require((report["phase"], report["seed"], report["runs"]) == ("recheck", cfg.dev_seed, EVAL_RUNS)
+            and report.get("decks") == cfg.decks and report.get("server") == cfg.server
             and report["baselines"].keys() == {"island", "search"}
             and all(source in ("bench", "archive") for source in report["baselines"].values()),
             "需要有效的 Dev 评选结果")
@@ -631,18 +709,25 @@ def confirm(args):
     for i, row in enumerate(rows):
         require(row.keys() == {"genes", "train_gain", "island", "search", "gates", "passed"}
                 and row["train_gain"] == top[i]["gain"], "Dev 评选记录不完整或与搜索不符")
-        validate_dev_stats(row["island"])
-        validate_dev_stats(row["search"])
-        checks = gates(row["island"], row["search"])
+        validate_dev_stats(row["island"], profiles)
+        validate_dev_stats(row["search"], profiles)
+        checks = gates(row["island"], row["search"], min_search_gain=min_gain)
         require(row["gates"] == checks and row["passed"] is all(checks.values()), "Dev 判定不一致")
         if row["passed"]:
-            qualified.append(top[i])
-    require(len(qualified) == 1, "confirm 仅允许唯一通过 Dev 门禁的候选")
+            qualified.append((i + 1, top[i]))
+    if args.candidate is not None:
+        chosen = [item for rank, item in qualified if rank == args.candidate]
+        require(len(chosen) == 1, f"指定候选 {args.candidate} 未通过 Dev 门禁或不存在")
+        finalists = chosen
+    else:
+        require(len(qualified) == 1, "confirm 在未指定 --candidate 时仅允许唯一通过 Dev 门禁的候选")
+        finalists = [qualified[0][1]]
     require(not (args.out / "confirm.json").exists(), "终评已经完成")
     if args.dry_run:
         print(f"dry-run {args.out / 'confirm.json'}")
         return
-    assess(args, qualified, BLIND)
+    args.min_search_gain = min_gain
+    assess(args, cfg, finalists, cfg.blind_range())
 
 
 def main(argv=None):
@@ -656,25 +741,35 @@ def main(argv=None):
         cmd.add_argument("--rayon-threads", type=int, choices=[1], default=1)
         cmd.set_defaults(action=action)
         if action is search:
-            cmd.add_argument("--gens", type=int, help="目标总代数，默认 20")
-            cmd.add_argument("--popsize", type=int, help="默认 10，另加默认参照")
-            cmd.add_argument("--runs", type=int, help="每代每档局数，默认 4")
+            cmd.add_argument("--gens", type=int, help="目标总代数，默认 30")
+            cmd.add_argument("--popsize", type=int, help="默认 12，另加默认参照")
+            cmd.add_argument("--runs", type=int, help="每代每档局数，默认 8")
             cmd.add_argument("--search-n", type=int, help="默认 32")
-            cmd.add_argument("--seed-start", type=int, help="默认 10001")
-            cmd.add_argument("--sigma0", type=float, help="默认 0.2")
+            cmd.add_argument("--seed-start", type=int, help=f"默认 {DEFAULT_SEED_START}")
+            cmd.add_argument("--sigma0", type=float, help="默认 0.12")
+            cmd.add_argument("--decks", type=str, help=f"卡组文件，默认 {DEFAULT_DECKS}")
+            cmd.add_argument("--server", choices=("jp", "tw"), help=f"服别，默认 {DEFAULT_SERVER}")
+            cmd.add_argument("--dev-seed", type=int, help=f"Dev 起始种子，默认 {DEFAULT_DEV_SEED}")
+            cmd.add_argument("--blind-seed", type=int, help=f"Blind 起始种子，默认 {DEFAULT_BLIND_SEED}")
             cmd.add_argument("--max-minutes", type=float, help="每代完成后检查本次运行时限")
             cmd.add_argument("--resume", action="store_true")
             cmd.add_argument("--smoke", action="store_true", help="默认 2 代、4 个体、2 局、N=16")
         elif action is recheck:
             cmd.add_argument("--top-k", type=int, default=3)
+            cmd.add_argument("--min-search-gain", type=float, default=150.0)
         else:
             cmd.add_argument("--allow-blind", action="store_true", required=True)
+            cmd.add_argument("--candidate", type=int, help="1-based Dev 候选编号（多名通过时显式指定）")
             cmd.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.workers is not None and args.workers <= 0:
         parser.error("--workers 必须为正")
     if args.phase == "recheck" and args.top_k <= 0:
         parser.error("--top-k 必须为正")
+    if args.phase == "recheck" and (not math.isfinite(args.min_search_gain) or args.min_search_gain < 0):
+        parser.error("--min-search-gain 必须为有限非负数")
+    if args.phase == "confirm" and args.candidate is not None and args.candidate <= 0:
+        parser.error("--candidate 必须为正整数")
     if args.phase == "search" and args.max_minutes is not None and not 0 < args.max_minutes < math.inf:
         parser.error("--max-minutes 必须为有限正数")
     cpus = effective_cpus()

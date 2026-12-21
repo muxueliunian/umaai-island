@@ -1,0 +1,14 @@
+[trainer]
+skilled_weight = 0.025157036155054158
+house_upgrade_weight = 0.3229720253812548
+hint_weight = 0.021664216788718216
+cap_discount = 0.1534748016150485
+ticket_weight = 246.37157680093392
+development_weight = 1.0302249886644752
+vital_weight = 6.298822939202844
+bond_weight = 5.407448424509966
+motivation_weight = 173.1577250502142
+vital_curve = 2.1959250816487783
+tucker_weight = 3.9910744260174864
+facility_weight = 104.76724612747734
+failure_penalty = 139.33746569436286

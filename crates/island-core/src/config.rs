@@ -295,9 +295,9 @@ mod tests {
         assert_eq!(IslandConfig::parse("", None)?, defaults);
         assert_eq!(IslandConfig::parse("sample_order=[0]", None)?.trainer, defaults.trainer);
         assert_eq!(defaults.trainer.pt_favor_rate, 1.0);
-        assert_eq!(defaults.trainer.hint_weight, 0.5476116950155153);
-        assert_eq!(defaults.trainer.skilled_weight, 0.30022063753732187);
-        assert_eq!(defaults.trainer.house_upgrade_weight, 0.8446630866298519);
+        assert_eq!(defaults.trainer.hint_weight, 0.021664216788718216);
+        assert_eq!(defaults.trainer.skilled_weight, 0.025157036155054158);
+        assert_eq!(defaults.trainer.house_upgrade_weight, 0.3229720253812548);
         assert_eq!(defaults.search.pt_favor_rate, None);
         assert!(!defaults.search.darc_enabled);
         let engine = umaai::Config::load_from_data_root(crate::testing::data_dir(), None)?;
